@@ -6,23 +6,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#087f8c">
 
-  <meta name="description"
-        content="Private Chat - تجربة مراسلة عصرية تهتم بالخصوصية.">
-
+  <meta name="description" content="Private Chat - تجربة مراسلة عصرية تهتم بالخصوصية.">
   <meta name="author" content="Private Chat">
 
   <title>Private Chat | تواصل بخصوصية</title>
 
-  <!-- Premium CSS -->
+  <!-- CSS -->
   <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/animations.css">
 
-  <!-- Main JavaScript -->
+  <!-- JavaScript -->
   <script src="js/script.js" defer></script>
+  <script src="js/theme.js" defer></script>
+  <script src="js/navigation.js" defer></script>
+  <script src="js/animations.js" defer></script>
 </head>
 
 <body>
 
-  <!-- HEADER -->
   <header class="header">
     <nav class="container nav">
 
@@ -31,8 +32,7 @@
         <span>Private <b>Chat</b></span>
       </a>
 
-      <button
-        class="menu-toggle"
+      <button class="menu-toggle"
         id="menu-toggle"
         aria-label="فتح القائمة"
         aria-expanded="false">
@@ -46,8 +46,7 @@
         <a class="nav-button" href="#download">تحميل التطبيق</a>
       </div>
 
-      <button
-        class="theme-toggle"
+      <button class="theme-toggle"
         id="theme-toggle"
         aria-label="تفعيل الوضع الليلي"
         aria-pressed="false">
@@ -59,11 +58,9 @@
 
   <main id="home">
 
-    <!-- HERO -->
     <section class="hero container">
 
       <div class="hero-content">
-
         <span class="tag">تواصل بخصوصية وحرية</span>
 
         <h1>
@@ -78,24 +75,16 @@
         </p>
 
         <div class="actions">
-          <a href="#features" class="primary-button">
-            اكتشف المميزات
-          </a>
-
-          <a href="#privacy" class="secondary-button">
-            الأمان والخصوصية
-          </a>
+          <a href="#features" class="primary-button">اكتشف المميزات</a>
+          <a href="#privacy" class="secondary-button">الأمان والخصوصية</a>
         </div>
-
       </div>
 
       <div class="hero-visual">
-
         <div class="phone">
 
           <div class="phone-header">
             <div class="avatar">م</div>
-
             <div>
               <strong>Private Chat</strong>
               <small>متصل الآن</small>
@@ -103,17 +92,9 @@
           </div>
 
           <div class="messages">
-            <div class="message received">
-              أهلًا! كيف حالك؟
-            </div>
-
-            <div class="message sent">
-              أنا بخير، شكرًا!
-            </div>
-
-            <div class="message received">
-              نتحدث قريبًا 👋
-            </div>
+            <div class="message received">أهلًا! كيف حالك؟</div>
+            <div class="message sent">أنا بخير، شكرًا!</div>
+            <div class="message received">نتحدث قريبًا 👋</div>
           </div>
 
           <div class="message-input">
@@ -122,24 +103,16 @@
           </div>
 
         </div>
-
       </div>
 
     </section>
 
-    <!-- FEATURES -->
     <section class="features container" id="features">
 
       <div class="section-title">
-
         <span class="tag">مميزات التطبيق</span>
-
         <h2>كل ما تحتاجه للتواصل</h2>
-
-        <p>
-          تجربة متكاملة بتصميم بسيط وسهل.
-        </p>
-
+        <p>تجربة متكاملة بتصميم بسيط وسهل.</p>
       </div>
 
       <div class="feature-grid">
@@ -181,14 +154,10 @@
         </article>
 
       </div>
-
     </section>
 
-    <!-- PRIVACY -->
     <section class="privacy" id="privacy">
-
       <div class="container">
-
         <span class="tag">الأمان أولًا</span>
 
         <h2>
@@ -201,28 +170,20 @@
           نعمل على بناء نظام صلاحيات يعزل بيانات الحسابات،
           ويمنع الوصول غير المصرح به إلى المحادثات والملفات.
         </p>
-
       </div>
-
     </section>
 
-    <!-- ABOUT -->
     <section class="about container" id="about">
-
       <span class="tag">عن المشروع</span>
-
       <h2>Private Chat</h2>
 
       <p>
         مشروع مستقل لتطوير تجربة مراسلة حديثة،
         تجمع بين التصميم العملي والخصوصية.
       </p>
-
     </section>
 
-    <!-- DOWNLOAD -->
     <section class="download container" id="download">
-
       <h2>التطبيق قيد التطوير</h2>
 
       <p>
@@ -230,25 +191,19 @@
       </p>
 
       <span class="coming-soon">قريبًا</span>
-
     </section>
 
   </main>
 
-  <!-- FOOTER -->
   <footer class="footer">
-
     <div class="container">
-
       <strong>Private Chat</strong>
 
       <p>
         © <span id="year">2026</span>
         Private Chat. جميع الحقوق محفوظة.
       </p>
-
     </div>
-
   </footer>
 
 </body>
