@@ -1,0 +1,184 @@
+
+/* =========================================
+   PRIVATE CHAT - FAQ
+   Premium Mixed Theme
+========================================= */
+
+.faq-hero {
+    position: relative;
+    padding: 90px 20px 65px;
+    text-align: center;
+    overflow: hidden;
+    background:
+        radial-gradient(circle at 15% 20%, rgba(0, 190, 180, .14), transparent 35%),
+        radial-gradient(circle at 85% 80%, rgba(0, 130, 190, .12), transparent 35%);
+}
+
+.faq-hero .section-tag {
+    display: inline-block;
+    padding: 8px 18px;
+    margin-bottom: 18px;
+    border-radius: 30px;
+    color: var(--primary-color, #00aaa6);
+    background: rgba(0, 190, 180, .12);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.faq-hero h1 {
+    margin-bottom: 16px;
+    font-size: clamp(32px, 5vw, 52px);
+    font-weight: 800;
+    color: var(--text-color, #142d3b);
+}
+
+.faq-hero p {
+    max-width: 600px;
+    margin: auto;
+    line-height: 1.9;
+    color: var(--text-secondary, #71808b);
+    font-size: 16px;
+}
+
+.faq-section {
+    padding: 65px 20px 90px;
+}
+
+.faq-container {
+    width: 100%;
+    max-width: 850px;
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.faq-item {
+    padding: 0 24px;
+    border: 1px solid var(--border-color, #e4eeee);
+    border-radius: 18px;
+    background: var(--card-bg, #ffffff);
+    box-shadow: 0 5px 20px rgba(20, 70, 80, .04);
+    transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease;
+}
+
+.faq-item:hover {
+    border-color: var(--primary-color, #00aaa6);
+    box-shadow: 0 10px 28px rgba(0, 170, 166, .09);
+    transform: translateY(-2px);
+}
+
+.faq-item summary {
+    position: relative;
+    padding: 23px 0 23px 35px;
+    cursor: pointer;
+    list-style: none;
+    color: var(--text-color, #142d3b);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.7;
+}
+
+.faq-item summary::-webkit-details-marker {
+    display: none;
+}
+
+.faq-item summary::after {
+    content: "+";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(0, 190, 180, .12);
+    color: var(--primary-color, #00aaa6);
+    font-size: 21px;
+    transition: transform .25s ease;
+}
+
+.faq-item[open] summary::after {
+    content: "−";
+    transform: translateY(-50%) rotate(180deg);
+}
+
+.faq-item p {
+    margin: 0;
+    padding: 0 0 23px;
+    color: var(--text-secondary, #71808b);
+    font-size: 15px;
+    line-height: 2;
+    animation: faqFade .25s ease;
+}
+
+@keyframes faqFade {
+    from {
+        opacity: 0;
+        transform: translateY(-5px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Dark Mode */
+
+body[data-theme="dark"] .faq-hero h1,
+body[data-theme="dark"] .faq-item summary {
+    color: var(--text-color, #f1f7f8);
+}
+
+body[data-theme="dark"] .faq-item {
+    background: var(--card-bg, #102b38);
+    border-color: var(--border-color, #244451);
+}
+
+body[data-theme="dark"] .faq-item:hover {
+    border-color: var(--primary-color, #21c9c1);
+}
+
+body[data-theme="dark"] .faq-item p,
+body[data-theme="dark"] .faq-hero p {
+    color: var(--text-secondary, #b0c4cb);
+}
+
+/* Responsive */
+
+@media (max-width: 600px) {
+    .faq-hero {
+        padding: 65px 18px 45px;
+    }
+
+    .faq-section {
+        padding: 40px 15px 65px;
+    }
+
+    .faq-item {
+        padding: 0 17px;
+        border-radius: 14px;
+    }
+
+    .faq-item summary {
+        padding: 19px 0 19px 32px;
+        font-size: 15px;
+    }
+
+    .faq-item p {
+        font-size: 14px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .faq-item,
+    .faq-item summary::after {
+        transition: none;
+    }
+
+    .faq-item p {
+        animation: none;
+    }
+}
