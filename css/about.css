@@ -1,0 +1,165 @@
+
+/* =================================
+   PRIVATE CHAT - ABOUT PAGE
+================================= */
+
+.about-hero {
+    padding: 110px 20px 90px;
+    text-align: center;
+    background:
+        radial-gradient(circle at 15% 20%, rgba(8,127,140,.15), transparent 35%),
+        radial-gradient(circle at 85% 80%, rgba(25,190,180,.12), transparent 35%);
+}
+
+.about-hero .container {
+    max-width: 850px;
+    margin: auto;
+}
+
+.about-hero h1 {
+    font-size: clamp(2.5rem, 6vw, 4.3rem);
+    line-height: 1.35;
+    margin: 25px 0;
+    font-weight: 800;
+}
+
+.about-hero h1 span {
+    color: #087f8c;
+}
+
+.about-hero p {
+    max-width: 680px;
+    margin: auto;
+    line-height: 2;
+    font-size: 1.08rem;
+    opacity: .75;
+}
+
+.about-content {
+    padding-top: 85px;
+    padding-bottom: 100px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+}
+
+.about-block {
+    padding: 35px 28px;
+    border-radius: 22px;
+    border: 1px solid rgba(8,127,140,.15);
+    background: rgba(8,127,140,.035);
+    transition: transform .3s ease, box-shadow .3s ease;
+}
+
+.about-block:hover {
+    transform: translateY(-7px);
+    box-shadow: 0 18px 40px rgba(8,127,140,.12);
+}
+
+.about-icon {
+    display: inline-flex;
+    width: 58px;
+    height: 58px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 17px;
+    background: rgba(8,127,140,.12);
+    font-size: 27px;
+    margin-bottom: 22px;
+}
+
+.about-block h2 {
+    font-size: 1.35rem;
+    margin-bottom: 15px;
+}
+
+.about-block p {
+    line-height: 2;
+    opacity: .72;
+    font-size: .98rem;
+}
+
+.about-message {
+    padding: 85px 20px;
+    text-align: center;
+    background: linear-gradient(135deg, #087f8c, #075866);
+    color: white;
+}
+
+.about-message .container {
+    max-width: 800px;
+    margin: auto;
+}
+
+.about-message h2 {
+    font-size: clamp(2rem, 4vw, 2.8rem);
+    margin-bottom: 20px;
+}
+
+.about-message p {
+    line-height: 2;
+    margin-bottom: 30px;
+    opacity: .92;
+}
+
+.about-button {
+    display: inline-block;
+    padding: 14px 30px;
+    border-radius: 12px;
+    background: white;
+    color: #075866;
+    text-decoration: none;
+    font-weight: 700;
+    transition: transform .25s ease;
+}
+
+.about-button:hover {
+    transform: translateY(-3px);
+}
+
+/* Dark Mode */
+
+body[data-theme="dark"] .about-hero h1 span {
+    color: #43d5d0;
+}
+
+body[data-theme="dark"] .about-block {
+    background: rgba(255,255,255,.035);
+    border-color: rgba(255,255,255,.1);
+}
+
+/* Responsive */
+
+@media (max-width: 900px) {
+    .about-content {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    .about-hero {
+        padding: 75px 20px 65px;
+    }
+
+    .about-content {
+        padding-top: 60px;
+        padding-bottom: 70px;
+        grid-template-columns: 1fr;
+        gap: 16px;
+    }
+
+    .about-block {
+        padding: 27px 23px;
+    }
+
+    .about-message {
+        padding: 65px 20px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .about-block,
+    .about-button {
+        transition: none;
+    }
+}
