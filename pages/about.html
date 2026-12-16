@@ -1,20 +1,26 @@
 
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#087f8c">
 
-    <title>عن المشروع | Private Chat</title>
-
     <meta name="description"
           content="تعرف على مشروع Private Chat ورؤيته وأهدافه.">
 
+    <title>عن المشروع | Private Chat</title>
+
+    <!-- CSS -->
     <link rel="stylesheet" href="../css/styles.css">
     <link rel="stylesheet" href="../css/about.css">
+    <link rel="stylesheet" href="../css/animations.css">
 
+    <!-- JavaScript -->
     <script src="../js/script.js" defer></script>
+    <script src="../js/theme.js" defer></script>
+    <script src="../js/navigation.js" defer></script>
+    <script src="../js/animations.js" defer></script>
 </head>
 
 <body>
@@ -39,6 +45,8 @@
             <a href="features.html">المميزات</a>
             <a href="privacy.html">الخصوصية</a>
             <a href="about.html">عن المشروع</a>
+            <a href="faq.html">الأسئلة الشائعة</a>
+            <a href="download.html">التحميل</a>
         </div>
 
         <button class="theme-toggle"
@@ -53,6 +61,7 @@
 
 <main>
 
+    <!-- About Hero -->
     <section class="about-hero">
         <div class="container">
 
@@ -72,39 +81,53 @@
         </div>
     </section>
 
+    <!-- Vision and Values -->
     <section class="about-content container">
 
-        <article class="about-block">
-            <span class="about-icon">🎯</span>
-            <h2>رؤيتنا</h2>
-            <p>
-                بناء منصة مراسلة حديثة توفر تجربة استخدام
-                مريحة ومنظمة، مع الاهتمام بحماية بيانات المستخدمين.
-            </p>
-        </article>
+        <div class="section-title">
+            <span class="tag">ما الذي نؤمن به؟</span>
+            <h2>فلسفة المشروع</h2>
+            <p>المبادئ التي توجه عملية تطوير Private Chat.</p>
+        </div>
 
-        <article class="about-block">
-            <span class="about-icon">🚀</span>
-            <h2>هدفنا</h2>
-            <p>
-                تقديم أدوات تواصل متعددة داخل تطبيق واحد،
-                مع تصميم بسيط وأداء موثوق.
-            </p>
-        </article>
+        <div class="about-grid">
 
-        <article class="about-block">
-            <span class="about-icon">💎</span>
-            <h2>قيمنا</h2>
-            <p>
-                الخصوصية، الشفافية، سهولة الاستخدام،
-                والتطوير المستمر.
-            </p>
-        </article>
+            <article class="about-block">
+                <span class="about-icon">🎯</span>
+                <h2>رؤيتنا</h2>
+                <p>
+                    بناء منصة مراسلة حديثة توفر تجربة استخدام
+                    مريحة ومنظمة، مع الاهتمام بحماية بيانات المستخدمين.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🚀</span>
+                <h2>هدفنا</h2>
+                <p>
+                    تقديم أدوات تواصل متعددة داخل تطبيق واحد،
+                    مع تصميم بسيط وأداء موثوق.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">💎</span>
+                <h2>قيمنا</h2>
+                <p>
+                    الخصوصية، الشفافية، سهولة الاستخدام،
+                    والتطوير المستمر.
+                </p>
+            </article>
+
+        </div>
 
     </section>
 
+    <!-- Development -->
     <section class="about-message">
         <div class="container">
+
+            <span class="tag">رحلة التطوير</span>
 
             <h2>نبني التجربة خطوة بخطوة</h2>
 
@@ -125,11 +148,14 @@
 
 <footer class="footer">
     <div class="container">
+
         <strong>Private Chat</strong>
+
         <p>
             © <span id="year">2026</span>
             جميع الحقوق محفوظة.
         </p>
+
     </div>
 </footer>
 
