@@ -1,0 +1,154 @@
+
+/* =====================================
+   PRIVATE CHAT - TERMS PAGE
+   Premium Mixed Design
+===================================== */
+
+.terms-page {
+    min-height: 70vh;
+}
+
+.terms-hero {
+    padding: 85px 20px 65px;
+    text-align: center;
+    background:
+        radial-gradient(circle at 15% 20%, rgba(0, 190, 180, .14), transparent 35%),
+        radial-gradient(circle at 85% 80%, rgba(0, 130, 190, .12), transparent 35%);
+}
+
+.terms-hero .section-tag {
+    display: inline-block;
+    padding: 8px 18px;
+    margin-bottom: 18px;
+    border-radius: 30px;
+    color: var(--primary-color, #00aaa6);
+    background: rgba(0, 190, 180, .12);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.terms-hero h1 {
+    margin-bottom: 15px;
+    color: var(--text-color, #142d3b);
+    font-size: clamp(30px, 5vw, 48px);
+    font-weight: 800;
+}
+
+.terms-hero p {
+    color: var(--text-secondary, #71808b);
+    font-size: 16px;
+    line-height: 1.9;
+}
+
+.terms-content {
+    width: min(900px, 90%);
+    margin: 0 auto;
+    padding: 60px 0 90px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.terms-card {
+    padding: 25px 28px;
+    border: 1px solid var(--border-color, #e4eeee);
+    border-radius: 18px;
+    background: var(--card-bg, #ffffff);
+    box-shadow: 0 5px 20px rgba(20, 70, 80, .04);
+    transition: border-color .25s ease, transform .25s ease, box-shadow .25s ease;
+}
+
+.terms-card:hover {
+    transform: translateY(-3px);
+    border-color: var(--primary-color, #00aaa6);
+    box-shadow: 0 10px 28px rgba(0, 170, 166, .08);
+}
+
+.terms-card h2 {
+    margin-bottom: 12px;
+    color: var(--primary-color, #00aaa6);
+    font-size: 19px;
+    font-weight: 800;
+}
+
+.terms-card p {
+    margin: 0;
+    color: var(--text-secondary, #71808b);
+    font-size: 15px;
+    line-height: 2;
+}
+
+.terms-notice {
+    padding: 22px 25px;
+    border-right: 4px solid #d99a35;
+    border-radius: 12px;
+    background: rgba(217, 154, 53, .09);
+    color: var(--text-color, #142d3b);
+    font-size: 14px;
+    line-height: 2;
+}
+
+.terms-notice strong {
+    color: #bd8121;
+}
+
+/* Dark Mode */
+
+body[data-theme="dark"] .terms-hero h1 {
+    color: var(--text-color, #f1f7f8);
+}
+
+body[data-theme="dark"] .terms-card {
+    background: var(--card-bg, #102b38);
+    border-color: var(--border-color, #244451);
+}
+
+body[data-theme="dark"] .terms-card:hover {
+    border-color: var(--primary-color, #21c9c1);
+}
+
+body[data-theme="dark"] .terms-card p,
+body[data-theme="dark"] .terms-hero p {
+    color: var(--text-secondary, #b0c4cb);
+}
+
+body[data-theme="dark"] .terms-notice {
+    color: var(--text-color, #f1f7f8);
+}
+
+/* Responsive */
+
+@media (max-width: 600px) {
+    .terms-hero {
+        padding: 60px 18px 45px;
+    }
+
+    .terms-content {
+        width: 92%;
+        padding: 40px 0 65px;
+        gap: 14px;
+    }
+
+    .terms-card {
+        padding: 21px 18px;
+        border-radius: 14px;
+    }
+
+    .terms-card h2 {
+        font-size: 17px;
+    }
+
+    .terms-card p {
+        font-size: 14px;
+    }
+
+    .terms-notice {
+        padding: 18px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .terms-card {
+        transition: none;
+    }
+}
