@@ -1,43 +1,64 @@
 
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="إجابات الأسئلة الشائعة حول Private Chat.">
+    <meta name="theme-color" content="#087f8c">
+    <meta name="description" content="إجابات الأسئلة الشائعة حول مشروع Private Chat.">
+
     <title>الأسئلة الشائعة | Private Chat</title>
 
     <link rel="stylesheet" href="../css/styles.css">
     <link rel="stylesheet" href="../css/faq.css">
+    <link rel="stylesheet" href="../css/animations.css">
+
     <script src="../js/script.js" defer></script>
+    <script src="../js/theme.js" defer></script>
+    <script src="../js/navigation.js" defer></script>
+    <script src="../js/animations.js" defer></script>
+    <script src="../js/faq.js" defer></script>
 </head>
+
 <body>
 
 <header class="site-header">
     <nav class="navbar">
         <a href="../index.html" class="logo">Private Chat</a>
 
-        <button id="menu-toggle" aria-label="فتح القائمة"
-                aria-expanded="false">☰</button>
+        <button id="menu-toggle"
+                aria-label="فتح القائمة"
+                aria-expanded="false"
+                aria-controls="nav-menu">
+            ☰
+        </button>
 
         <div id="nav-menu" class="nav-menu">
             <a href="../index.html">الرئيسية</a>
             <a href="features.html">المميزات</a>
             <a href="privacy.html">الخصوصية</a>
             <a href="about.html">عن المشروع</a>
-            <a href="faq.html">الأسئلة الشائعة</a>
+            <a href="faq.html" aria-current="page">الأسئلة الشائعة</a>
             <a href="download.html">تحميل التطبيق</a>
         </div>
 
-        <button id="theme-toggle" aria-label="تغيير المظهر">🌙</button>
+        <button id="theme-toggle"
+                aria-label="تغيير المظهر"
+                type="button">
+            🌙
+        </button>
     </nav>
 </header>
 
 <main>
+
     <section class="faq-hero">
         <span class="section-tag">مركز المساعدة</span>
         <h1>الأسئلة الشائعة</h1>
-        <p>إجابات واضحة عن مشروع Private Chat وطريقة عمله.</p>
+        <p>
+            إجابات واضحة عن مشروع Private Chat
+            ومميزاته وخطط تطويره.
+        </p>
     </section>
 
     <section class="faq-section">
@@ -46,32 +67,32 @@
             <details class="faq-item">
                 <summary>ما هو Private Chat؟</summary>
                 <p>
-                    Private Chat مشروع تطبيق مراسلة يهدف إلى توفير تجربة
-                    تواصل بسيطة مع الاهتمام بخصوصية الحسابات والبيانات.
+                    Private Chat مشروع تطبيق مراسلة يهدف إلى توفير
+                    تجربة تواصل بسيطة مع الاهتمام بخصوصية الحسابات والبيانات.
                 </p>
             </details>
 
             <details class="faq-item">
                 <summary>هل التطبيق جاهز للاستخدام؟</summary>
                 <p>
-                    التطبيق لا يزال قيد التطوير. سيتم الإعلان عن الإصدار
-                    الرسمي عندما تكتمل الوظائف الأساسية ويتم اختبارها.
+                    التطبيق لا يزال قيد التطوير. سيتم الإعلان عن
+                    الإصدار الرسمي بعد اكتمال الوظائف الأساسية واختبارها.
                 </p>
             </details>
 
             <details class="faq-item">
                 <summary>هل أحتاج إلى رقم هاتف؟</summary>
                 <p>
-                    يعتمد التصميم المخطط على استخدام Private ID بدلًا من
-                    رقم الهاتف للتعرّف على الحسابات.
+                    يعتمد التصميم المخطط على استخدام Private ID
+                    بدلًا من رقم الهاتف للتعرّف على الحسابات.
                 </p>
             </details>
 
             <details class="faq-item">
                 <summary>ما هو Private ID؟</summary>
                 <p>
-                    هو معرّف خاص بكل حساب، يهدف إلى تسهيل العثور على
-                    المستخدمين والتواصل معهم دون مشاركة رقم الهاتف.
+                    هو معرّف خاص بكل حساب، يهدف إلى تسهيل العثور
+                    على المستخدمين والتواصل معهم دون مشاركة رقم الهاتف.
                 </p>
             </details>
 
@@ -79,7 +100,7 @@
                 <summary>هل يمكن إرسال الصور والملفات؟</summary>
                 <p>
                     إرسال الصور والملفات من الوظائف المخطط لها،
-                    وستُتاح بعد تنفيذها واختبارها.
+                    وستتاح بعد تنفيذها واختبارها.
                 </p>
             </details>
 
@@ -87,7 +108,7 @@
                 <summary>هل يدعم التطبيق المكالمات؟</summary>
                 <p>
                     المكالمات الصوتية من المميزات المخطط لها،
-                    ولا نعتبرها متاحة قبل اكتمال تطويرها واختبارها.
+                    وليست متاحة حاليًا.
                 </p>
             </details>
 
@@ -95,8 +116,8 @@
                 <summary>كيف تتم حماية بيانات المستخدمين؟</summary>
                 <p>
                     يهدف المشروع إلى تطبيق صلاحيات وصول على الخادم،
-                    بحيث لا يستطيع المستخدم الوصول إلى بيانات حسابات
-                    الآخرين. ويجب اختبار هذه الحماية قبل إطلاق التطبيق.
+                    بحيث لا يستطيع المستخدم الوصول إلى بيانات حسابات الآخرين.
+                    وسيتم اختبار هذه الحماية قبل الإطلاق.
                 </p>
             </details>
 
@@ -105,16 +126,20 @@
                 <p>
                     لا نعلن عن توفر التشفير من الطرف إلى الطرف حاليًا.
                     لن يتم وصف التطبيق بأنه يدعمه إلا بعد تنفيذ التقنية
-                    والتحقق منها باختبارات مناسبة.
+                    والتحقق منها.
                 </p>
             </details>
 
         </div>
     </section>
+
 </main>
 
 <footer class="site-footer">
-    <p>© <span id="year"></span> Private Chat. جميع الحقوق محفوظة.</p>
+    <p>
+        © <span id="year"></span>
+        Private Chat. جميع الحقوق محفوظة.
+    </p>
 </footer>
 
 </body>
