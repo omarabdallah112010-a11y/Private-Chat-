@@ -80,11 +80,12 @@
 
   function openLocalDb() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("PrivateChatLocalVault", 1);
+      const request = indexedDB.open("PrivateChatLocalVault", 2);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities");
         if (!db.objectStoreNames.contains("conversationKeys")) db.createObjectStore("conversationKeys");
+        if (!db.objectStoreNames.contains("peerKeys")) db.createObjectStore("peerKeys");
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -195,12 +196,27 @@
     );
   }
 
+
+  async function keyFingerprint(publicJwk) {
+    const canonical = [publicJwk.kty, publicJwk.crv, publicJwk.x, publicJwk.y].join(".");
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(canonical)));
+    const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0").toUpperCase()).join("");
+    return hex.match(/.{1,4}/g).join(" ");
+  }
+
   async function getConversationKey(conversation) {
     if (state.conversationKey && state.active?.id === conversation.id) return state.conversationKey;
     if (conversation.type === "direct") {
       const peerId = conversation.peer?.privateId;
       if (!peerId) throw new Error("بيانات الطرف الآخر غير متاحة.");
       const peer = await api("/v1/users/" + encodeURIComponent(peerId) + "/key");
+      const fingerprint = await keyFingerprint(peer.publicKey);
+      const pinned = await vaultGet("peerKeys", peerId);
+      if (pinned && (pinned.keyVersion !== peer.keyVersion || pinned.fingerprint !== fingerprint)) {
+        throw new Error("تغير مفتاح تشفير الطرف الآخر. أوقف المحادثة حتى تتحقق من البصمة الجديدة معه عبر وسيلة مستقلة.");
+      }
+      if (!pinned) await vaultPut("peerKeys", peerId, { keyVersion: peer.keyVersion, fingerprint });
+      $("#chat-subtitle").textContent = "بصمة مفتاح الطرف الآخر: " + fingerprint;
       state.conversationKey = await deriveAesKey(
         state.identityPrivateKey, peer.publicKey, conversation.id, "PrivateChat direct v1"
       );
