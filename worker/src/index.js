@@ -149,7 +149,7 @@ async function callProvider(name, env, messages) {
     return openAiCompatible(
       "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       env.GEMINI_API_KEY,
-      env.GEMINI_MODEL || "gemini-2.5-flash",
+      env.GEMINI_MODEL || "gemini-3.8-flash",
       messages
     );
   }
@@ -246,7 +246,7 @@ export default {
       return json({ ok: true, service: "Private Chat AI API", version: "0.1.0" }, 200, headers);
     }
     if (request.method === "POST" && url.pathname === "/v1/ai/chat") {
-      if (!headers["access-control-allow-origin"]) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
+      if (request.headers.get("Origin") && !headers["access-control-allow-origin"]) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
       const response = await handleChat(request, env);
       const merged = new Headers(response.headers);
       for (const [key, value] of Object.entries(headers)) if (value) merged.set(key, value);
