@@ -466,8 +466,13 @@ async function readJsonBody(request, maxBytes = 48000) {
 }
 
 async function requireIdentity(request, env) {
-  try { return await authenticate(request, env); }
+  let identity;
+  try { identity = await authenticate(request, env); }
   catch { throw new Error("UNAUTHORIZED"); }
+  const rate = await reserveMinuteUsage(env, identity.userId).catch(() => null);
+  if (!rate) throw new Error("RATE_LIMIT_STORE_UNAVAILABLE");
+  if (!rate.allowed) throw new Error("RATE_LIMITED");
+  return identity;
 }
 
 async function isConversationMember(env, conversationId, userId) {
@@ -555,8 +560,11 @@ async function handleCreateGroup(request, env) {
       "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
     ).bind(conversationId, member.id).run();
   }
+  const count = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
+  ).bind(conversationId).first();
   await writeSecurityEvent(env, identity.userId, "group_conversation_created");
-  return json({ ok: true, conversationId, title, memberCount: found.results.length + 1 }, 201);
+  return json({ ok: true, conversationId, title, memberCount: count?.total || 1 }, 201);
 }
 
 async function handleListConversations(request, env) {
@@ -748,8 +756,12 @@ export default {
       try { response = await handleMessagingRoute(request, env, url); }
       catch (error) {
         response = json(
-          { error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "REQUEST_FAILED" },
-          error.message === "UNAUTHORIZED" ? 401 : 500
+          { error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" :
+              error.message === "RATE_LIMITED" ? "RATE_LIMITED" :
+              error.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? "RATE_LIMIT_STORE_UNAVAILABLE" : "REQUEST_FAILED" },
+          error.message === "UNAUTHORIZED" ? 401 :
+          error.message === "RATE_LIMITED" ? 429 :
+          error.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? 503 : 500
         );
       }
     }
