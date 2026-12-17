@@ -69,6 +69,9 @@ jobs:
       - name: Apply remote D1 migrations
         run: npm run db:migrate:remote
 
+      - name: Deploy Worker
+        run: npm run deploy:worker
+
       - name: Configure authentication secret
         env:
           AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
