@@ -48,8 +48,8 @@ The workflow will:
 1. Validate the account ID, database UUID, API token, and JWT secret.
 2. Inject the D1 UUID into the working copy of `worker/wrangler.toml` for that run only. It does not commit the ID.
 3. Apply all D1 migrations remotely.
-4. upload `AUTH_JWT_SECRET` to the Worker.
-5. Deploy the Worker.
+4. Deploy the Worker so it exists in the account.
+5. Upload `AUTH_JWT_SECRET` and, if provided, `ADMIN_USER_ID` to the deployed Worker.
 
 A successful GitHub Actions run means the deployment command completed. Check the deployment output for the actual `workers.dev` URL, then test `/health` and `/ready`. The `/ready` endpoint must return HTTP 200 before the app can register accounts or send messages.
 
