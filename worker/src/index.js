@@ -37,7 +37,7 @@ function base64UrlToBytes(value) {
 }
 
 async function verifyJwt(token, env) {
-  if (!env?.AUTH_JWT_SECRET || !token) throw new Error("AUTH_NOT_CONFIGURED");
+  if (!env?.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32 || !token) throw new Error("AUTH_NOT_CONFIGURED");
   if (typeof token !== "string" || token.length > 8192) throw new Error("INVALID_TOKEN");
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("INVALID_TOKEN");
@@ -112,7 +112,7 @@ function constantTimeEqual(a, b) {
 }
 
 async function issueSession(env, userId) {
-  if (!env.AUTH_JWT_SECRET) throw new Error("AUTH_NOT_CONFIGURED");
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) throw new Error("AUTH_NOT_CONFIGURED");
   const now = Math.floor(Date.now() / 1000);
   const sessionId = crypto.randomUUID();
   const expiresAt = new Date((now + 43200) * 1000).toISOString();
@@ -163,6 +163,7 @@ async function createPrivateId(env) {
 }
 
 async function handleRegister(request, env) {
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
   if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
   const rate = await authRateLimit(request, env).catch(() => null);
   if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
@@ -191,6 +192,7 @@ async function handleRegister(request, env) {
 }
 
 async function handleLogin(request, env) {
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
   if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
   const rate = await authRateLimit(request, env).catch(() => null);
   if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
