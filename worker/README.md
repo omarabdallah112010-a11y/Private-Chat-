@@ -36,7 +36,7 @@ The Worker now provides these account endpoints:
 
 Usernames must be 3-24 Unicode letters, digits, or underscores. Passwords must be 12-128 characters. Passwords are stored as PBKDF2-HMAC-SHA-256 hashes with a unique random salt (310,000 iterations); raw passwords are never stored. Tokens are HS256 JWTs linked to a server-side session row, and every authenticated request checks that the session remains active. Logout revokes that session immediately.
 
-Set `AUTH_JWT_SECRET` as a Cloudflare Worker secret using a long random value. `JWT_ISSUER` and `JWT_AUDIENCE` are optional Worker variables; if set, the same exact values are embedded in and checked against issued tokens.
+Set `AUTH_JWT_SECRET` as a Cloudflare Worker secret using a random value of at least 32 characters (`npx wrangler secret put AUTH_JWT_SECRET`). Never paste the value into GitHub files or this chat. `JWT_ISSUER` and `JWT_AUDIENCE` are optional Worker variables; if set, the same exact values are embedded in and checked against issued tokens.
 
 This is the backend account foundation. A registration/login screen, password recovery, verified contact method, and full chat client still need to be built. Do not expose AI endpoints without the D1 migrations and authentication secret.
 
@@ -69,7 +69,7 @@ The client may send only user/assistant messages. The server owns the system pro
 
 ## Security hardening added
 
-The Worker now validates optional JWT issuer/audience claims, checks token time claims, limits request body size, enforces an account-level per-minute limit, and adds defensive HTTP response headers. Configure JWT_ISSUER and JWT_AUDIENCE only when the token issuer uses those exact values. The security schema is groundwork; it does not mean login, message APIs, or end-to-end encryption are complete.
+The Worker now validates JWT signatures and session state, checks token time claims, limits request body size, enforces account-level and IP-hash-based per-minute limits, and adds defensive HTTP response headers. Account registration/login/session/logout APIs are implemented; messaging endpoints and end-to-end encryption are not.
 
 
 ## Messaging encryption status
