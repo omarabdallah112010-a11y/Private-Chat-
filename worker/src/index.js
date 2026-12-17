@@ -652,6 +652,7 @@ async function handleBlockUser(request, env, privateId, unblock = false) {
   ).bind(privateId).first();
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (target.id === identity.userId) return json({ error: "CANNOT_BLOCK_SELF" }, 400);
+  if (env.ADMIN_USER_ID && target.id === env.ADMIN_USER_ID) return json({ error: "ADMIN_CANNOT_BE_BLOCKED" }, 403);
   if (unblock) {
     await env.DB.prepare("DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?")
       .bind(identity.userId, target.id).run();
@@ -792,8 +793,154 @@ async function handleGetGroupEnvelope(request, env, conversationId) {
   return json({ ok: true, ...envelope });
 }
 
+
+async function requireAdminRole(request, env, allowedRoles = ["admin"]) {
+  const identity = await requireIdentity(request, env);
+  if (env.ADMIN_USER_ID && identity.userId === env.ADMIN_USER_ID) {
+    return { ...identity, role: "admin" };
+  }
+  const record = await env.DB.prepare(
+    "SELECT role FROM user_roles WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  if (!record || !allowedRoles.includes(record.role)) throw new Error("ADMIN_FORBIDDEN");
+  return { ...identity, role: record.role };
+}
+
+async function writeAdminAudit(env, actorId, targetId, action, reason = "", metadata = {}) {
+  await env.DB.prepare(
+    "INSERT INTO admin_audit_logs (actor_id, target_user_id, action, reason, metadata_json) VALUES (?, ?, ?, ?, ?)"
+  ).bind(actorId, targetId || null, action, String(reason).slice(0, 300), JSON.stringify(metadata)).run();
+}
+
+async function handleAdminMe(request, env) {
+  try {
+    const admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]);
+    return json({ ok: true, role: admin.role, displayPrivateId: admin.role === "admin" ? "0" : null });
+  } catch (error) {
+    return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" },
+      error.message === "UNAUTHORIZED" ? 401 : 403);
+  }
+}
+
+async function handleAdminUsers(request, env, url) {
+  let admin;
+  try { admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  const q = (url.searchParams.get("q") || "").trim().slice(0, 64);
+  if (q.length < 2) return json({ ok: true, users: [] });
+  const result = await env.DB.prepare(
+    "SELECT id, private_id AS privateId, username, created_at AS createdAt, disabled_at AS disabledAt " +
+    "FROM users WHERE private_id = ? OR username LIKE ? COLLATE NOCASE " +
+    "ORDER BY created_at DESC LIMIT 50"
+  ).bind(q, "%" + q.replace(/[%_]/g, "") + "%").all();
+  return json({ ok: true, users: result.results || [], viewerRole: admin.role });
+}
+
+async function handleAdminReports(request, env) {
+  let admin;
+  try { admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  const result = await env.DB.prepare(
+    "SELECT r.id, r.reason_code AS reasonCode, r.status, r.created_at AS createdAt, " +
+    "reporter.private_id AS reporterPrivateId, reporter.username AS reporterUsername, " +
+    "sender.private_id AS senderPrivateId, sender.username AS senderUsername " +
+    "FROM message_reports r JOIN users reporter ON reporter.id = r.reporter_id " +
+    "JOIN encrypted_messages m ON m.id = r.message_id " +
+    "JOIN users sender ON sender.id = m.sender_id " +
+    "ORDER BY r.created_at DESC LIMIT 100"
+  ).all();
+  return json({ ok: true, reports: result.results || [], viewerRole: admin.role });
+}
+
+async function handleAdminReportStatus(request, env, reportId) {
+  let admin;
+  try { admin = await requireAdminRole(request, env, ["admin", "moderator"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const status = body.status;
+  if (!["reviewed", "closed", "pending"].includes(status)) return json({ error: "INVALID_REPORT_STATUS" }, 400);
+  const result = await env.DB.prepare(
+    "UPDATE message_reports SET status = ? WHERE id = ?"
+  ).bind(status, reportId).run();
+  if (!result.meta?.changes) return json({ error: "REPORT_NOT_FOUND" }, 404);
+  await writeAdminAudit(env, admin.userId, null, "report_status_changed", body.reason || "", { reportId, status });
+  return json({ ok: true, status });
+}
+
+async function handleAdminUserAction(request, env, privateId, action) {
+  let admin;
+  const roles = action === "role" ? ["admin"] : ["admin", "moderator"];
+  try { admin = await requireAdminRole(request, env, roles); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = await env.DB.prepare(
+    "SELECT id, private_id FROM users WHERE private_id = ?"
+  ).bind(privateId).first();
+  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (target.id === env.ADMIN_USER_ID) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
+  let body = {};
+  if (action === "role" || action === "disable") {
+    try { body = await readJsonBody(request, 4096); }
+    catch (error) { return json({ error: error.message }, 400); }
+  }
+  if (action === "block") {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)"
+    ).bind(admin.userId, target.id).run();
+  } else if (action === "unblock") {
+    await env.DB.prepare(
+      "DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?"
+    ).bind(admin.userId, target.id).run();
+  } else if (action === "disable") {
+    await env.DB.prepare("UPDATE users SET disabled_at = CURRENT_TIMESTAMP WHERE id = ?").bind(target.id).run();
+    await env.DB.prepare("UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL").bind(target.id).run();
+  } else if (action === "enable") {
+    await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").bind(target.id).run();
+  } else if (action === "role") {
+    const role = body.role;
+    if (!["moderator", "support"].includes(role)) return json({ error: "INVALID_ROLE" }, 400);
+    await env.DB.prepare(
+      "INSERT INTO user_roles (user_id, role, assigned_by) VALUES (?, ?, ?) " +
+      "ON CONFLICT(user_id) DO UPDATE SET role = excluded.role, assigned_by = excluded.assigned_by, assigned_at = CURRENT_TIMESTAMP"
+    ).bind(target.id, role, admin.userId).run();
+  }
+  await writeAdminAudit(env, admin.userId, target.id, "user_" + action, body.reason || "", { privateId });
+  return json({ ok: true, action, privateId });
+}
+
+async function handleAdminAudit(request, env) {
+  try { await requireAdminRole(request, env, ["admin"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  const result = await env.DB.prepare(
+    "SELECT a.id, actor.private_id AS actorPrivateId, target.private_id AS targetPrivateId, " +
+    "a.action, a.reason, a.metadata_json AS metadata, a.created_at AS createdAt " +
+    "FROM admin_audit_logs a JOIN users actor ON actor.id = a.actor_id " +
+    "LEFT JOIN users target ON target.id = a.target_user_id " +
+    "ORDER BY a.created_at DESC LIMIT 200"
+  ).all();
+  return json({ ok: true, events: result.results || [] });
+}
+
+async function handleAdminRoute(request, env, url) {
+  const path = url.pathname;
+  if (path === "/v1/admin/me" && request.method === "GET") return handleAdminMe(request, env);
+  if (path === "/v1/admin/users" && request.method === "GET") return handleAdminUsers(request, env, url);
+  if (path === "/v1/admin/reports" && request.method === "GET") return handleAdminReports(request, env);
+  if (path === "/v1/admin/audit" && request.method === "GET") return handleAdminAudit(request, env);
+  let match = path.match(/^\/v1\/admin\/reports\/([0-9a-f-]{36})\/status$/i);
+  if (match && request.method === "POST") return handleAdminReportStatus(request, env, match[1]);
+  match = path.match(/^\/v1\/admin\/users\/(\d{10})\/(block|disable|role)$/);
+  if (match && request.method === "POST") return handleAdminUserAction(request, env, match[1], match[2]);
+  match = path.match(/^\/v1\/admin\/users\/(\d{10})\/(block|disable)$/);
+  if (match && request.method === "DELETE") return handleAdminUserAction(request, env, match[1], match[2] === "block" ? "unblock" : "enable");
+  return null;
+}
+
 async function handleMessagingRoute(request, env, url) {
   const path = url.pathname;
+  if (path.startsWith("/v1/admin/")) return handleAdminRoute(request, env, url);
   if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
   let keyMatch = path.match(/^\/v1\/users\/(\d{10})\/key$/);
   if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
