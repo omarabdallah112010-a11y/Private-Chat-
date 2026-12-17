@@ -706,8 +706,100 @@ async function handleReportMessage(request, env) {
   return json({ ok: true, reportId }, 201);
 }
 
+
+async function handlePublishIdentityKey(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const key = body.publicKey;
+  if (!key || key.kty !== "EC" || key.crv !== "P-256" ||
+      typeof key.x !== "string" || typeof key.y !== "string" ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(key.x) ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(key.y)) {
+    return json({ error: "INVALID_PUBLIC_KEY" }, 400);
+  }
+  await env.DB.prepare(
+    "INSERT INTO user_identity_keys (user_id, public_key_jwk, key_version, updated_at) " +
+    "VALUES (?, ?, 1, CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET " +
+    "public_key_jwk = excluded.public_key_jwk, key_version = user_identity_keys.key_version + 1, updated_at = CURRENT_TIMESTAMP"
+  ).bind(identity.userId, JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] })).run();
+  const saved = await env.DB.prepare(
+    "SELECT key_version AS keyVersion, updated_at AS updatedAt FROM user_identity_keys WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  return json({ ok: true, ...saved });
+}
+
+async function handleGetIdentityKey(request, env, privateId) {
+  await requireIdentity(request, env);
+  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const key = await env.DB.prepare(
+    "SELECT u.private_id AS privateId, u.username, k.public_key_jwk AS publicKey, " +
+    "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
+    "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
+    "WHERE u.private_id = ? AND u.disabled_at IS NULL"
+  ).bind(privateId).first();
+  if (!key) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (!key.publicKey) return json({ error: "IDENTITY_KEY_NOT_SET" }, 404);
+  try { key.publicKey = JSON.parse(key.publicKey); }
+  catch { return json({ error: "IDENTITY_KEY_INVALID" }, 503); }
+  return json({ ok: true, ...key });
+}
+
+async function handleStoreGroupEnvelope(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 8192); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const recipientPrivateId = typeof body.recipientPrivateId === "string" ? body.recipientPrivateId : "";
+  const envelope = typeof body.envelope === "string" ? body.envelope : "";
+  const keyVersion = Number(body.keyVersion || 1);
+  if (!/^\d{10}$/.test(recipientPrivateId) ||
+      !/^[A-Za-z0-9_-]{40,4096}$/.test(envelope) ||
+      !Number.isInteger(keyVersion) || keyVersion < 1 || keyVersion > 1000000) {
+    return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+  }
+  const conversation = await env.DB.prepare(
+    "SELECT conversation_type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.conversation_type !== "group") return json({ error: "GROUP_NOT_FOUND" }, 404);
+  const sender = await env.DB.prepare(
+    "SELECT member_role FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+  ).bind(conversationId, identity.userId).first();
+  if (!sender || !["owner", "admin"].includes(sender.member_role)) return json({ error: "GROUP_KEY_PERMISSION_DENIED" }, 403);
+  const recipient = await env.DB.prepare(
+    "SELECT u.id FROM users u JOIN conversation_members m ON m.user_id = u.id " +
+    "WHERE u.private_id = ? AND m.conversation_id = ? AND m.left_at IS NULL AND u.disabled_at IS NULL"
+  ).bind(recipientPrivateId, conversationId).first();
+  if (!recipient) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  await env.DB.prepare(
+    "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
+    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id, recipient_id, key_version) DO UPDATE SET " +
+    "sender_id = excluded.sender_id, envelope = excluded.envelope, created_at = CURRENT_TIMESTAMP"
+  ).bind(conversationId, recipient.id, identity.userId, envelope, keyVersion).run();
+  return json({ ok: true, stored: true });
+}
+
+async function handleGetGroupEnvelope(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const envelope = await env.DB.prepare(
+    "SELECT envelope, key_version AS keyVersion, sender_id AS senderId, created_at AS createdAt " +
+    "FROM conversation_key_envelopes WHERE conversation_id = ? AND recipient_id = ? " +
+    "ORDER BY key_version DESC LIMIT 1"
+  ).bind(conversationId, identity.userId).first();
+  if (!envelope) return json({ error: "GROUP_KEY_NOT_AVAILABLE" }, 404);
+  return json({ ok: true, ...envelope });
+}
+
 async function handleMessagingRoute(request, env, url) {
   const path = url.pathname;
+  if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
+  let keyMatch = path.match(/^\/v1\/users\/(\d{10})\/key$/);
+  if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
+  let envelopeMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelope$/);
+  if (envelopeMatch && request.method === "POST") return handleStoreGroupEnvelope(request, env, decodeURIComponent(envelopeMatch[1]));
+  if (envelopeMatch && request.method === "GET") return handleGetGroupEnvelope(request, env, decodeURIComponent(envelopeMatch[1]));
   if (request.method === "POST" && path === "/v1/conversations/direct") return handleCreateDirect(request, env);
   if (request.method === "POST" && path === "/v1/conversations/group") return handleCreateGroup(request, env);
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
