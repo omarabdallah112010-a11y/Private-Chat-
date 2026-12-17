@@ -6,7 +6,7 @@ Backend foundation for the Private Chat AI service. The static GitHub Pages site
 
 - Cloudflare Worker API at `POST /v1/ai/chat`.
 - Provider fallback order: Groq, Gemini, OpenRouter, then Cloudflare Workers AI.
-- JWT verification (HS256) for an upstream account/authentication service.
+- Account registration, login, session validation, and logout using server-issued HS256 JWTs.
 - Per-user daily request accounting in D1.
 - Strict message validation and origin allow-list.
 - Conversation text is not written to D1 by this Worker.
@@ -17,12 +17,12 @@ Backend foundation for the Private Chat AI service. The static GitHub Pages site
 2. Replace `database_id` in `wrangler.toml` with the ID returned by Cloudflare.
 3. Apply every pending migration (0001 through 0003): `npm run db:migrate:remote`.
 4. Set Worker secrets with Wrangler:
-   - `AUTH_JWT_SECRET` (same signing secret as the app's authentication service).
+   - `AUTH_JWT_SECRET` (a long random secret used only by the Worker).
    - `GROQ_API_KEY` (optional).
    - `GEMINI_API_KEY` (optional).
    - `OPENROUTER_API_KEY` (optional).
-6. Configure `ALLOWED_ORIGINS` for the real app domains.
-7. Deploy with `npm run deploy`.
+5. Configure `ALLOWED_ORIGINS` for the real app domains.
+6. Deploy with `npm run deploy`.
 
 Do not put secrets in GitHub files, browser JavaScript, chat messages, or screenshots. Use Cloudflare Worker secrets.
 
@@ -64,7 +64,7 @@ The client may send only user/assistant messages. The server owns the system pro
 - Provider free quotas are not identical and can change. Fallback handles provider errors; it does not promise unlimited free AI.
 - The daily counter is an application limit, not a live reading of each provider's remaining quota.
 - A request is counted before provider execution, including a failed provider attempt.
-- Add a real account/authentication service and abuse controls before public launch.
+- Password recovery, verified contact methods, account-management UI, and broader abuse controls are still required before public launch.
 
 
 ## Security hardening added
