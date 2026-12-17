@@ -6,28 +6,29 @@
 
 document.addEventListener("DOMContentLoaded", () => {
     const animatedElements = document.querySelectorAll(
-        ".feature-card, .terms-card, .faq-item, " +
-        ".privacy-card, .about-card, .download-content, " +
-        ".download-visual"
+        ".feature, .feature-card, .terms-card, " +
+        ".faq-item, .privacy-card, .about-card, " +
+        ".about-block, .download-content, .download-visual"
     );
 
-    // احترام إعدادات تقليل الحركة في الجهاز.
+    // احترام إعدادات تقليل الحركة.
     const prefersReducedMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)"
     ).matches;
 
     if (prefersReducedMotion) return;
 
-    // إضافة خصائص الحركة للعناصر.
+    // إضافة فئة الحركة للعناصر.
     animatedElements.forEach(element => {
         element.classList.add("pc-reveal");
     });
 
-    // استخدام الحركة العادية إذا لم يدعم المتصفح المراقبة.
+    // إظهار العناصر إذا لم يدعم المتصفح المراقبة.
     if (!("IntersectionObserver" in window)) {
         animatedElements.forEach(element => {
             element.classList.add("pc-visible");
         });
+
         return;
     }
 
@@ -36,7 +37,6 @@ document.addEventListener("DOMContentLoaded", () => {
             entries.forEach(entry => {
                 if (entry.isIntersecting) {
                     entry.target.classList.add("pc-visible");
-
                     currentObserver.unobserve(entry.target);
                 }
             });
