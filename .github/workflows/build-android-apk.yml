@@ -16,6 +16,7 @@ on:
       - 'package.json'
       - 'capacitor.config.json'
       - 'worker/src/**'
+      - 'worker/README.md'
       - 'worker/migrations/**'
       - 'worker/wrangler.toml'
       - '.github/workflows/build-android-apk.yml'
@@ -124,6 +125,16 @@ jobs:
               raise SystemExit("Conversation metadata migration is incomplete")
           if "last_read_at" not in member_columns:
               raise SystemExit("Conversation read cursor migration is incomplete")
+
+          worker_source = Path("worker/src/index.js").read_text(encoding="utf-8")
+          required_routes = [
+              "/v1/conversations/direct", "/v1/conversations/group",
+              "/v1/conversations", "/v1/blocks", "/v1/reports/messages",
+              "handleSendMessage", "handleListMessages", "handleBlockUser"
+          ]
+          missing_routes = [route for route in required_routes if route not in worker_source]
+          if missing_routes:
+              raise SystemExit(f"Missing messaging API routes: {missing_routes}")
 
           print("D1 migration schema smoke test passed")
           PY
