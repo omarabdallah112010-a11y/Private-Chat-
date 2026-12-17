@@ -1,20 +1,23 @@
 # Private Chat Android APK
 
-## Current scope
-This build wraps the existing Private Chat website in an Android WebView using Capacitor 8. It is an installable Android package for preview/testing; it is not yet the full native messaging product. The current website is still a project landing page, not a working chat client.
+## Current build
 
-## Build from GitHub Actions
-1. Open the repository on GitHub and select the `feature/private-chat-ai-foundation` branch.
-2. Open the Actions tab.
-3. Select `Build Private Chat Android APK`.
-4. Choose `Run workflow` and run it on the development branch.
-5. Open the completed workflow run and download the `Private-Chat-debug-APK` artifact.
-6. Extract the ZIP and install `app-debug.apk` on an Android device for testing.
+The project uses Capacitor 8 to package the messenger interface from `app.html` into an Android WebView. The preparation script copies the app assets into `www` and makes the messenger the Android launch page.
 
-The workflow also runs automatically when relevant website or Android build configuration files change on the development branch.
+GitHub Actions has successfully completed the **Build installable debug APK** job. The output is a debug-signed APK for preview and testing. It is not a production-signed release.
+
+## Download the latest debug APK
+
+1. Open the repository's **Actions** tab.
+2. Select the latest successful **Build Private Chat Android APK** run.
+3. Open the run's **Artifacts** section.
+4. Download `Private-Chat-debug-APK`, extract the ZIP, and install `app-debug.apk` for testing.
+
+The artifact is temporary and follows the workflow retention period. A new successful run creates a fresh artifact.
 
 ## Build locally
-Requires Node.js 22+, Android Studio/SDK, and Java 21.
+
+Requirements: Node.js 22+, Java 21, Android SDK.
 
 ```bash
 npm install
@@ -25,8 +28,14 @@ cd android
 ./gradlew assembleDebug
 ```
 
-## Release notes
-- The workflow creates a debug-signed APK for testing, not a Play Store release.
-- A production release needs a securely managed signing key and a signed release build. Never commit keystore files or passwords.
-- The app package ID is `com.privatechat.app`.
-- The app bundles the current website assets; it does not yet implement messaging, accounts, calls, notifications, or end-to-end encryption.
+## Before public release
+
+- Deploy and configure the Cloudflare Worker and D1 database.
+- Configure the production API URL and test account flows against the live service.
+- Test installation, app lifecycle, navigation, keyboard behavior, and supported Android versions.
+- Create a protected Android release signing key outside GitHub source files.
+- Configure signing through protected CI secrets or a secure release environment.
+- Build and verify a signed release APK/AAB; do not distribute the debug APK as the public release.
+- Complete privacy, security, and cryptographic reviews.
+
+The app package ID is `com.privatechat.app`. A successful APK build proves packaging only; it does not prove that the backend is deployed or that the messaging system is ready for real private communications.
