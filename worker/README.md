@@ -34,11 +34,16 @@ The message table stores ciphertext, nonce, and crypto version only. The server 
    - AUTH_JWT_SECRET: random secret with at least 32 characters.
    - ADMIN_USER_ID: the UUID (user.id) of the designated primary admin account, set only after the account is created. This account is exposed in the app as Admin ID 0; ordinary users cannot assign themselves this identity.
    - Optional provider secrets: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
-5. Set ALLOWED_ORIGINS to the exact production website origin. Include the Android app origin only if it is intentionally used.
+5. Set ALLOWED_ORIGINS to the exact production website origin. The checked-in configuration allows the GitHub Pages origin and Capacitor Android's `https://localhost` origin.
 6. Deploy with npm run deploy:worker.
 7. Open app.html, enter the deployed HTTPS Worker URL, and save the connection.
 
 Never commit API keys, JWT secrets, or the admin account UUID to public source files. Do not send secrets in chat.
+
+## Health and readiness
+
+- GET `/health` confirms the Worker process responds.
+- GET `/ready` checks the D1 binding, D1 connectivity, and JWT secret configuration. It returns HTTP 503 until those dependencies are ready.
 
 ## Authentication and account keys
 
