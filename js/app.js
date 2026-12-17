@@ -1,0 +1,579 @@
+(() => {
+  "use strict";
+
+  const $ = (selector) => document.querySelector(selector);
+  const state = {
+    api: localStorage.getItem("pc_api_url") || "",
+    token: sessionStorage.getItem("pc_access_token") || "",
+    user: null,
+    identityPrivateKey: null,
+    identityPublicJwk: null,
+    conversations: [],
+    active: null,
+    conversationKey: null,
+    statusTimer: null
+  };
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const b64 = (bytes) => {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  };
+  const unb64 = (value) => {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
+    return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  };
+  const encodeJson = (value) => b64(encoder.encode(JSON.stringify(value)));
+  const decodeJson = (value) => JSON.parse(decoder.decode(unb64(value)));
+
+  function status(message, error = false) {
+    const node = $("#app-status");
+    node.textContent = message;
+    node.style.background = error ? "#9d3030" : "#15363c";
+    node.classList.add("visible");
+    clearTimeout(state.statusTimer);
+    state.statusTimer = setTimeout(() => node.classList.remove("visible"), 4200);
+  }
+
+  function setConnectionStatus(message, error = false) {
+    const node = $("#connection-status");
+    node.textContent = message;
+    node.style.color = error ? "#b23b3b" : "var(--muted)";
+  }
+
+  function apiUrl(path) {
+    if (!state.api) throw new Error("أدخل عنوان الخادم أولًا.");
+    return state.api.replace(/\/+$/, "") + path;
+  }
+
+  async function api(path, options = {}) {
+    const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+    if (state.token) headers.Authorization = "Bearer " + state.token;
+    let response;
+    try {
+      response = await fetch(apiUrl(path), { ...options, headers });
+    } catch {
+      throw new Error("تعذر الاتصال بالخادم. تحقق من عنوانه واتصال الإنترنت.");
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const messages = {
+        AUTH_NOT_CONFIGURED: "الخادم لم يُجهّز سرّ تسجيل الدخول بعد.",
+        DATABASE_NOT_CONFIGURED: "قاعدة البيانات غير مربوطة بالخادم.",
+        UNAUTHORIZED: "انتهت الجلسة. سجّل الدخول من جديد.",
+        INVALID_CREDENTIALS: "بيانات الدخول غير صحيحة.",
+        USERNAME_UNAVAILABLE: "اسم المستخدم مستخدم بالفعل.",
+        PASSWORD_REQUIREMENTS: "كلمة المرور يجب أن تكون 12 حرفًا على الأقل.",
+        USER_NOT_FOUND: "لم يتم العثور على الحساب.",
+        IDENTITY_KEY_NOT_SET: "الحساب لم ينشئ مفتاح تشفير بعد.",
+        DIRECT_MESSAGE_BLOCKED: "لا يمكن بدء هذه المحادثة بسبب إعدادات الحظر.",
+        DAILY_LIMIT_REACHED: "انتهى وقت استخدام Private Chat AI."
+      };
+      throw new Error(messages[data.error] || data.message || data.error || "حدث خطأ في الخادم (" + response.status + ").");
+    }
+    return data;
+  }
+
+  function openLocalDb() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open("PrivateChatLocalVault", 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities");
+        if (!db.objectStoreNames.contains("conversationKeys")) db.createObjectStore("conversationKeys");
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function vaultGet(store, key) {
+    const db = await openLocalDb();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(store, "readonly").objectStore(store).get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function vaultPut(store, key, value) {
+    const db = await openLocalDb();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(store, "readwrite");
+      transaction.objectStore(store).put(value, key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  }
+
+  async function derivePasswordWrappingKey(password, salt) {
+    const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
+      material,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  async function saveIdentity(privateJwk, publicJwk, password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const wrappingKey = await derivePasswordWrappingKey(password, salt);
+    const encrypted = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      wrappingKey,
+      encoder.encode(JSON.stringify(privateJwk))
+    );
+    await vaultPut("identities", state.user.id, {
+      salt: b64(salt), iv: b64(iv), ciphertext: b64(new Uint8Array(encrypted)),
+      publicJwk, createdAt: new Date().toISOString()
+    });
+  }
+
+  async function unlockIdentity(password) {
+    const local = await vaultGet("identities", state.user.id);
+    if (local) {
+      try {
+        const wrappingKey = await derivePasswordWrappingKey(password, unb64(local.salt));
+        const plain = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: unb64(local.iv) },
+          wrappingKey,
+          unb64(local.ciphertext)
+        );
+        const privateJwk = JSON.parse(decoder.decode(plain));
+        state.identityPrivateKey = await crypto.subtle.importKey(
+          "jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
+        );
+        state.identityPublicJwk = local.publicJwk;
+        return;
+      } catch {
+        throw new Error("تعذر فتح مفتاح هذا الجهاز. تأكد من كلمة المرور التي أنشأت بها المفتاح.");
+      }
+    }
+
+    let existing = null;
+    try { existing = await api("/v1/users/" + encodeURIComponent(state.user.privateId) + "/key"); }
+    catch (error) {
+      if (!String(error.message).includes("مفتاح تشفير")) throw error;
+    }
+    if (existing?.publicKey) {
+      throw new Error("هذا الحساب لديه مفتاح تشفير سابق غير موجود على هذا الجهاز. لا يمكن استعادته تلقائيًا؛ لا تنشئ مفتاحًا جديدًا حتى لا تفقد الوصول إلى المحادثات القديمة.");
+    }
+
+    const pair = await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
+    );
+    const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    state.identityPrivateKey = pair.privateKey;
+    state.identityPublicJwk = publicJwk;
+    await saveIdentity(privateJwk, publicJwk, password);
+    await api("/v1/me/key", {
+      method: "POST",
+      body: JSON.stringify({ publicKey: publicJwk })
+    });
+  }
+
+  async function deriveAesKey(privateKey, publicJwk, saltText, infoText) {
+    const publicKey = await crypto.subtle.importKey(
+      "jwk", publicJwk, { name: "ECDH", namedCurve: "P-256" }, false, []
+    );
+    const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: publicKey }, privateKey, 256);
+    const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: encoder.encode(saltText), info: encoder.encode(infoText) },
+      material,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  async function getConversationKey(conversation) {
+    if (state.conversationKey && state.active?.id === conversation.id) return state.conversationKey;
+    if (conversation.type === "direct") {
+      const peerId = conversation.peer?.privateId;
+      if (!peerId) throw new Error("بيانات الطرف الآخر غير متاحة.");
+      const peer = await api("/v1/users/" + encodeURIComponent(peerId) + "/key");
+      state.conversationKey = await deriveAesKey(
+        state.identityPrivateKey, peer.publicKey, conversation.id, "PrivateChat direct v1"
+      );
+    } else {
+      let key = await vaultGet("conversationKeys", conversation.id);
+      if (!key) {
+        const envelopeResponse = await api("/v1/conversations/" + encodeURIComponent(conversation.id) + "/key-envelope");
+        const envelope = decodeJson(envelopeResponse.envelope);
+        const wrappingKey = await deriveAesKey(
+          state.identityPrivateKey,
+          envelope.ephemeralPublicKey,
+          conversation.id + ":" + state.user.privateId,
+          "PrivateChat group envelope v1"
+        );
+        const rawKey = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: unb64(envelope.iv) },
+          wrappingKey,
+          unb64(envelope.ciphertext)
+        );
+        key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+        await vaultPut("conversationKeys", conversation.id, key);
+      }
+      state.conversationKey = key;
+    }
+    return state.conversationKey;
+  }
+
+  async function encryptMessage(text, key) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(text));
+    return { ciphertext: b64(new Uint8Array(ciphertext)), nonce: b64(iv), cryptoVersion: 1 };
+  }
+
+  async function decryptMessage(message, key) {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(message.nonce) }, key, unb64(message.ciphertext)
+    );
+    return decoder.decode(plain);
+  }
+
+  async function refreshConversations() {
+    const data = await api("/v1/conversations");
+    state.conversations = data.conversations || [];
+    renderConversations();
+    if (state.active) {
+      const latest = state.conversations.find((item) => item.id === state.active.id);
+      if (latest) state.active = latest;
+    }
+  }
+
+  function renderConversations() {
+    const host = $("#conversation-list");
+    const query = $("#conversation-search").value.trim().toLowerCase();
+    host.replaceChildren();
+    const list = state.conversations.filter((item) => {
+      const title = item.type === "direct" ? item.peer?.username || item.peer?.privateId || "" : item.title || "";
+      return title.toLowerCase().includes(query);
+    });
+    if (!list.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد محادثات مطابقة.";
+      host.append(empty);
+      return;
+    }
+    for (const item of list) {
+      const title = item.type === "direct"
+        ? (item.peer?.username || item.peer?.privateId || "محادثة فردية")
+        : (item.title || "مجموعة");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "conversation-item" + (state.active?.id === item.id ? " active" : "");
+      const avatar = document.createElement("span");
+      avatar.className = "conversation-avatar";
+      avatar.textContent = title.slice(0, 1).toUpperCase();
+      const copy = document.createElement("span");
+      copy.className = "conversation-copy";
+      const strong = document.createElement("strong");
+      strong.textContent = title;
+      const small = document.createElement("small");
+      small.textContent = item.type === "group" ? "مجموعة · " + item.memberCount + " أعضاء" : "محادثة فردية";
+      copy.append(strong, small);
+      button.append(avatar, copy);
+      button.addEventListener("click", () => openConversation(item));
+      host.append(button);
+    }
+  }
+
+  async function renderMessages() {
+    if (!state.active) return;
+    const host = $("#message-list");
+    host.replaceChildren();
+    let key;
+    try { key = await getConversationKey(state.active); }
+    catch (error) {
+      const note = document.createElement("p");
+      note.className = "empty-state";
+      note.textContent = error.message;
+      host.append(note);
+      return;
+    }
+    const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
+    for (const message of data.messages || []) {
+      const bubble = document.createElement("article");
+      bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
+      let text;
+      try { text = await decryptMessage(message, key); }
+      catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
+      const content = document.createElement("span");
+      content.textContent = text;
+      const meta = document.createElement("small");
+      meta.textContent = new Date(message.createdAt).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+      bubble.append(content, meta);
+      host.append(bubble);
+    }
+    host.scrollTop = host.scrollHeight;
+  }
+
+  async function openConversation(conversation) {
+    state.active = conversation;
+    state.conversationKey = null;
+    $("#chat-empty").hidden = true;
+    $("#active-chat").hidden = false;
+    $("#chat-title").textContent = conversation.type === "direct"
+      ? (conversation.peer?.username || conversation.peer?.privateId || "محادثة فردية")
+      : (conversation.title || "مجموعة");
+    $("#chat-subtitle").textContent = conversation.type === "group" ? "مجموعة مشفّرة تجريبيًا" : "محادثة فردية";
+    renderConversations();
+    try { await renderMessages(); }
+    catch (error) { status(error.message, true); }
+  }
+
+  async function createDirect() {
+    const privateId = prompt("اكتب Private ID المكوّن من 10 أرقام:");
+    if (!privateId) return;
+    const data = await api("/v1/conversations/direct", {
+      method: "POST", body: JSON.stringify({ privateId: privateId.trim() })
+    });
+    await refreshConversations();
+    const item = state.conversations.find((conversation) => conversation.id === data.conversationId);
+    if (item) await openConversation(item);
+    status(data.existing ? "المحادثة موجودة بالفعل." : "تم إنشاء المحادثة.");
+  }
+
+  async function createGroup() {
+    const title = prompt("اسم المجموعة (حتى 60 حرفًا):");
+    if (!title?.trim()) return;
+    const rawIds = prompt("اكتب Private IDs للأعضاء مفصولة بفواصل، بحد أقصى 49 عضوًا:");
+    if (!rawIds) return;
+    const memberPrivateIds = [...new Set(rawIds.split(",").map((id) => id.trim()).filter(Boolean))];
+    if (!memberPrivateIds.length || memberPrivateIds.some((id) => !/^\d{10}$/.test(id))) {
+      throw new Error("تأكد من كتابة Private IDs صحيحة من 10 أرقام.");
+    }
+    const created = await api("/v1/conversations/group", {
+      method: "POST", body: JSON.stringify({ title: title.trim(), memberPrivateIds })
+    });
+    const rawGroupKey = crypto.getRandomValues(new Uint8Array(32));
+    const groupKey = await crypto.subtle.importKey("raw", rawGroupKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+    await vaultPut("conversationKeys", created.conversationId, groupKey);
+
+    for (const recipientPrivateId of memberPrivateIds) {
+      const recipient = await api("/v1/users/" + encodeURIComponent(recipientPrivateId) + "/key");
+      const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+      const wrappingKey = await deriveAesKey(
+        ephemeral.privateKey,
+        recipient.publicKey,
+        created.conversationId + ":" + recipientPrivateId,
+        "PrivateChat group envelope v1"
+      );
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, rawGroupKey);
+      const ephemeralPublicKey = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
+      const envelope = encodeJson({
+        ephemeralPublicKey,
+        iv: b64(iv),
+        ciphertext: b64(new Uint8Array(ciphertext))
+      });
+      await api("/v1/conversations/" + encodeURIComponent(created.conversationId) + "/key-envelope", {
+        method: "POST",
+        body: JSON.stringify({ recipientPrivateId, envelope, keyVersion: 1 })
+      });
+    }
+    await refreshConversations();
+    const item = state.conversations.find((conversation) => conversation.id === created.conversationId);
+    if (item) await openConversation(item);
+    status("تم إنشاء المجموعة وتوزيع مفاتيحها المشفّرة.");
+  }
+
+  async function sendMessage(event) {
+    event.preventDefault();
+    const input = $("#message-input");
+    const text = input.value.trim();
+    if (!text || !state.active) return;
+    const button = $("#send-form button");
+    button.disabled = true;
+    try {
+      const key = await getConversationKey(state.active);
+      const payload = await encryptMessage(text, key);
+      await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
+        method: "POST", body: JSON.stringify(payload)
+      });
+      input.value = "";
+      await renderMessages();
+      await refreshConversations();
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function showBlocks() {
+    const data = await api("/v1/blocks");
+    renderBlockList($("#blocked-by-me"), data.blockedByMe || [], true);
+    renderBlockList($("#blocked-me"), data.blockedMe || [], false);
+    $("#messenger").hidden = true;
+    $("#blocks-panel").hidden = false;
+  }
+
+  function renderBlockList(host, users, canUnblock) {
+    host.replaceChildren();
+    if (!users.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد حسابات.";
+      host.append(empty);
+      return;
+    }
+    for (const user of users) {
+      const row = document.createElement("div");
+      row.className = "block-row";
+      const label = document.createElement("span");
+      const name = document.createElement("strong");
+      name.textContent = user.username;
+      const id = document.createElement("small");
+      id.textContent = "Private ID: " + user.privateId;
+      label.append(name, id);
+      row.append(label);
+      if (canUnblock) {
+        const button = document.createElement("button");
+        button.className = "quiet-button";
+        button.textContent = "إلغاء الحظر";
+        button.addEventListener("click", async () => {
+          await api("/v1/users/" + encodeURIComponent(user.privateId) + "/block", { method: "DELETE" });
+          await showBlocks();
+          status("تم إلغاء الحظر.");
+        });
+        row.append(button);
+      }
+      host.append(row);
+    }
+  }
+
+  async function blockCurrentPeer() {
+    if (!state.active || state.active.type !== "direct" || !state.active.peer?.privateId) return;
+    if (!confirm("هل تريد حظر هذا الحساب؟")) return;
+    await api("/v1/users/" + encodeURIComponent(state.active.peer.privateId) + "/block", { method: "POST", body: "{}" });
+    status("تم حظر الحساب.");
+    await refreshConversations();
+  }
+
+  function enterMessenger() {
+    $("#setup-panel").hidden = true;
+    $("#messenger").hidden = false;
+    $("#blocks-panel").hidden = true;
+    $("#logout-button").hidden = false;
+    $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
+  }
+
+  async function finishAuthentication(data, password) {
+    state.token = data.accessToken;
+    sessionStorage.setItem("pc_access_token", state.token);
+    state.user = data.user;
+    await unlockIdentity(password);
+    enterMessenger();
+    await refreshConversations();
+    status("تم تسجيل الدخول بنجاح. احتفظ بكلمة مرورك ومفتاح جهازك.");
+  }
+
+  async function register(event) {
+    event.preventDefault();
+    const username = $("#register-username").value.trim();
+    const password = $("#register-password").value;
+    const data = await api("/v1/auth/register", {
+      method: "POST", body: JSON.stringify({ username, password })
+    });
+    await finishAuthentication(data, password);
+  }
+
+  async function login(event) {
+    event.preventDefault();
+    const identifier = $("#login-identifier").value.trim();
+    const password = $("#login-password").value;
+    const data = await api("/v1/auth/login", {
+      method: "POST", body: JSON.stringify({ identifier, password })
+    });
+    await finishAuthentication(data, password);
+  }
+
+  async function logout() {
+    try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
+    state.token = "";
+    state.user = null;
+    state.identityPrivateKey = null;
+    state.identityPublicJwk = null;
+    state.active = null;
+    state.conversationKey = null;
+    sessionStorage.removeItem("pc_access_token");
+    $("#messenger").hidden = true;
+    $("#blocks-panel").hidden = true;
+    $("#active-chat").hidden = true;
+    $("#chat-empty").hidden = false;
+    $("#setup-panel").hidden = false;
+    $("#logout-button").hidden = true;
+    $("#account-label").textContent = "";
+    status("تم تسجيل الخروج.");
+  }
+
+  async function initialize() {
+    $("#api-url").value = state.api;
+    $("#save-api").addEventListener("click", async () => {
+      const value = $("#api-url").value.trim().replace(/\/+$/, "");
+      if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(value)) {
+        setConnectionStatus("أدخل عنوان HTTPS صالحًا للخادم.", true);
+        return;
+      }
+      state.api = value;
+      localStorage.setItem("pc_api_url", value);
+      try {
+        const health = await api("/health");
+        setConnectionStatus("اتصال الخادم ناجح: " + (health.service || "Private Chat"));
+      } catch (error) {
+        setConnectionStatus(error.message, true);
+      }
+    });
+
+    $("#login-form").addEventListener("submit", (event) => login(event).catch((error) => status(error.message, true)));
+    $("#register-form").addEventListener("submit", (event) => register(event).catch((error) => status(error.message, true)));
+    $("#logout-button").addEventListener("click", () => logout());
+    $("#new-direct").addEventListener("click", () => createDirect().catch((error) => status(error.message, true)));
+    $("#new-group").addEventListener("click", () => createGroup().catch((error) => status(error.message, true)));
+    $("#conversation-search").addEventListener("input", renderConversations);
+    $("#send-form").addEventListener("submit", (event) => sendMessage(event).catch((error) => status(error.message, true)));
+    $("#refresh-messages").addEventListener("click", () => renderMessages().catch((error) => status(error.message, true)));
+    $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
+    $("#close-blocks").addEventListener("click", () => {
+      $("#blocks-panel").hidden = true;
+      $("#messenger").hidden = false;
+    });
+
+    if (state.api) {
+      try {
+        const health = await api("/health");
+        setConnectionStatus("الخادم متاح: " + (health.service || "Private Chat"));
+      } catch (error) {
+        setConnectionStatus(error.message, true);
+      }
+    }
+
+    if (state.token) {
+      try {
+        const me = await api("/v1/auth/me");
+        state.user = me.user;
+        $("#setup-panel").hidden = true;
+        $("#messenger").hidden = false;
+        $("#logout-button").hidden = false;
+        $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
+        // The private identity key is intentionally not unlocked without the password.
+        await refreshConversations();
+        status("الجلسة مستمرة. أعد تسجيل الدخول لفتح مفتاح التشفير على هذا الجهاز.");
+      } catch {
+        sessionStorage.removeItem("pc_access_token");
+        state.token = "";
+      }
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", initialize);
+})();
