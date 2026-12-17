@@ -730,7 +730,15 @@ export default {
     else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
     else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
     else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
-    else response = await handleMessagingRoute(request, env, url);
+    else {
+      try { response = await handleMessagingRoute(request, env, url); }
+      catch (error) {
+        response = json(
+          { error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "REQUEST_FAILED" },
+          error.message === "UNAUTHORIZED" ? 401 : 500
+        );
+      }
+    }
     if (response) {
       const merged = new Headers(response.headers);
       for (const [key, value] of Object.entries(headers)) if (value) merged.set(key, value);
