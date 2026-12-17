@@ -16,6 +16,7 @@ CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct"
 binding = "DB"
 database_name = "private-chat-db"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
 
 [ai]
 binding = "AI"
