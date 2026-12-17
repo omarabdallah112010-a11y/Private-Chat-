@@ -1,0 +1,92 @@
+
+/* =====================================
+   Private Chat - Animations
+   Smooth reveal and transition effects
+===================================== */
+
+.pc-reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+        opacity 0.7s ease,
+        transform 0.7s ease;
+}
+
+.pc-reveal.pc-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+/* Hover effects */
+.feature-card,
+.terms-card,
+.faq-item,
+.privacy-card,
+.about-card,
+.download-content,
+.download-visual {
+    transition:
+        transform 0.3s ease,
+        box-shadow 0.3s ease,
+        border-color 0.3s ease;
+}
+
+.feature-card:hover,
+.terms-card:hover,
+.privacy-card:hover,
+.about-card:hover {
+    transform: translateY(-5px);
+}
+
+/* Button animation */
+button,
+.download-button,
+a {
+    -webkit-tap-highlight-color: transparent;
+}
+
+button,
+.download-button {
+    transition:
+        transform 0.2s ease,
+        opacity 0.2s ease,
+        background-color 0.2s ease;
+}
+
+button:active,
+.download-button:active {
+    transform: scale(0.97);
+}
+
+/* FAQ animation */
+.faq-item[open] {
+    animation: faq-open 0.3s ease;
+}
+
+@keyframes faq-open {
+    from {
+        opacity: 0.7;
+        transform: translateY(6px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Reduced motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+
+    .pc-reveal {
+        opacity: 1;
+        transform: none;
+    }
+}
