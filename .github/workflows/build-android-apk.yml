@@ -23,6 +23,8 @@ on:
       - 'capacitor.config.json'
       - 'worker/src/**'
       - 'worker/README.md'
+      - 'worker/package.json'
+      - 'docs/**'
       - 'worker/migrations/**'
       - 'worker/wrangler.toml'
       - '.github/workflows/build-android-apk.yml'
