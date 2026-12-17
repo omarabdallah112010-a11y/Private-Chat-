@@ -22,11 +22,16 @@
 
 <body>
 
-<header class="site-header">
-    <nav class="navbar">
-        <a href="../index.html" class="logo">Private Chat</a>
+<header class="header">
+    <nav class="container nav">
+
+        <a href="../index.html" class="brand">
+            <span class="logo">PC</span>
+            <b>Private Chat</b>
+        </a>
 
         <button id="menu-toggle"
+                class="menu-toggle"
                 type="button"
                 aria-label="فتح القائمة"
                 aria-expanded="false"
@@ -34,10 +39,10 @@
             ☰
         </button>
 
-        <div id="nav-menu" class="nav-menu">
+        <div id="nav-menu" class="nav-links">
             <a href="../index.html">الرئيسية</a>
             <a href="features.html">المميزات</a>
-            <a href="privacy.html">الخصوصية</a>
+            <a href="privacy-policy.html">الخصوصية</a>
             <a href="about.html">عن المشروع</a>
             <a href="faq.html">الأسئلة الشائعة</a>
             <a href="download.html" aria-current="page">تحميل التطبيق</a>
@@ -48,6 +53,7 @@
                 aria-label="تغيير المظهر">
             🌙
         </button>
+
     </nav>
 </header>
 
@@ -56,21 +62,27 @@
     <section class="download-hero">
 
         <div class="download-content">
-            <span class="section-tag">Private Chat App</span>
 
-            <h1>تجربتك الجديدة في التواصل تبدأ هنا</h1>
+            <span class="section-tag">PRIVATE CHAT APP</span>
+
+            <h1>
+                تجربتك الجديدة في التواصل تبدأ هنا
+            </h1>
 
             <p>
-                نعمل على تطوير تطبيق Private Chat لتقديم تجربة
-                مراسلة عصرية تهتم بسهولة الاستخدام والخصوصية.
+                نعمل على تطوير تطبيق Private Chat لتقديم
+                تجربة مراسلة عصرية تهتم بسهولة الاستخدام
+                والخصوصية.
             </p>
 
             <div class="download-status"
                  id="download-status"
                  role="status"
                  aria-live="polite">
+
                 <span class="status-dot"></span>
                 التطبيق قيد التطوير
+
             </div>
 
             <button class="download-button"
@@ -84,10 +96,13 @@
                 سيتم توفير رابط التحميل الرسمي بعد اكتمال
                 التطوير والاختبارات.
             </p>
+
         </div>
 
         <div class="download-visual">
+
             <div class="app-preview">
+
                 <div class="app-preview-icon">PC</div>
 
                 <h2>Private Chat</h2>
@@ -97,18 +112,24 @@
                 <div class="preview-line"></div>
                 <div class="preview-line short"></div>
                 <div class="preview-circle"></div>
+
             </div>
+
         </div>
 
     </section>
 
 </main>
 
-<footer class="site-footer">
-    <p>
-        © <span id="year"></span>
-        Private Chat. جميع الحقوق محفوظة.
-    </p>
+<footer class="footer">
+    <div class="container">
+        <strong>Private Chat</strong>
+
+        <p>
+            © <span id="year"></span>
+            Private Chat. جميع الحقوق محفوظة.
+        </p>
+    </div>
 </footer>
 
 </body>
