@@ -21,7 +21,8 @@
 - [خطة التطوير والحالة](docs/PRODUCT-ROADMAP.md)
 - [خط الأساس الأمني وحدود التشفير](docs/SECURITY-BASELINE.md)
 - [إعداد APK لنظام Android](docs/ANDROID-APK.md)
-- [خطوات نشر Cloudflare](docs/CLOUDFLARE-DEPLOYMENT.md)
+- [خطوات نشر Cloudflare يدويًا](docs/CLOUDFLARE-DEPLOYMENT.md)
+- [النشر الآلي من GitHub Actions](docs/GITHUB-ACTIONS-DEPLOYMENT.md)
 - [توثيق Worker API](worker/README.md)
 
 ## تنبيه أمني
