@@ -1,7 +1,7 @@
 
 /* =====================================
    PRIVATE CHAT - DOWNLOAD PAGE
-   Premium Mixed Design
+   Aqua Blue Premium Design
 ===================================== */
 
 .download-hero {
@@ -13,8 +13,8 @@
     gap: 60px;
     overflow: hidden;
     background:
-        radial-gradient(circle at 10% 20%, rgba(0,190,180,.13), transparent 35%),
-        radial-gradient(circle at 90% 80%, rgba(0,130,190,.12), transparent 35%);
+        radial-gradient(circle at 10% 20%, rgba(18,184,197,.13), transparent 35%),
+        radial-gradient(circle at 90% 80%, rgba(7,139,152,.12), transparent 35%);
 }
 
 .download-content {
@@ -25,22 +25,22 @@
     display: inline-block;
     padding: 9px 18px;
     border-radius: 30px;
-    color: var(--primary-color, #00aaa6);
-    background: rgba(0,190,180,.12);
+    color: var(--primary);
+    background: var(--primary-soft);
     font-size: 14px;
-    font-weight: 700;
+    font-weight: 800;
 }
 
 .download-content h1 {
     margin: 24px 0 18px;
-    color: var(--text-color, #142d3b);
+    color: var(--text);
     font-size: clamp(34px, 5vw, 54px);
     line-height: 1.4;
-    font-weight: 800;
+    font-weight: 900;
 }
 
 .download-content > p {
-    color: var(--text-secondary, #71808b);
+    color: var(--muted);
     font-size: 17px;
     line-height: 2;
 }
@@ -48,13 +48,13 @@
 .download-status {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     margin-top: 25px;
     padding: 12px 18px;
-    border: 1px solid var(--border-color, #e4eeee);
+    border: 1px solid var(--border);
     border-radius: 12px;
-    background: var(--card-bg, #ffffff);
-    color: var(--text-color, #142d3b);
+    background: var(--surface);
+    color: var(--text);
     font-weight: 700;
 }
 
@@ -78,14 +78,13 @@
     background: #aab9bd;
     color: #ffffff;
     font-size: 15px;
-    font-weight: 700;
+    font-weight: 800;
     cursor: not-allowed;
     opacity: .8;
 }
 
-/* Available download state */
 .download-button:not(:disabled) {
-    background: linear-gradient(135deg, #00bdb5, #087eae);
+    background: linear-gradient(135deg, var(--primary-bright), var(--primary));
     cursor: pointer;
     opacity: 1;
     transition: transform .25s ease, box-shadow .25s ease;
@@ -93,11 +92,11 @@
 
 .download-button:not(:disabled):hover {
     transform: translateY(-3px);
-    box-shadow: 0 10px 25px rgba(0,170,166,.2);
+    box-shadow: var(--shadow-hover);
 }
 
 .download-button:focus-visible {
-    outline: 3px solid var(--primary-color, #00aaa6);
+    outline: 3px solid var(--primary);
     outline-offset: 4px;
 }
 
@@ -121,12 +120,10 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    border: 1px solid rgba(0,190,180,.25);
+    border: 1px solid var(--border);
     border-radius: 35px;
-    background: var(--card-bg, #ffffff);
-    box-shadow:
-        0 30px 80px rgba(0,130,150,.13),
-        inset 0 0 30px rgba(0,190,180,.04);
+    background: var(--surface);
+    box-shadow: var(--shadow-hover);
     transform: rotate(-3deg);
     transition: transform .35s ease;
 }
@@ -141,22 +138,22 @@
     display: grid;
     place-items: center;
     border-radius: 25px;
-    background: linear-gradient(135deg, #00c9c0, #087eae);
-    color: white;
+    background: linear-gradient(135deg, var(--primary-bright), var(--primary));
+    color: #ffffff;
     font-size: 30px;
-    font-weight: 800;
-    box-shadow: 0 12px 30px rgba(0,170,166,.25);
+    font-weight: 900;
+    box-shadow: var(--shadow);
 }
 
 .app-preview h2 {
     margin-top: 25px;
-    color: var(--text-color, #142d3b);
+    color: var(--text);
     font-size: 23px;
 }
 
 .app-preview p {
     margin-top: 8px;
-    color: var(--text-secondary, #71808b);
+    color: var(--muted);
     font-size: 13px;
 }
 
@@ -165,7 +162,7 @@
     height: 9px;
     margin-top: 35px;
     border-radius: 20px;
-    background: rgba(0,190,180,.18);
+    background: var(--primary-soft);
 }
 
 .preview-line.short {
@@ -178,24 +175,7 @@
     height: 45px;
     margin-top: 35px;
     border-radius: 50%;
-    background: linear-gradient(135deg, #00c9c0, #087eae);
-}
-
-/* Dark Mode */
-
-body[data-theme="dark"] .download-content h1,
-body[data-theme="dark"] .app-preview h2 {
-    color: var(--text-color, #f1f7f8);
-}
-
-body[data-theme="dark"] .download-status,
-body[data-theme="dark"] .app-preview {
-    background: var(--card-bg, #102b38);
-    border-color: var(--border-color, #244451);
-}
-
-body[data-theme="dark"] .download-status {
-    color: var(--text-color, #f1f7f8);
+    background: linear-gradient(135deg, var(--primary-bright), var(--primary));
 }
 
 /* Responsive */
