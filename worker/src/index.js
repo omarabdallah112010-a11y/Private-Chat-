@@ -505,10 +505,13 @@ async function handleCreateDirect(request, env) {
   try { body = await readJsonBody(request, 8192); }
   catch (error) { return json({ error: error.message }, 400); }
   const privateId = typeof body.privateId === "string" ? body.privateId.trim() : "";
-  if (!/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const target = await env.DB.prepare(
-    "SELECT id, private_id, username FROM users WHERE private_id = ? AND disabled_at IS NULL"
-  ).bind(privateId).first();
+  if (privateId !== "0" && !/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = privateId === "0" && env.ADMIN_USER_ID
+    ? await env.DB.prepare("SELECT id, private_id, username FROM users WHERE id = ? AND disabled_at IS NULL").bind(env.ADMIN_USER_ID).first()
+    : await env.DB.prepare(
+        "SELECT id, private_id, username FROM users WHERE private_id = ? AND disabled_at IS NULL"
+      ).bind(privateId).first();
+  if (target && target.id === env.ADMIN_USER_ID) target.private_id = "0";
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (target.id === identity.userId) return json({ error: "CANNOT_MESSAGE_SELF" }, 400);
   if (await isBlockedEitherWay(env, identity.userId, target.id)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
@@ -582,10 +585,10 @@ async function handleListConversations(request, env) {
   for (const row of result.results || []) {
     if (row.type === "direct") {
       const peer = await env.DB.prepare(
-        "SELECT u.private_id AS privateId, u.username FROM conversation_members m " +
+        "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username FROM conversation_members m " +
         "JOIN users u ON u.id = m.user_id WHERE m.conversation_id = ? AND m.user_id <> ? " +
         "AND m.left_at IS NULL LIMIT 1"
-      ).bind(row.id, identity.userId).first();
+      ).bind(env.ADMIN_USER_ID || "", row.id, identity.userId).first();
       row.peer = peer || null;
     }
     items.push(row);
@@ -668,15 +671,15 @@ async function handleListBlocks(request, env) {
   const identity = await requireIdentity(request, env);
   const [blocked, blocking] = await Promise.all([
     env.DB.prepare(
-      "SELECT u.private_id AS privateId, u.username, b.created_at AS createdAt " +
+      "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username, b.created_at AS createdAt " +
       "FROM user_blocks b JOIN users u ON u.id = b.blocked_id " +
       "WHERE b.blocker_id = ? ORDER BY b.created_at DESC"
-    ).bind(identity.userId).all(),
+    ).bind(env.ADMIN_USER_ID || "", identity.userId).all(),
     env.DB.prepare(
-      "SELECT u.private_id AS privateId, u.username, b.created_at AS createdAt " +
+      "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username, b.created_at AS createdAt " +
       "FROM user_blocks b JOIN users u ON u.id = b.blocker_id " +
       "WHERE b.blocked_id = ? ORDER BY b.created_at DESC"
-    ).bind(identity.userId).all()
+    ).bind(env.ADMIN_USER_ID || "", identity.userId).all()
   ]);
   return json({ ok: true, blockedByMe: blocked.results || [], blockedMe: blocking.results || [] });
 }
@@ -733,13 +736,20 @@ async function handlePublishIdentityKey(request, env) {
 
 async function handleGetIdentityKey(request, env, privateId) {
   await requireIdentity(request, env);
-  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const key = await env.DB.prepare(
-    "SELECT u.private_id AS privateId, u.username, k.public_key_jwk AS publicKey, " +
-    "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
-    "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
-    "WHERE u.private_id = ? AND u.disabled_at IS NULL"
-  ).bind(privateId).first();
+  if (privateId !== "0" && !/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const key = privateId === "0" && env.ADMIN_USER_ID
+    ? await env.DB.prepare(
+        "SELECT '0' AS privateId, u.username, k.public_key_jwk AS publicKey, " +
+        "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
+        "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
+        "WHERE u.id = ? AND u.disabled_at IS NULL"
+      ).bind(env.ADMIN_USER_ID).first()
+    : await env.DB.prepare(
+        "SELECT u.private_id AS privateId, u.username, k.public_key_jwk AS publicKey, " +
+        "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
+        "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
+        "WHERE u.private_id = ? AND u.disabled_at IS NULL"
+      ).bind(privateId).first();
   if (!key) return json({ error: "USER_NOT_FOUND" }, 404);
   if (!key.publicKey) return json({ error: "IDENTITY_KEY_NOT_SET" }, 404);
   try { key.publicKey = JSON.parse(key.publicKey); }
@@ -942,7 +952,7 @@ async function handleMessagingRoute(request, env, url) {
   const path = url.pathname;
   if (path.startsWith("/v1/admin/")) return handleAdminRoute(request, env, url);
   if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
-  let keyMatch = path.match(/^\/v1\/users\/(\d{10})\/key$/);
+  let keyMatch = path.match(/^\/v1\/users\/(\d{10}|0)\/key$/);
   if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
   let envelopeMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelope$/);
   if (envelopeMatch && request.method === "POST") return handleStoreGroupEnvelope(request, env, decodeURIComponent(envelopeMatch[1]));
@@ -955,7 +965,7 @@ async function handleMessagingRoute(request, env, url) {
   let match = path.match(/^\/v1\/conversations\/([^/]+)\/messages$/);
   if (match && request.method === "POST") return handleSendMessage(request, env, decodeURIComponent(match[1]));
   if (match && request.method === "GET") return handleListMessages(request, env, decodeURIComponent(match[1]));
-  match = path.match(/^\/v1\/users\/(\d{10})\/block$/);
+  match = path.match(/^\/v1\/users\/(\d{10}|0)\/block$/);
   if (match && request.method === "POST") return handleBlockUser(request, env, match[1], false);
   if (match && request.method === "DELETE") return handleBlockUser(request, env, match[1], true);
   return null;
