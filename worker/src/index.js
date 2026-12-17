@@ -23,7 +23,7 @@ function corsHeaders(request, env) {
   const origin = allowedOrigin(request, env);
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
     "access-control-allow-headers": "Authorization, Content-Type",
     "access-control-max-age": "86400",
     "vary": "Origin"
@@ -448,6 +448,258 @@ async function handleChat(request, env) {
   }, 503);
 }
 
+
+async function readJsonBody(request, maxBytes = 48000) {
+  const type = request.headers.get("content-type") || "";
+  if (!type.toLowerCase().includes("application/json")) throw new Error("JSON_REQUIRED");
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes) throw new Error("REQUEST_TOO_LARGE");
+  const raw = await request.text();
+  if (raw.length > maxBytes) throw new Error("REQUEST_TOO_LARGE");
+  try {
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw new Error("INVALID_JSON");
+  }
+}
+
+async function requireIdentity(request, env) {
+  try { return await authenticate(request, env); }
+  catch { throw new Error("UNAUTHORIZED"); }
+}
+
+async function isConversationMember(env, conversationId, userId) {
+  return !!(await env.DB.prepare(
+    "SELECT 1 AS ok FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+  ).bind(conversationId, userId).first());
+}
+
+async function isBlockedEitherWay(env, firstId, secondId) {
+  return !!(await env.DB.prepare(
+    "SELECT 1 AS blocked FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1"
+  ).bind(firstId, secondId, secondId, firstId).first());
+}
+
+async function handleCreateDirect(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 8192); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const privateId = typeof body.privateId === "string" ? body.privateId.trim() : "";
+  if (!/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = await env.DB.prepare(
+    "SELECT id, private_id, username FROM users WHERE private_id = ? AND disabled_at IS NULL"
+  ).bind(privateId).first();
+  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (target.id === identity.userId) return json({ error: "CANNOT_MESSAGE_SELF" }, 400);
+  if (await isBlockedEitherWay(env, identity.userId, target.id)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  const existing = await env.DB.prepare(
+    "SELECT c.id FROM conversations c " +
+    "JOIN conversation_members a ON a.conversation_id = c.id AND a.user_id = ? AND a.left_at IS NULL " +
+    "JOIN conversation_members b ON b.conversation_id = c.id AND b.user_id = ? AND b.left_at IS NULL " +
+    "WHERE c.conversation_type = 'direct' " +
+    "AND (SELECT COUNT(*) FROM conversation_members m WHERE m.conversation_id = c.id AND m.left_at IS NULL) = 2 LIMIT 1"
+  ).bind(identity.userId, target.id).first();
+  if (existing) return json({ ok: true, conversationId: existing.id, existing: true });
+  const conversationId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'direct', ?, NULL)"
+  ).bind(conversationId, identity.userId).run();
+  await env.DB.prepare(
+    "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner'), (?, ?, 'member')"
+  ).bind(conversationId, identity.userId, conversationId, target.id).run();
+  await writeSecurityEvent(env, identity.userId, "direct_conversation_created");
+  return json({ ok: true, conversationId, existing: false, peer: { privateId: target.private_id, username: target.username } }, 201);
+}
+
+async function handleCreateGroup(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 12000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const privateIds = Array.isArray(body.memberPrivateIds) ? [...new Set(body.memberPrivateIds)] : [];
+  if (!title || title.length > 60 || privateIds.length < 1 || privateIds.length > 49 ||
+      privateIds.some(id => typeof id !== "string" || !/^\d{10}$/.test(id))) {
+    return json({ error: "INVALID_GROUP_DATA" }, 400);
+  }
+  const placeholders = privateIds.map(() => "?").join(",");
+  const found = await env.DB.prepare(
+    "SELECT id, private_id FROM users WHERE disabled_at IS NULL AND private_id IN (" + placeholders + ")"
+  ).bind(...privateIds).all();
+  if ((found.results || []).length !== privateIds.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  const conversationId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'group', ?, ?)"
+  ).bind(conversationId, identity.userId, title).run();
+  await env.DB.prepare(
+    "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner')"
+  ).bind(conversationId, identity.userId).run();
+  for (const member of found.results) {
+    if (member.id === identity.userId) continue;
+    await env.DB.prepare(
+      "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
+    ).bind(conversationId, member.id).run();
+  }
+  await writeSecurityEvent(env, identity.userId, "group_conversation_created");
+  return json({ ok: true, conversationId, title, memberCount: found.results.length + 1 }, 201);
+}
+
+async function handleListConversations(request, env) {
+  const identity = await requireIdentity(request, env);
+  const result = await env.DB.prepare(
+    "SELECT c.id, c.conversation_type AS type, c.title, c.created_at AS createdAt, " +
+    "c.updated_at AS updatedAt, " +
+    "(SELECT COUNT(*) FROM conversation_members m WHERE m.conversation_id = c.id AND m.left_at IS NULL) AS memberCount, " +
+    "(SELECT MAX(msg.created_at) FROM encrypted_messages msg WHERE msg.conversation_id = c.id AND msg.deleted_at IS NULL) AS lastMessageAt " +
+    "FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id " +
+    "WHERE mine.user_id = ? AND mine.left_at IS NULL " +
+    "ORDER BY COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
+  ).bind(identity.userId).all();
+  const items = [];
+  for (const row of result.results || []) {
+    if (row.type === "direct") {
+      const peer = await env.DB.prepare(
+        "SELECT u.private_id AS privateId, u.username FROM conversation_members m " +
+        "JOIN users u ON u.id = m.user_id WHERE m.conversation_id = ? AND m.user_id <> ? " +
+        "AND m.left_at IS NULL LIMIT 1"
+      ).bind(row.id, identity.userId).first();
+      row.peer = peer || null;
+    }
+    items.push(row);
+  }
+  return json({ ok: true, conversations: items });
+}
+
+async function handleSendMessage(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  let body;
+  try { body = await readJsonBody(request, 48000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext : "";
+  const nonce = typeof body.nonce === "string" ? body.nonce : "";
+  const cryptoVersion = Number(body.cryptoVersion);
+  if (!/^[A-Za-z0-9_-]{16,40000}$/.test(ciphertext) ||
+      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1) {
+    return json({ error: "INVALID_ENCRYPTED_PAYLOAD" }, 400);
+  }
+  const messageId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO encrypted_messages (id, conversation_id, sender_id, ciphertext, nonce, crypto_version) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion).run();
+  await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
+  return json({ ok: true, message: { id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion, createdAt: new Date().toISOString() } }, 201);
+}
+
+async function handleListMessages(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const url = new URL(request.url);
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
+  const before = url.searchParams.get("before");
+  let result;
+  if (before && before.length <= 40) {
+    result = await env.DB.prepare(
+      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
+      "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
+      "ORDER BY created_at DESC LIMIT ?"
+    ).bind(conversationId, before, limit).all();
+  } else {
+    result = await env.DB.prepare(
+      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
+      "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
+      "ORDER BY created_at DESC LIMIT ?"
+    ).bind(conversationId, limit).all();
+  }
+  const messages = (result.results || []).reverse();
+  await env.DB.prepare(
+    "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ?"
+  ).bind(conversationId, identity.userId).run();
+  return json({ ok: true, messages });
+}
+
+async function handleBlockUser(request, env, privateId, unblock = false) {
+  const identity = await requireIdentity(request, env);
+  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = await env.DB.prepare(
+    "SELECT id FROM users WHERE private_id = ? AND disabled_at IS NULL"
+  ).bind(privateId).first();
+  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (target.id === identity.userId) return json({ error: "CANNOT_BLOCK_SELF" }, 400);
+  if (unblock) {
+    await env.DB.prepare("DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?")
+      .bind(identity.userId, target.id).run();
+    return json({ ok: true, unblocked: true });
+  }
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)"
+  ).bind(identity.userId, target.id).run();
+  return json({ ok: true, blocked: true });
+}
+
+async function handleListBlocks(request, env) {
+  const identity = await requireIdentity(request, env);
+  const [blocked, blocking] = await Promise.all([
+    env.DB.prepare(
+      "SELECT u.private_id AS privateId, u.username, b.created_at AS createdAt " +
+      "FROM user_blocks b JOIN users u ON u.id = b.blocked_id " +
+      "WHERE b.blocker_id = ? ORDER BY b.created_at DESC"
+    ).bind(identity.userId).all(),
+    env.DB.prepare(
+      "SELECT u.private_id AS privateId, u.username, b.created_at AS createdAt " +
+      "FROM user_blocks b JOIN users u ON u.id = b.blocker_id " +
+      "WHERE b.blocked_id = ? ORDER BY b.created_at DESC"
+    ).bind(identity.userId).all()
+  ]);
+  return json({ ok: true, blockedByMe: blocked.results || [], blockedMe: blocking.results || [] });
+}
+
+async function handleReportMessage(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 8192); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const messageId = typeof body.messageId === "string" ? body.messageId : "";
+  const reasonCode = typeof body.reasonCode === "string" ? body.reasonCode : "";
+  if (!/^[0-9a-f-]{36}$/i.test(messageId) ||
+      !["spam", "harassment", "impersonation", "other"].includes(reasonCode)) {
+    return json({ error: "INVALID_REPORT" }, 400);
+  }
+  const message = await env.DB.prepare(
+    "SELECT id, conversation_id, sender_id FROM encrypted_messages WHERE id = ? AND deleted_at IS NULL"
+  ).bind(messageId).first();
+  if (!message || message.sender_id === identity.userId ||
+      !(await isConversationMember(env, message.conversation_id, identity.userId))) {
+    return json({ error: "REPORT_TARGET_NOT_AVAILABLE" }, 404);
+  }
+  const reportId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO message_reports (id, reporter_id, message_id, reason_code) VALUES (?, ?, ?, ?)"
+  ).bind(reportId, identity.userId, messageId, reasonCode).run();
+  await writeSecurityEvent(env, identity.userId, "message_report_submitted");
+  return json({ ok: true, reportId }, 201);
+}
+
+async function handleMessagingRoute(request, env, url) {
+  const path = url.pathname;
+  if (request.method === "POST" && path === "/v1/conversations/direct") return handleCreateDirect(request, env);
+  if (request.method === "POST" && path === "/v1/conversations/group") return handleCreateGroup(request, env);
+  if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
+  if (request.method === "GET" && path === "/v1/blocks") return handleListBlocks(request, env);
+  if (request.method === "POST" && path === "/v1/reports/messages") return handleReportMessage(request, env);
+  let match = path.match(/^\/v1\/conversations\/([^/]+)\/messages$/);
+  if (match && request.method === "POST") return handleSendMessage(request, env, decodeURIComponent(match[1]));
+  if (match && request.method === "GET") return handleListMessages(request, env, decodeURIComponent(match[1]));
+  match = path.match(/^\/v1\/users\/(\d{10})\/block$/);
+  if (match && request.method === "POST") return handleBlockUser(request, env, match[1], false);
+  if (match && request.method === "DELETE") return handleBlockUser(request, env, match[1], true);
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     const headers = {
@@ -458,7 +710,7 @@ export default {
       "permissions-policy": "camera=(), microphone=(), geolocation=()",
       "cache-control": "no-store"
     };
-    if (!["GET", "POST", "OPTIONS"].includes(request.method)) {
+    if (!["GET", "POST", "DELETE", "OPTIONS"].includes(request.method)) {
       return json({ error: "METHOD_NOT_ALLOWED" }, 405, headers);
     }
     if (request.method === "OPTIONS") {
@@ -478,6 +730,7 @@ export default {
     else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
     else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
     else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
+    else response = await handleMessagingRoute(request, env, url);
     if (response) {
       const merged = new Headers(response.headers);
       for (const [key, value] of Object.entries(headers)) if (value) merged.set(key, value);
