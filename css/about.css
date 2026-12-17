@@ -1,6 +1,7 @@
 
 /* =================================
    PRIVATE CHAT - ABOUT PAGE
+   Aqua Design System
 ================================= */
 
 .about-hero {
@@ -13,7 +14,7 @@
 
 .about-hero .container {
     max-width: 850px;
-    margin: auto;
+    margin-inline: auto;
 }
 
 .about-hero h1 {
@@ -21,18 +22,19 @@
     line-height: 1.35;
     margin: 25px 0;
     font-weight: 800;
+    color: var(--text);
 }
 
 .about-hero h1 span {
-    color: #087f8c;
+    color: var(--primary);
 }
 
 .about-hero p {
     max-width: 680px;
-    margin: auto;
+    margin-inline: auto;
     line-height: 2;
     font-size: 1.08rem;
-    opacity: .75;
+    color: var(--muted);
 }
 
 /* About content */
@@ -47,6 +49,14 @@
     margin-bottom: 40px;
 }
 
+.about-content .section-title h2 {
+    color: var(--text);
+}
+
+.about-content .section-title p {
+    color: var(--muted);
+}
+
 .about-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -56,14 +66,19 @@
 .about-block {
     padding: 35px 28px;
     border-radius: 22px;
-    border: 1px solid rgba(8,127,140,.15);
-    background: rgba(8,127,140,.035);
-    transition: transform .3s ease, box-shadow .3s ease;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    transition:
+        transform .3s ease,
+        box-shadow .3s ease,
+        border-color .3s ease;
 }
 
 .about-block:hover {
     transform: translateY(-7px);
-    box-shadow: 0 18px 40px rgba(8,127,140,.12);
+    border-color: var(--primary);
+    box-shadow: var(--shadow-hover);
 }
 
 .about-icon {
@@ -73,7 +88,7 @@
     align-items: center;
     justify-content: center;
     border-radius: 17px;
-    background: rgba(8,127,140,.12);
+    background: var(--primary-soft);
     font-size: 27px;
     margin-bottom: 22px;
 }
@@ -81,11 +96,12 @@
 .about-block h2 {
     font-size: 1.35rem;
     margin-bottom: 15px;
+    color: var(--text);
 }
 
 .about-block p {
     line-height: 2;
-    opacity: .72;
+    color: var(--muted);
     font-size: .98rem;
 }
 
@@ -98,7 +114,7 @@
 
 .about-message .container {
     max-width: 800px;
-    margin: auto;
+    margin-inline: auto;
 }
 
 .about-message h2 {
@@ -109,7 +125,7 @@
 .about-message p {
     line-height: 2;
     margin-bottom: 30px;
-    opacity: .92;
+    color: #e4fcfd;
 }
 
 .about-button {
@@ -125,17 +141,6 @@
 
 .about-button:hover {
     transform: translateY(-3px);
-}
-
-/* Dark Mode */
-
-body[data-theme="dark"] .about-hero h1 span {
-    color: #43d5d0;
-}
-
-body[data-theme="dark"] .about-block {
-    background: rgba(255,255,255,.035);
-    border-color: rgba(255,255,255,.1);
 }
 
 /* Responsive */
@@ -174,5 +179,10 @@ body[data-theme="dark"] .about-block {
     .about-block,
     .about-button {
         transition: none;
+    }
+
+    .about-block:hover,
+    .about-button:hover {
+        transform: none;
     }
 }
