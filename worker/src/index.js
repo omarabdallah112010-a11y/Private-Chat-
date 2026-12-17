@@ -80,7 +80,7 @@ async function authenticate(request, env) {
   if (!match || !env.DB) throw new Error("UNAUTHORIZED");
   const identity = await verifyJwt(match[1], env.AUTH_JWT_SECRET);
   const session = await env.DB.prepare(
-    "SELECT id FROM user_sessions WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?"
+    "SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL"
   ).bind(identity.sessionId, identity.userId, new Date().toISOString()).first();
   if (!session) throw new Error("UNAUTHORIZED");
   return identity;
