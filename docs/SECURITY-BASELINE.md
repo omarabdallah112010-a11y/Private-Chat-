@@ -22,7 +22,13 @@ The message table deliberately has no plaintext body column. This is a schema fo
 - Provider API keys must be Cloudflare Worker secrets.
 - PER_MINUTE_REQUEST_LIMIT is configurable; default is 8 requests per account per minute. Migration 0002 is required.
 
-## Implemented account controls\n- Registration, username/private-ID login, profile lookup, and logout endpoints.\n- PBKDF2-HMAC-SHA-256 password hashing with a per-user random salt.\n- 12-hour HS256 bearer tokens linked to revocable D1 sessions.\n- Server-side session checks on authenticated endpoints and IP-hash-based auth rate limiting.\n\n## Not yet implemented or verified
+## Implemented account controls
+- Registration, username/private-ID login, profile lookup, and logout endpoints.
+- PBKDF2-HMAC-SHA-256 password hashing with a per-user random salt.
+- 12-hour HS256 bearer tokens linked to revocable D1 sessions.
+- Server-side session checks on authenticated endpoints and IP-hash-based auth rate limiting.
+
+## Not yet implemented or verified
 - Password recovery, verified contact methods, account-management UI, refresh-token rotation, and device/session management UI.
 - Messaging endpoints and authorization-aware conversation membership checks. No chat read/write API exists yet.
 - Client-side end-to-end encryption and key management. The ciphertext-only schema is only groundwork; use a reviewed protocol and independent cryptographic review.
