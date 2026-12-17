@@ -839,10 +839,12 @@ async function handleAdminUsers(request, env, url) {
   const q = (url.searchParams.get("q") || "").trim().slice(0, 64);
   if (q.length < 2) return json({ ok: true, users: [] });
   const result = await env.DB.prepare(
-    "SELECT id, private_id AS privateId, username, created_at AS createdAt, disabled_at AS disabledAt " +
-    "FROM users WHERE private_id = ? OR username LIKE ? COLLATE NOCASE " +
-    "ORDER BY created_at DESC LIMIT 50"
-  ).bind(q, "%" + q.replace(/[%_]/g, "") + "%").all();
+    "SELECT u.id, u.private_id AS privateId, u.username, u.created_at AS createdAt, u.disabled_at AS disabledAt, " +
+    "EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id = ? AND b.blocked_id = u.id) AS blockedByAdmin, " +
+    "(SELECT role FROM user_roles r WHERE r.user_id = u.id) AS role " +
+    "FROM users u WHERE u.private_id = ? OR u.username LIKE ? COLLATE NOCASE " +
+    "ORDER BY u.created_at DESC LIMIT 50"
+  ).bind(env.ADMIN_USER_ID || "", q, "%" + q.replace(/[%_]/g, "") + "%").all();
   return json({ ok: true, users: result.results || [], viewerRole: admin.role });
 }
 
@@ -890,6 +892,7 @@ async function handleAdminUserAction(request, env, privateId, action) {
   ).bind(privateId).first();
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (target.id === env.ADMIN_USER_ID) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
+  if (target.id === admin.userId) return json({ error: "CANNOT_MODERATE_SELF" }, 400);
   let body = {};
   if (action === "role" || action === "disable") {
     try { body = await readJsonBody(request, 4096); }
