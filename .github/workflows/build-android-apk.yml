@@ -12,6 +12,7 @@ on:
       - feature/private-chat-messaging-api
     paths:
       - 'index.html'
+      - 'app.html'
       - 'css/**'
       - 'js/**'
       - 'pages/**'
