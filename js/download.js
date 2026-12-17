@@ -11,13 +11,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!downloadButton) return;
 
     // بيانات الإصدار الرسمي.
-    // لا يتم تفعيل التحميل قبل توفير رابط حقيقي.
+    // يظل التحميل معطلًا حتى نشر إصدار حقيقي.
     const APP_RELEASE = {
         available: false,
         version: null,
         url: null
     };
 
+    // التحقق من صحة رابط التحميل.
     function isValidDownloadUrl(url) {
         if (typeof url !== "string" || !url.trim()) {
             return false;
@@ -35,6 +36,23 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    // تحديث الرسالة مع الحفاظ على النقطة الملونة.
+    function updateStatus(message) {
+        if (!downloadStatus) return;
+
+        const statusDot = downloadStatus.querySelector(".status-dot");
+
+        if (statusDot) {
+            downloadStatus.replaceChildren(
+                statusDot,
+                document.createTextNode(" " + message)
+            );
+        } else {
+            downloadStatus.textContent = message;
+        }
+    }
+
+    // تحديد حالة التحميل.
     function updateDownloadState() {
         const canDownload =
             APP_RELEASE.available === true &&
@@ -46,10 +64,7 @@ document.addEventListener("DOMContentLoaded", () => {
             downloadButton.disabled = true;
             downloadButton.textContent = "التحميل غير متاح حاليًا";
 
-            if (downloadStatus) {
-                downloadStatus.textContent =
-                    "التطبيق لا يزال قيد التطوير.";
-            }
+            updateStatus("التطبيق لا يزال قيد التطوير.");
 
             return;
         }
@@ -57,10 +72,9 @@ document.addEventListener("DOMContentLoaded", () => {
         downloadButton.disabled = false;
         downloadButton.textContent = "تحميل التطبيق";
 
-        if (downloadStatus) {
-            downloadStatus.textContent =
-                `الإصدار المتاح: ${APP_RELEASE.version}`;
-        }
+        updateStatus(
+            `الإصدار المتاح: ${APP_RELEASE.version}`
+        );
 
         downloadButton.addEventListener("click", () => {
             if (downloadButton.disabled) return;
