@@ -4,9 +4,11 @@ on:
   workflow_dispatch:
   pull_request:
     branches:
+      - main
       - feature/private-chat-core-foundation
   push:
     branches:
+      - main
       - feature/private-chat-ai-foundation
       - feature/private-chat-core-foundation
       - feature/private-chat-messaging-api
