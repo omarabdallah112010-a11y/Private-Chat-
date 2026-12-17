@@ -17,10 +17,10 @@ Cloudflare Worker backend foundation for Private Chat. The GitHub Pages site is 
 Migrations are stored in `worker/migrations` and applied in numeric order:
 
 1. `0001_ai_usage.sql`: daily Private Chat AI usage.
-2. `0002_core_schema.sql`: users, sessions, conversations, membership, ciphertext-only message records, blocks, reports, rate limits, and security events.
+2. `0002_security_and_messaging.sql`: users, sessions, conversations, membership, encrypted message records, blocks, reports, rate limits, and security events.
 3. `0003_auth_constraints.sql`: case-insensitive unique usernames and Private ID index.
 
-The `messages` table contains encrypted-payload fields only; it deliberately has no plaintext message body. This is only a database foundation. The app does not yet implement a reviewed end-to-end encryption protocol, client key management, or messaging API. Do not store real private conversations in this development backend.
+The `encrypted_messages` table stores ciphertext, nonce, and a crypto version; it has no plaintext message body. This is only a database foundation. The app does not yet implement a reviewed end-to-end encryption protocol, client key management, or messaging API. Do not store real private conversations in this development backend.
 
 ## Local setup and migration checks
 
@@ -36,7 +36,7 @@ Apply migrations to a local D1 database:
 npm run db:migrate:local
 ```
 
-The Android CI workflow also executes every SQL migration against an in-memory SQLite database and checks the expected tables and ciphertext-only message schema.
+The Android CI workflow executes every SQL migration against an in-memory SQLite database and checks the expected tables and ciphertext-only message schema.
 
 ## Required setup before remote deployment
 
@@ -76,7 +76,7 @@ The client may send only user/assistant messages; the server owns the system pro
 - Provider free quotas differ and may change; fallback does not mean unlimited free usage.
 - The account API has no password recovery, verified contact method, account-management UI, refresh-token rotation, or device/session management UI yet.
 - Messaging endpoints, membership authorization, client-side end-to-end encryption, key exchange/recovery, attachments, and multi-device support are not implemented.
-- Admin roles, server-side moderation endpoints, and audit-controlled admin tools are not implemented.
+- Admin roles, server-side moderation endpoints, and audited admin tools are not implemented.
 - Automated migration smoke tests are added, but full API tests, dependency scanning, penetration testing, independent cryptographic review, and production deployment remain required.
 - The Android APK workflow builds a debug wrapper. It is not a finished messaging app or a production release.
 
