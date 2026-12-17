@@ -11,7 +11,8 @@
     conversations: [],
     active: null,
     conversationKey: null,
-    statusTimer: null
+    statusTimer: null,
+    adminRole: null
   };
 
   const encoder = new TextEncoder();
@@ -460,6 +461,149 @@
     await refreshConversations();
   }
 
+
+  async function detectAdminRole() {
+    state.adminRole = null;
+    $("#open-admin").hidden = true;
+    try {
+      const result = await api("/v1/admin/me");
+      state.adminRole = result.role;
+      $("#open-admin").hidden = false;
+    } catch {
+      // Ordinary accounts do not receive access to the admin interface.
+    }
+  }
+
+  async function openAdminPanel() {
+    if (!state.adminRole) return;
+    $("#messenger").hidden = true;
+    $("#blocks-panel").hidden = true;
+    $("#admin-panel").hidden = false;
+    await loadAdminReports();
+    if (state.adminRole === "admin") {
+      $("#admin-audit-section").hidden = false;
+      await loadAdminAudit();
+    } else {
+      $("#admin-audit-section").hidden = true;
+    }
+  }
+
+  async function searchAdminUsers() {
+    const query = $("#admin-query").value.trim();
+    if (query.length < 2) {
+      status("اكتب حرفين على الأقل للبحث.");
+      return;
+    }
+    const data = await api("/v1/admin/users?q=" + encodeURIComponent(query));
+    const host = $("#admin-users");
+    host.replaceChildren();
+    for (const user of data.users || []) {
+      const row = document.createElement("article");
+      row.className = "admin-user-row";
+      const info = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = user.username;
+      const meta = document.createElement("small");
+      meta.textContent = "Private ID: " + user.privateId + (user.disabledAt ? " · معطل" : " · نشط");
+      info.append(name, meta);
+      const actions = document.createElement("div");
+      actions.className = "admin-actions";
+      const makeAction = (label, handler) => {
+        const button = document.createElement("button");
+        button.className = "quiet-button";
+        button.textContent = label;
+        button.addEventListener("click", () => handler().catch((error) => status(error.message, true)));
+        actions.append(button);
+      };
+      makeAction("حظر", async () => {
+        await api("/v1/admin/users/" + user.privateId + "/block", { method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" }) });
+        status("تم تنفيذ الحظر الإداري.");
+      });
+      makeAction(user.disabledAt ? "تفعيل" : "تعطيل", async () => {
+        if (user.disabledAt) {
+          await api("/v1/admin/users/" + user.privateId + "/disable", { method: "DELETE" });
+        } else {
+          await api("/v1/admin/users/" + user.privateId + "/disable", { method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" }) });
+        }
+        status("تم تحديث حالة الحساب.");
+        await searchAdminUsers();
+      });
+      if (state.adminRole === "admin") {
+        makeAction("تعيين دور", async () => {
+          const role = prompt("اكتب moderator أو support:");
+          if (!["moderator", "support"].includes(role)) return;
+          await api("/v1/admin/users/" + user.privateId + "/role", {
+            method: "POST", body: JSON.stringify({ role, reason: "تعيين من لوحة الإدارة" })
+          });
+          status("تم تحديث دور المستخدم.");
+        });
+      }
+      row.append(info, actions);
+      host.append(row);
+    }
+    if (!(data.users || []).length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد نتائج.";
+      host.append(empty);
+    }
+  }
+
+  async function loadAdminReports() {
+    const data = await api("/v1/admin/reports");
+    const host = $("#admin-reports");
+    host.replaceChildren();
+    for (const report of data.reports || []) {
+      const row = document.createElement("article");
+      row.className = "admin-report-row";
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = "بلاغ: " + report.reasonCode + " · " + report.status;
+      const meta = document.createElement("small");
+      meta.textContent = "المبلّغ: " + report.reporterUsername + " · الحساب المُبلّغ عنه: " + report.senderUsername + " · " + new Date(report.createdAt).toLocaleString("ar-EG");
+      info.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "admin-actions";
+      for (const nextStatus of (state.adminRole === "support" ? [] : ["reviewed", "closed"])) {
+        const button = document.createElement("button");
+        button.className = "quiet-button";
+        button.textContent = nextStatus === "reviewed" ? "تمت المراجعة" : "إغلاق البلاغ";
+        button.addEventListener("click", async () => {
+          await api("/v1/admin/reports/" + report.id + "/status", {
+            method: "POST", body: JSON.stringify({ status: nextStatus, reason: "مراجعة البلاغ" })
+          });
+          await loadAdminReports();
+          status("تم تحديث البلاغ.");
+        });
+        actions.append(button);
+      }
+      row.append(info, actions);
+      host.append(row);
+    }
+    if (!(data.reports || []).length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد بلاغات.";
+      host.append(empty);
+    }
+  }
+
+  async function loadAdminAudit() {
+    const data = await api("/v1/admin/audit");
+    const host = $("#admin-audit");
+    host.replaceChildren();
+    for (const event of data.events || []) {
+      const row = document.createElement("article");
+      row.className = "admin-audit-row";
+      const title = document.createElement("strong");
+      title.textContent = event.action;
+      const meta = document.createElement("small");
+      meta.textContent = "المنفذ: " + event.actorPrivateId + " · المستهدف: " + (event.targetPrivateId || "غير محدد") + " · " + new Date(event.createdAt).toLocaleString("ar-EG");
+      row.append(title, meta);
+      host.append(row);
+    }
+  }
+
   function enterMessenger() {
     $("#setup-panel").hidden = true;
     $("#messenger").hidden = false;
@@ -474,6 +618,7 @@
     await unlockIdentity(password);
     enterMessenger();
     await refreshConversations();
+    await detectAdminRole();
     status("تم تسجيل الدخول بنجاح. احتفظ بكلمة مرورك ومفتاح جهازك.");
   }
 
@@ -507,6 +652,9 @@
     state.conversationKey = null;
     $("#messenger").hidden = true;
     $("#blocks-panel").hidden = true;
+    $("#admin-panel").hidden = true;
+    $("#open-admin").hidden = true;
+    state.adminRole = null;
     $("#active-chat").hidden = true;
     $("#chat-empty").hidden = false;
     $("#setup-panel").hidden = false;
@@ -543,6 +691,15 @@
     $("#refresh-messages").addEventListener("click", () => renderMessages().catch((error) => status(error.message, true)));
     $("#block-peer").addEventListener("click", () => blockCurrentPeer().catch((error) => status(error.message, true)));
     $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
+    $("#open-admin").addEventListener("click", () => openAdminPanel().catch((error) => status(error.message, true)));
+    $("#close-admin").addEventListener("click", () => {
+      $("#admin-panel").hidden = true;
+      $("#messenger").hidden = false;
+    });
+    $("#admin-search-button").addEventListener("click", () => searchAdminUsers().catch((error) => status(error.message, true)));
+    $("#admin-query").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") searchAdminUsers().catch((error) => status(error.message, true));
+    });
     $("#close-blocks").addEventListener("click", () => {
       $("#blocks-panel").hidden = true;
       $("#messenger").hidden = false;
