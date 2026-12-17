@@ -14,6 +14,9 @@ jobs:
   deploy:
     name: Migrate D1 and deploy Worker
     runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,7 +31,6 @@ jobs:
 
       - name: Validate deployment settings and configure D1 ID
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
           AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
         run: |
@@ -43,15 +45,17 @@ jobs:
 
           if not re.fullmatch(r"[a-fA-F0-9]{32}", account_id):
               raise SystemExit("CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal Cloudflare Account ID.")
-          if not re.fullmatch(r"[a-fA-F0-9-]{36}", database_id):
+          if not re.fullmatch(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}", database_id):
               raise SystemExit("CLOUDFLARE_D1_DATABASE_ID must be the real D1 database UUID.")
           if len(jwt_secret) < 32:
               raise SystemExit("AUTH_JWT_SECRET must be configured as a GitHub Actions secret with at least 32 characters.")
+          if not os.environ.get("CLOUDFLARE_API_TOKEN"):
+              raise SystemExit("CLOUDFLARE_API_TOKEN must be configured as a GitHub Actions secret.")
 
           config = Path("worker/wrangler.toml")
           source = config.read_text(encoding="utf-8")
           updated, count = re.subn(
-              r'(?m)^database_id\\s*=\\s*"[^"]+"$',
+              r'(?m)^database_id\s*=\s*"[^"]+"$',
               f'database_id = "{database_id}"',
               source,
               count=1,
@@ -71,15 +75,18 @@ jobs:
         run: printf '%s' "$AUTH_JWT_SECRET" | npx wrangler secret put AUTH_JWT_SECRET --config worker/wrangler.toml
 
       - name: Configure primary administrator (when provided)
-        if: ${{ secrets.ADMIN_USER_ID != '' }}
         env:
           ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
         run: |
-          if ! printf '%s' "$ADMIN_USER_ID" | grep -Eq '^[0-9a-fA-F-]{36}$'; then
-            echo "ADMIN_USER_ID must be the database users.id UUID of the intended admin account."
-            exit 1
+          if [ -n "$ADMIN_USER_ID" ]; then
+            if ! printf '%s' "$ADMIN_USER_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+              echo "ADMIN_USER_ID must be the database users.id UUID of the intended admin account."
+              exit 1
+            fi
+            printf '%s' "$ADMIN_USER_ID" | npx wrangler secret put ADMIN_USER_ID --config worker/wrangler.toml
+          else
+            echo "ADMIN_USER_ID is not set yet; deploy will have no primary admin until this secret is added and the workflow is run again."
           fi
-          printf '%s' "$ADMIN_USER_ID" | npx wrangler secret put ADMIN_USER_ID --config worker/wrangler.toml
 
       - name: Deploy Worker
         run: npm run deploy:worker
