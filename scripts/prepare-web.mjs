@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 const root = process.cwd();
 const output = resolve(root, 'www');
-const files = ['index.html', 'styles.css', 'script.js', 'robots.txt', 'sitemap.xml'];
+const files = ['index.html', 'app.html', 'styles.css', 'script.js', 'robots.txt', 'sitemap.xml'];
 const folders = ['css', 'js', 'pages'];
 
 await rm(output, { recursive: true, force: true });
