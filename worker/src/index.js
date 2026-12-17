@@ -70,16 +70,173 @@ async function verifyJwt(token, secret) {
     new TextEncoder().encode(parts[0] + "." + parts[1])
   );
   if (!valid) throw new Error("INVALID_TOKEN");
-  return { userId: claims.sub };
+  if (typeof claims.jti !== "string" || !claims.jti) throw new Error("INVALID_TOKEN");
+  return { userId: claims.sub, sessionId: claims.jti };
 }
 
 async function authenticate(request, env) {
   const authorization = request.headers.get("Authorization") || "";
-  const match = authorization.match(/^Bearer\s+(.+)$/i);
-  if (!match) throw new Error("UNAUTHORIZED");
-  return verifyJwt(match[1], env.AUTH_JWT_SECRET);
+  const match = authorization.match(/^Bearer\\s+(.+)$/i);
+  if (!match || !env.DB) throw new Error("UNAUTHORIZED");
+  const identity = await verifyJwt(match[1], env.AUTH_JWT_SECRET);
+  const session = await env.DB.prepare(
+    "SELECT id FROM user_sessions WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?"
+  ).bind(identity.sessionId, identity.userId, new Date().toISOString()).first();
+  if (!session) throw new Error("UNAUTHORIZED");
+  return identity;
 }
 
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+async function sha256Base64(value) {
+  return base64UrlEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+}
+
+async function passwordHash(password, saltBytes) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: saltBytes, iterations: 310000, hash: "SHA-256" }, key, 256
+  );
+  return base64UrlEncode(new Uint8Array(bits));
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function issueSession(env, userId) {
+  if (!env.AUTH_JWT_SECRET) throw new Error("AUTH_NOT_CONFIGURED");
+  const now = Math.floor(Date.now() / 1000);
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date((now + 43200) * 1000).toISOString();
+  const claims = {
+    sub: userId, jti: sessionId, iat: now, exp: now + 43200,
+    iss: env.JWT_ISSUER || undefined, aud: env.JWT_AUDIENCE || undefined
+  };
+  const header = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify(claims)));
+  const unsigned = header + "." + payload;
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.AUTH_JWT_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(unsigned)));
+  const token = unsigned + "." + base64UrlEncode(signature);
+  await env.DB.prepare(
+    "INSERT INTO user_sessions (id, user_id, token_hash, device_label, expires_at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(sessionId, userId, await sha256Base64(token), "Private Chat client", expiresAt).run();
+  return { accessToken: token, tokenType: "Bearer", expiresIn: 43200 };
+}
+
+async function authRateLimit(request, env) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  return reserveMinuteUsage(env, "authip:" + await sha256Base64(ip));
+}
+
+async function readAuthBody(request) {
+  const type = request.headers.get("content-type") || "";
+  if (!type.toLowerCase().includes("application/json")) throw new Error("JSON_REQUIRED");
+  const length = Number(request.headers.get("content-length") || 0);
+  if (length > 8192) throw new Error("REQUEST_TOO_LARGE");
+  const raw = await request.text();
+  if (raw.length > 8192) throw new Error("REQUEST_TOO_LARGE");
+  try { return JSON.parse(raw); } catch { throw new Error("INVALID_JSON"); }
+}
+
+async function createPrivateId(env) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const bytes = new Uint32Array(2);
+    crypto.getRandomValues(bytes);
+    const value = (BigInt(bytes[0]) << 32n) | BigInt(bytes[1]);
+    const id = String(1000000000n + (value % 9000000000n));
+    const exists = await env.DB.prepare("SELECT id FROM users WHERE private_id = ?").bind(id).first();
+    if (!exists) return id;
+  }
+  throw new Error("PRIVATE_ID_GENERATION_FAILED");
+}
+
+async function handleRegister(request, env) {
+  if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const rate = await authRateLimit(request, env).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
+  let body;
+  try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
+  const username = typeof body.username === "string" ? body.username.normalize("NFKC").trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!/^[\\p{L}\\p{N}_]{3,24}$/u.test(username)) return json({ error: "INVALID_USERNAME" }, 400);
+  if (password.length < 12 || password.length > 128) return json({ error: "PASSWORD_REQUIREMENTS" }, 400);
+  try {
+    const userId = crypto.randomUUID();
+    const privateId = await createPrivateId(env);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await passwordHash(password, salt);
+    await env.DB.prepare(
+      "INSERT INTO users (id, private_id, username, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)"
+    ).bind(userId, privateId, username, hash, base64UrlEncode(salt)).run();
+    const session = await issueSession(env, userId);
+    await writeSecurityEvent(env, userId, "account_registered");
+    return json({ ok: true, user: { id: userId, privateId, username }, ...session }, 201);
+  } catch (e) {
+    if (String(e.message || "").toLowerCase().includes("unique")) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
+    return json({ error: e.message === "AUTH_NOT_CONFIGURED" ? "AUTH_NOT_CONFIGURED" : "REGISTRATION_FAILED" }, 503);
+  }
+}
+
+async function handleLogin(request, env) {
+  if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const rate = await authRateLimit(request, env).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
+  let body;
+  try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
+  const identifier = typeof body.identifier === "string" ? body.identifier.normalize("NFKC").trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!identifier || !password || identifier.length > 64 || password.length > 128) {
+    return json({ error: "INVALID_CREDENTIALS" }, 401);
+  }
+  const user = await env.DB.prepare(
+    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE username = ? COLLATE NOCASE OR private_id = ? LIMIT 1"
+  ).bind(identifier, identifier).first();
+  const salt = user ? base64UrlToBytes(user.password_salt) : new Uint8Array(16);
+  const computed = await passwordHash(password, salt);
+  if (!user || !constantTimeEqual(computed, user.password_hash)) {
+    await writeSecurityEvent(env, user?.id || "unknown", "login_failed");
+    return json({ error: "INVALID_CREDENTIALS" }, 401);
+  }
+  const session = await issueSession(env, user.id);
+  await writeSecurityEvent(env, user.id, "login_succeeded");
+  return json({ ok: true, user: { id: user.id, privateId: user.private_id, username: user.username }, ...session });
+}
+
+async function handleMe(request, env) {
+  let identity;
+  try { identity = await authenticate(request, env); }
+  catch { return json({ error: "UNAUTHORIZED" }, 401); }
+  const user = await env.DB.prepare(
+    "SELECT id, private_id, username, created_at FROM users WHERE id = ? AND disabled_at IS NULL"
+  ).bind(identity.userId).first();
+  if (!user) return json({ error: "ACCOUNT_UNAVAILABLE" }, 403);
+  return json({ ok: true, user: { id: user.id, privateId: user.private_id, username: user.username, createdAt: user.created_at } });
+}
+
+async function handleLogout(request, env) {
+  let identity;
+  try { identity = await authenticate(request, env); }
+  catch { return json({ error: "UNAUTHORIZED" }, 401); }
+  await env.DB.prepare(
+    "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND revoked_at IS NULL"
+  ).bind(identity.sessionId, identity.userId).run();
+  await writeSecurityEvent(env, identity.userId, "logout");
+  return json({ ok: true, message: "تم تسجيل الخروج." });
+}
 function validateMessages(messages) {
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > MAX_MESSAGES) {
     throw new Error("INVALID_MESSAGES");
@@ -306,9 +463,16 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, service: "Private Chat AI API", version: "0.1.0" }, 200, headers);
     }
-    if (request.method === "POST" && url.pathname === "/v1/ai/chat") {
-      if (request.headers.get("Origin") && !headers["access-control-allow-origin"]) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
-      const response = await handleChat(request, env);
+    if (request.headers.get("Origin") && !headers["access-control-allow-origin"]) {
+      return json({ error: "ORIGIN_NOT_ALLOWED" }, 403, headers);
+    }
+    let response = null;
+    if (request.method === "POST" && url.pathname === "/v1/auth/register") response = await handleRegister(request, env);
+    else if (request.method === "POST" && url.pathname === "/v1/auth/login") response = await handleLogin(request, env);
+    else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
+    else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
+    else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
+    if (response) {
       const merged = new Headers(response.headers);
       for (const [key, value] of Object.entries(headers)) if (value) merged.set(key, value);
       merged.set("cache-control", "no-store");
