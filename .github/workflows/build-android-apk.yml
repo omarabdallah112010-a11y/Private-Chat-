@@ -67,8 +67,8 @@ jobs:
 
           required = {
               "users", "user_sessions", "conversations", "conversation_members",
-              "messages", "blocks", "reports", "api_rate_limits",
-              "security_events", "ai_daily_usage"
+              "encrypted_messages", "user_blocks", "message_reports",
+              "api_rate_limits", "security_events", "ai_daily_usage"
           }
           actual = {
               row[0] for row in db.execute(
@@ -80,10 +80,10 @@ jobs:
               raise SystemExit(f"Missing schema tables: {sorted(missing)}")
 
           columns = {
-              row[1] for row in db.execute("PRAGMA table_info(messages)")
+              row[1] for row in db.execute("PRAGMA table_info(encrypted_messages)")
           }
           if "ciphertext" not in columns or "nonce" not in columns or "body" in columns:
-              raise SystemExit("Messages table must remain ciphertext-only")
+              raise SystemExit("Encrypted messages table must not contain plaintext body")
 
           db.execute(
               "INSERT INTO users (id, private_id, username, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)",
@@ -102,8 +102,8 @@ jobs:
               ("test-conversation", "test-user")
           )
           db.execute(
-              "INSERT INTO messages (id, conversation_id, sender_id, ciphertext, nonce, encryption_version) VALUES (?, ?, ?, ?, ?, ?)",
-              ("test-message", "test-conversation", "test-user", "ciphertext", "nonce", "v1")
+              "INSERT INTO encrypted_messages (id, conversation_id, sender_id, ciphertext, nonce, crypto_version) VALUES (?, ?, ?, ?, ?, ?)",
+              ("test-message", "test-conversation", "test-user", b"ciphertext", b"nonce", 1)
           )
           db.execute(
               "INSERT INTO api_rate_limits (user_id, window_start, request_count) VALUES (?, ?, ?)",
