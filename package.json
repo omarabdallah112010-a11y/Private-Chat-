@@ -1,0 +1,22 @@
+{
+  "name": "private-chat-android",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private Chat Android wrapper and backend tooling",
+  "scripts": {
+    "build:web": "node scripts/prepare-web.mjs",
+    "android:sync": "npm run build:web && cap sync android",
+    "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "db:migrate:local": "wrangler d1 migrations apply private-chat-db --local --config worker/wrangler.toml",
+    "db:migrate:remote": "wrangler d1 migrations apply private-chat-db --remote --config worker/wrangler.toml",
+    "deploy:worker": "wrangler deploy --config worker/wrangler.toml"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/cli": "^8.0.0",
+    "wrangler": "^4.0.0"
+  }
+}

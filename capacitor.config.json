@@ -1,0 +1,8 @@
+{
+  "appId": "com.privatechat.app",
+  "appName": "Private Chat",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

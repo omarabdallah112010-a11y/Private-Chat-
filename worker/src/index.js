@@ -1,0 +1,1028 @@
+const SYSTEM_PROMPT = `أنت Private Chat AI، مساعد داخل تطبيق مراسلة. أجب بوضوح وبالعربية عندما تكون لغة المستخدم عربية. لا تدّعِ تنفيذ إجراءات داخل التطبيق أو الوصول إلى بيانات لم تُرسل إليك.`;
+
+const DEFAULT_ORDER = ["groq", "gemini", "openrouter", "cloudflare"];
+const MAX_MESSAGES = 16;
+const MAX_MESSAGE_CHARS = 5000;
+const MAX_OUTPUT_TOKENS = 900;
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers }
+  });
+}
+
+function allowedOrigin(request, env) {
+  const origin = request.headers.get("Origin") || "";
+  const allowed = (env.ALLOWED_ORIGINS || "https://omarabdallah112010-a11y.github.io")
+    .split(",").map(value => value.trim()).filter(Boolean);
+  return allowed.includes(origin) ? origin : "";
+}
+
+function corsHeaders(request, env) {
+  const origin = allowedOrigin(request, env);
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+    "access-control-allow-headers": "Authorization, Content-Type",
+    "access-control-max-age": "86400",
+    "vary": "Origin"
+  };
+}
+
+function base64UrlToBytes(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+
+async function verifyJwt(token, env) {
+  if (!env?.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32 || !token) throw new Error("AUTH_NOT_CONFIGURED");
+  if (typeof token !== "string" || token.length > 8192) throw new Error("INVALID_TOKEN");
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("INVALID_TOKEN");
+
+  const header = JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[0])));
+  const claims = JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[1])));
+  if (header.alg !== "HS256" || typeof claims.sub !== "string" || !claims.sub) {
+    throw new Error("INVALID_TOKEN");
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(claims.exp) || claims.exp <= now) throw new Error("TOKEN_EXPIRED");
+  if (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > now + 30)) {
+    throw new Error("INVALID_TOKEN");
+  }
+  if (claims.iat !== undefined && (!Number.isFinite(claims.iat) || claims.iat > now + 30 || claims.exp - claims.iat > 86400)) {
+    throw new Error("INVALID_TOKEN");
+  }
+  if (env.JWT_ISSUER && claims.iss !== env.JWT_ISSUER) throw new Error("INVALID_TOKEN");
+  if (env.JWT_AUDIENCE) {
+    const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    if (!aud.includes(env.JWT_AUDIENCE)) throw new Error("INVALID_TOKEN");
+  }
+
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.AUTH_JWT_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["verify"]
+  );
+  const valid = await crypto.subtle.verify(
+    "HMAC", key, base64UrlToBytes(parts[2]),
+    new TextEncoder().encode(parts[0] + "." + parts[1])
+  );
+  if (!valid) throw new Error("INVALID_TOKEN");
+  if (typeof claims.jti !== "string" || !claims.jti) throw new Error("INVALID_TOKEN");
+  return { userId: claims.sub, sessionId: claims.jti };
+}
+
+async function authenticate(request, env) {
+  const authorization = request.headers.get("Authorization") || "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match || !env.DB) throw new Error("UNAUTHORIZED");
+  const identity = await verifyJwt(match[1], env);
+  const session = await env.DB.prepare(
+    "SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL"
+  ).bind(identity.sessionId, identity.userId, new Date().toISOString()).first();
+  if (!session) throw new Error("UNAUTHORIZED");
+  return identity;
+}
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+async function sha256Base64(value) {
+  return base64UrlEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+}
+
+async function passwordHash(password, saltBytes) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: saltBytes, iterations: 310000, hash: "SHA-256" }, key, 256
+  );
+  return base64UrlEncode(new Uint8Array(bits));
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function issueSession(env, userId) {
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) throw new Error("AUTH_NOT_CONFIGURED");
+  const now = Math.floor(Date.now() / 1000);
+  const sessionId = crypto.randomUUID();
+  const expiresAt = new Date((now + 43200) * 1000).toISOString();
+  const claims = {
+    sub: userId, jti: sessionId, iat: now, exp: now + 43200,
+    iss: env.JWT_ISSUER || undefined, aud: env.JWT_AUDIENCE || undefined
+  };
+  const header = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify(claims)));
+  const unsigned = header + "." + payload;
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.AUTH_JWT_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(unsigned)));
+  const token = unsigned + "." + base64UrlEncode(signature);
+  await env.DB.prepare(
+    "INSERT INTO user_sessions (id, user_id, token_hash, device_label, expires_at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(sessionId, userId, await sha256Base64(token), "Private Chat client", expiresAt).run();
+  return { accessToken: token, tokenType: "Bearer", expiresIn: 43200 };
+}
+
+async function authRateLimit(request, env) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  return reserveMinuteUsage(env, "authip:" + await sha256Base64(ip));
+}
+
+async function readAuthBody(request) {
+  const type = request.headers.get("content-type") || "";
+  if (!type.toLowerCase().includes("application/json")) throw new Error("JSON_REQUIRED");
+  const length = Number(request.headers.get("content-length") || 0);
+  if (length > 8192) throw new Error("REQUEST_TOO_LARGE");
+  const raw = await request.text();
+  if (raw.length > 8192) throw new Error("REQUEST_TOO_LARGE");
+  let body;
+  try { body = JSON.parse(raw); } catch { throw new Error("INVALID_JSON"); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("INVALID_JSON");
+  return body;
+}
+
+async function createPrivateId(env) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const bytes = new Uint32Array(2);
+    crypto.getRandomValues(bytes);
+    const value = (BigInt(bytes[0]) << 32n) | BigInt(bytes[1]);
+    const id = String(1000000000n + (value % 9000000000n));
+    const exists = await env.DB.prepare("SELECT id FROM users WHERE private_id = ?").bind(id).first();
+    if (!exists) return id;
+  }
+  throw new Error("PRIVATE_ID_GENERATION_FAILED");
+}
+
+async function handleRegister(request, env) {
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
+  if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const rate = await authRateLimit(request, env).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
+  let body;
+  try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
+  const username = typeof body.username === "string" ? body.username.normalize("NFKC").trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!/^[\p{L}\p{N}_]{3,24}$/u.test(username)) return json({ error: "INVALID_USERNAME" }, 400);
+  if (password.length < 12 || password.length > 128) return json({ error: "PASSWORD_REQUIREMENTS" }, 400);
+  try {
+    const userId = crypto.randomUUID();
+    const privateId = await createPrivateId(env);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await passwordHash(password, salt);
+    await env.DB.prepare(
+      "INSERT INTO users (id, private_id, username, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)"
+    ).bind(userId, privateId, username, hash, base64UrlEncode(salt)).run();
+    const session = await issueSession(env, userId);
+    await writeSecurityEvent(env, userId, "account_registered");
+    return json({ ok: true, user: { id: userId, privateId, username }, ...session }, 201);
+  } catch (e) {
+    if (String(e.message || "").toLowerCase().includes("unique")) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
+    return json({ error: e.message === "AUTH_NOT_CONFIGURED" ? "AUTH_NOT_CONFIGURED" : "REGISTRATION_FAILED" }, 503);
+  }
+}
+
+async function handleLogin(request, env) {
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
+  if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const rate = await authRateLimit(request, env).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
+  let body;
+  try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
+  const identifier = typeof body.identifier === "string" ? body.identifier.normalize("NFKC").trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!identifier || !password || identifier.length > 64 || password.length > 128) {
+    return json({ error: "INVALID_CREDENTIALS" }, 401);
+  }
+  const user = await env.DB.prepare(
+    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE disabled_at IS NULL AND (username = ? COLLATE NOCASE OR private_id = ?) LIMIT 1"
+  ).bind(identifier, identifier).first();
+  const salt = user ? base64UrlToBytes(user.password_salt) : new Uint8Array(16);
+  const computed = await passwordHash(password, salt);
+  if (!user || !constantTimeEqual(computed, user.password_hash)) {
+    await writeSecurityEvent(env, user?.id || "unknown", "login_failed");
+    return json({ error: "INVALID_CREDENTIALS" }, 401);
+  }
+  const session = await issueSession(env, user.id);
+  await writeSecurityEvent(env, user.id, "login_succeeded");
+  return json({ ok: true, user: { id: user.id, privateId: user.private_id, username: user.username }, ...session });
+}
+
+async function handleMe(request, env) {
+  let identity;
+  try { identity = await authenticate(request, env); }
+  catch { return json({ error: "UNAUTHORIZED" }, 401); }
+  const user = await env.DB.prepare(
+    "SELECT id, private_id, username, created_at FROM users WHERE id = ? AND disabled_at IS NULL"
+  ).bind(identity.userId).first();
+  if (!user) return json({ error: "ACCOUNT_UNAVAILABLE" }, 403);
+  return json({ ok: true, user: { id: user.id, privateId: user.private_id, username: user.username, createdAt: user.created_at } });
+}
+
+async function handleLogout(request, env) {
+  let identity;
+  try { identity = await authenticate(request, env); }
+  catch { return json({ error: "UNAUTHORIZED" }, 401); }
+  await env.DB.prepare(
+    "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ? AND revoked_at IS NULL"
+  ).bind(identity.sessionId, identity.userId).run();
+  await writeSecurityEvent(env, identity.userId, "logout");
+  return json({ ok: true, message: "تم تسجيل الخروج." });
+}
+function validateMessages(messages) {
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > MAX_MESSAGES) {
+    throw new Error("INVALID_MESSAGES");
+  }
+  let totalChars = 0;
+  const clean = messages.map(message => {
+    if (!message || !["user", "assistant"].includes(message.role) ||
+        typeof message.content !== "string" ||
+        message.content.length < 1 || message.content.length > MAX_MESSAGE_CHARS) {
+      throw new Error("INVALID_MESSAGE");
+    }
+    totalChars += message.content.length;
+    return { role: message.role, content: message.content };
+  });
+  if (clean[clean.length - 1].role !== "user" || totalChars > 16000) {
+    throw new Error("INVALID_MESSAGES");
+  }
+  return clean;
+}
+
+async function reserveMinuteUsage(env, userId) {
+  const minute = new Date().toISOString().slice(0, 16);
+  const limit = Math.max(1, Number(env.PER_MINUTE_REQUEST_LIMIT || 8));
+  const result = await env.DB.prepare(
+    `INSERT INTO api_rate_limits (user_id, window_start, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(user_id, window_start) DO UPDATE SET request_count = request_count + 1
+     WHERE request_count < ?
+     RETURNING request_count`
+  ).bind(userId, minute, limit).first();
+  return { allowed: !!result, limit, used: result?.request_count || limit };
+}
+
+async function writeSecurityEvent(env, userId, eventType) {
+  try {
+    await env.DB.prepare(
+      "INSERT INTO security_events (user_id, event_type, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)"
+    ).bind(userId, eventType).run();
+  } catch {
+    // Security telemetry must never include message content or block a valid request.
+  }
+}
+
+async function reserveDailyUsage(env, userId, chars) {
+  const date = new Date().toISOString().slice(0, 10);
+  const limit = Math.max(1, Number(env.DAILY_REQUEST_LIMIT || 20));
+  const result = await env.DB.prepare(
+    `INSERT INTO ai_daily_usage (user_id, usage_date, request_count, prompt_chars, updated_at)
+     VALUES (?, ?, 1, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id, usage_date) DO UPDATE SET
+       request_count = request_count + 1,
+       prompt_chars = prompt_chars + excluded.prompt_chars,
+       updated_at = CURRENT_TIMESTAMP
+     WHERE request_count < ?
+     RETURNING request_count, prompt_chars`
+  ).bind(userId, date, chars, limit).first();
+
+  if (!result) return { allowed: false, limit, date };
+  return { allowed: true, limit, date, used: result.request_count };
+}
+
+async function openAiCompatible(url, apiKey, model, messages) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
+      max_tokens: MAX_OUTPUT_TOKENS,
+      temperature: 0.6,
+      stream: false
+    }),
+    signal: AbortSignal.timeout(25000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data?.error?.message || `Provider returned HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.trim()) throw new Error("EMPTY_PROVIDER_RESPONSE");
+  return { text: content.trim(), model: data.model || model };
+}
+
+async function callProvider(name, env, messages) {
+  if (name === "groq") {
+    if (!env.GROQ_API_KEY) throw new Error("PROVIDER_NOT_CONFIGURED");
+    return openAiCompatible(
+      "https://api.groq.com/openai/v1/chat/completions",
+      env.GROQ_API_KEY,
+      env.GROQ_MODEL || "llama-3.3-70b-versatile",
+      messages
+    );
+  }
+  if (name === "gemini") {
+    if (!env.GEMINI_API_KEY) throw new Error("PROVIDER_NOT_CONFIGURED");
+    return openAiCompatible(
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      env.GEMINI_API_KEY,
+      env.GEMINI_MODEL || "gemini-3.8-flash",
+      messages
+    );
+  }
+  if (name === "openrouter") {
+    if (!env.OPENROUTER_API_KEY) throw new Error("PROVIDER_NOT_CONFIGURED");
+    return openAiCompatible(
+      "https://openrouter.ai/api/v1/chat/completions",
+      env.OPENROUTER_API_KEY,
+      env.OPENROUTER_MODEL || "openrouter/free",
+      messages
+    );
+  }
+  if (name === "cloudflare") {
+    if (!env.AI) throw new Error("PROVIDER_NOT_CONFIGURED");
+    const model = env.CLOUDFLARE_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+    const result = await env.AI.run(model, {
+      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
+      max_tokens: MAX_OUTPUT_TOKENS
+    });
+    const text = result?.response || result?.result?.response;
+    if (typeof text !== "string" || !text.trim()) throw new Error("EMPTY_PROVIDER_RESPONSE");
+    return { text: text.trim(), model };
+  }
+  throw new Error("UNKNOWN_PROVIDER");
+}
+
+async function handleChat(request, env) {
+  if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("application/json")) return json({ error: "JSON_REQUIRED" }, 415);
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (declaredLength > 65536) return json({ error: "REQUEST_TOO_LARGE" }, 413);
+  let identity;
+  try {
+    identity = await authenticate(request, env);
+  } catch (error) {
+    return json({ error: error.message === "TOKEN_EXPIRED" ? "TOKEN_EXPIRED" : "UNAUTHORIZED" }, 401);
+  }
+
+  const rate = await reserveMinuteUsage(env, identity.userId).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) {
+    await writeSecurityEvent(env, identity.userId, "rate_limit_exceeded");
+    return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+  }
+
+  let rawBody;
+  try { rawBody = await request.text(); }
+  catch { return json({ error: "INVALID_BODY" }, 400); }
+  if (rawBody.length > 65536) return json({ error: "REQUEST_TOO_LARGE" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "INVALID_JSON" }, 400);
+
+  let messages;
+  try { messages = validateMessages(body.messages); }
+  catch (error) { return json({ error: error.message }, 400); }
+
+  const chars = messages.reduce((sum, item) => sum + item.content.length, 0);
+  let quota;
+  try { quota = await reserveDailyUsage(env, identity.userId, chars); }
+  catch { return json({ error: "USAGE_STORE_UNAVAILABLE" }, 503); }
+  if (!quota.allowed) {
+    return json({
+      error: "DAILY_LIMIT_REACHED",
+      message: "انتهى وقت استخدام Private Chat AI، يرجى العودة بعد تجدد الحصة.",
+      limit: quota.limit,
+      resetDate: quota.date
+    }, 429);
+  }
+
+  const configuredOrder = (env.AI_PROVIDER_ORDER || DEFAULT_ORDER.join(","))
+    .split(",").map(item => item.trim().toLowerCase()).filter(Boolean);
+  const tried = [];
+  for (const provider of configuredOrder) {
+    try {
+      const result = await callProvider(provider, env, messages);
+      await writeSecurityEvent(env, identity.userId, "ai_request_succeeded");
+      return json({
+        ok: true,
+        assistant: { role: "assistant", content: result.text },
+        provider,
+        model: result.model,
+        usage: { usedToday: quota.used, dailyLimit: quota.limit, resetDate: quota.date },
+        fallbackUsed: tried.length > 0
+      }, 200);
+    } catch (error) {
+      if (error.message === "PROVIDER_NOT_CONFIGURED") continue;
+      tried.push({ provider, status: error.status || "network_or_provider_error" });
+    }
+  }
+
+  await writeSecurityEvent(env, identity.userId, "ai_providers_unavailable");
+  return json({
+    error: "ALL_PROVIDERS_UNAVAILABLE",
+    message: "انتهى وقت استخدام Private Chat AI أو أن جميع مزوّدي الخدمة غير متاحين حاليًا.",
+    usage: { usedToday: quota.used, dailyLimit: quota.limit, resetDate: quota.date },
+    providersTried: tried.map(item => item.provider)
+  }, 503);
+}
+
+
+async function readJsonBody(request, maxBytes = 48000) {
+  const type = request.headers.get("content-type") || "";
+  if (!type.toLowerCase().includes("application/json")) throw new Error("JSON_REQUIRED");
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes) throw new Error("REQUEST_TOO_LARGE");
+  const raw = await request.text();
+  if (raw.length > maxBytes) throw new Error("REQUEST_TOO_LARGE");
+  try {
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw new Error("INVALID_JSON");
+  }
+}
+
+async function requireIdentity(request, env) {
+  let identity;
+  try { identity = await authenticate(request, env); }
+  catch { throw new Error("UNAUTHORIZED"); }
+  const rate = await reserveMinuteUsage(env, identity.userId).catch(() => null);
+  if (!rate) throw new Error("RATE_LIMIT_STORE_UNAVAILABLE");
+  if (!rate.allowed) throw new Error("RATE_LIMITED");
+  return identity;
+}
+
+async function isConversationMember(env, conversationId, userId) {
+  return !!(await env.DB.prepare(
+    "SELECT 1 AS ok FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+  ).bind(conversationId, userId).first());
+}
+
+async function isBlockedEitherWay(env, firstId, secondId) {
+  return !!(await env.DB.prepare(
+    "SELECT 1 AS blocked FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1"
+  ).bind(firstId, secondId, secondId, firstId).first());
+}
+
+
+async function isDirectConversationBlocked(env, conversationId, userId) {
+  const conversation = await env.DB.prepare(
+    "SELECT conversation_type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.conversation_type !== "direct") return false;
+  const peer = await env.DB.prepare(
+    "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ? AND left_at IS NULL LIMIT 1"
+  ).bind(conversationId, userId).first();
+  return peer ? isBlockedEitherWay(env, userId, peer.user_id) : false;
+}
+
+async function handleCreateDirect(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 8192); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const privateId = typeof body.privateId === "string" ? body.privateId.trim() : "";
+  if (privateId !== "0" && !/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = privateId === "0" && env.ADMIN_USER_ID
+    ? await env.DB.prepare("SELECT id, private_id, username FROM users WHERE id = ? AND disabled_at IS NULL").bind(env.ADMIN_USER_ID).first()
+    : await env.DB.prepare(
+        "SELECT id, private_id, username FROM users WHERE private_id = ? AND disabled_at IS NULL"
+      ).bind(privateId).first();
+  if (target && target.id === env.ADMIN_USER_ID) target.private_id = "0";
+  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (target.id === identity.userId) return json({ error: "CANNOT_MESSAGE_SELF" }, 400);
+  if (await isBlockedEitherWay(env, identity.userId, target.id)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  const existing = await env.DB.prepare(
+    "SELECT c.id FROM conversations c " +
+    "JOIN conversation_members a ON a.conversation_id = c.id AND a.user_id = ? AND a.left_at IS NULL " +
+    "JOIN conversation_members b ON b.conversation_id = c.id AND b.user_id = ? AND b.left_at IS NULL " +
+    "WHERE c.conversation_type = 'direct' " +
+    "AND (SELECT COUNT(*) FROM conversation_members m WHERE m.conversation_id = c.id AND m.left_at IS NULL) = 2 LIMIT 1"
+  ).bind(identity.userId, target.id).first();
+  if (existing) return json({ ok: true, conversationId: existing.id, existing: true });
+  const conversationId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'direct', ?, NULL)"
+  ).bind(conversationId, identity.userId).run();
+  await env.DB.prepare(
+    "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner'), (?, ?, 'member')"
+  ).bind(conversationId, identity.userId, conversationId, target.id).run();
+  await writeSecurityEvent(env, identity.userId, "direct_conversation_created");
+  return json({ ok: true, conversationId, existing: false, peer: { privateId: target.private_id, username: target.username } }, 201);
+}
+
+async function handleCreateGroup(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 12000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const privateIds = Array.isArray(body.memberPrivateIds) ? [...new Set(body.memberPrivateIds)] : [];
+  if (!title || title.length > 60 || privateIds.length < 1 || privateIds.length > 49 ||
+      privateIds.some(id => typeof id !== "string" || !/^\d{10}$/.test(id))) {
+    return json({ error: "INVALID_GROUP_DATA" }, 400);
+  }
+  const placeholders = privateIds.map(() => "?").join(",");
+  const found = await env.DB.prepare(
+    "SELECT id, private_id FROM users WHERE disabled_at IS NULL AND private_id IN (" + placeholders + ")"
+  ).bind(...privateIds).all();
+  if ((found.results || []).length !== privateIds.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  const conversationId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'group', ?, ?)"
+  ).bind(conversationId, identity.userId, title).run();
+  await env.DB.prepare(
+    "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner')"
+  ).bind(conversationId, identity.userId).run();
+  for (const member of found.results) {
+    if (member.id === identity.userId) continue;
+    await env.DB.prepare(
+      "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
+    ).bind(conversationId, member.id).run();
+  }
+  const count = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
+  ).bind(conversationId).first();
+  await writeSecurityEvent(env, identity.userId, "group_conversation_created");
+  return json({ ok: true, conversationId, title, memberCount: count?.total || 1 }, 201);
+}
+
+async function handleListConversations(request, env) {
+  const identity = await requireIdentity(request, env);
+  const result = await env.DB.prepare(
+    "SELECT c.id, c.conversation_type AS type, c.title, c.created_at AS createdAt, " +
+    "c.updated_at AS updatedAt, " +
+    "(SELECT COUNT(*) FROM conversation_members m WHERE m.conversation_id = c.id AND m.left_at IS NULL) AS memberCount, " +
+    "(SELECT MAX(msg.created_at) FROM encrypted_messages msg WHERE msg.conversation_id = c.id AND msg.deleted_at IS NULL) AS lastMessageAt " +
+    "FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id " +
+    "WHERE mine.user_id = ? AND mine.left_at IS NULL " +
+    "ORDER BY COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
+  ).bind(identity.userId).all();
+  const items = [];
+  for (const row of result.results || []) {
+    if (row.type === "direct") {
+      const peer = await env.DB.prepare(
+        "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username FROM conversation_members m " +
+        "JOIN users u ON u.id = m.user_id WHERE m.conversation_id = ? AND m.user_id <> ? " +
+        "AND m.left_at IS NULL LIMIT 1"
+      ).bind(env.ADMIN_USER_ID || "", row.id, identity.userId).first();
+      row.peer = peer || null;
+    }
+    items.push(row);
+  }
+  return json({ ok: true, conversations: items });
+}
+
+async function handleSendMessage(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  let body;
+  try { body = await readJsonBody(request, 48000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext : "";
+  const nonce = typeof body.nonce === "string" ? body.nonce : "";
+  const cryptoVersion = Number(body.cryptoVersion);
+  if (!/^[A-Za-z0-9_-]{16,40000}$/.test(ciphertext) ||
+      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1) {
+    return json({ error: "INVALID_ENCRYPTED_PAYLOAD" }, 400);
+  }
+  const messageId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO encrypted_messages (id, conversation_id, sender_id, ciphertext, nonce, crypto_version) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion).run();
+  await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
+  return json({ ok: true, message: { id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion, createdAt: new Date().toISOString() } }, 201);
+}
+
+async function handleListMessages(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  const url = new URL(request.url);
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
+  const before = url.searchParams.get("before");
+  let result;
+  if (before && before.length <= 40) {
+    result = await env.DB.prepare(
+      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
+      "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
+      "ORDER BY created_at DESC LIMIT ?"
+    ).bind(conversationId, before, limit).all();
+  } else {
+    result = await env.DB.prepare(
+      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
+      "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
+      "ORDER BY created_at DESC LIMIT ?"
+    ).bind(conversationId, limit).all();
+  }
+  const messages = (result.results || []).reverse();
+  await env.DB.prepare(
+    "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ?"
+  ).bind(conversationId, identity.userId).run();
+  return json({ ok: true, messages });
+}
+
+async function handleBlockUser(request, env, privateId, unblock = false) {
+  const identity = await requireIdentity(request, env);
+  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = await env.DB.prepare(
+    "SELECT id FROM users WHERE private_id = ? AND disabled_at IS NULL"
+  ).bind(privateId).first();
+  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (target.id === identity.userId) return json({ error: "CANNOT_BLOCK_SELF" }, 400);
+  if (env.ADMIN_USER_ID && target.id === env.ADMIN_USER_ID) return json({ error: "ADMIN_CANNOT_BE_BLOCKED" }, 403);
+  if (unblock) {
+    await env.DB.prepare("DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?")
+      .bind(identity.userId, target.id).run();
+    return json({ ok: true, unblocked: true });
+  }
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)"
+  ).bind(identity.userId, target.id).run();
+  return json({ ok: true, blocked: true });
+}
+
+async function handleListBlocks(request, env) {
+  const identity = await requireIdentity(request, env);
+  const [blocked, blocking] = await Promise.all([
+    env.DB.prepare(
+      "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username, b.created_at AS createdAt " +
+      "FROM user_blocks b JOIN users u ON u.id = b.blocked_id " +
+      "WHERE b.blocker_id = ? ORDER BY b.created_at DESC"
+    ).bind(env.ADMIN_USER_ID || "", identity.userId).all(),
+    env.DB.prepare(
+      "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username, b.created_at AS createdAt " +
+      "FROM user_blocks b JOIN users u ON u.id = b.blocker_id " +
+      "WHERE b.blocked_id = ? ORDER BY b.created_at DESC"
+    ).bind(env.ADMIN_USER_ID || "", identity.userId).all()
+  ]);
+  return json({ ok: true, blockedByMe: blocked.results || [], blockedMe: blocking.results || [] });
+}
+
+async function handleReportMessage(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 8192); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const messageId = typeof body.messageId === "string" ? body.messageId : "";
+  const reasonCode = typeof body.reasonCode === "string" ? body.reasonCode : "";
+  if (!/^[0-9a-f-]{36}$/i.test(messageId) ||
+      !["spam", "harassment", "impersonation", "other"].includes(reasonCode)) {
+    return json({ error: "INVALID_REPORT" }, 400);
+  }
+  const message = await env.DB.prepare(
+    "SELECT id, conversation_id, sender_id FROM encrypted_messages WHERE id = ? AND deleted_at IS NULL"
+  ).bind(messageId).first();
+  if (!message || message.sender_id === identity.userId ||
+      !(await isConversationMember(env, message.conversation_id, identity.userId))) {
+    return json({ error: "REPORT_TARGET_NOT_AVAILABLE" }, 404);
+  }
+  const reportId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO message_reports (id, reporter_id, message_id, reason_code) VALUES (?, ?, ?, ?)"
+  ).bind(reportId, identity.userId, messageId, reasonCode).run();
+  await writeSecurityEvent(env, identity.userId, "message_report_submitted");
+  return json({ ok: true, reportId }, 201);
+}
+
+
+async function handlePublishIdentityKey(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const key = body.publicKey;
+  if (!key || key.kty !== "EC" || key.crv !== "P-256" ||
+      typeof key.x !== "string" || typeof key.y !== "string" ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(key.x) ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(key.y)) {
+    return json({ error: "INVALID_PUBLIC_KEY" }, 400);
+  }
+  await env.DB.prepare(
+    "INSERT INTO user_identity_keys (user_id, public_key_jwk, key_version, updated_at) " +
+    "VALUES (?, ?, 1, CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET " +
+    "public_key_jwk = excluded.public_key_jwk, key_version = user_identity_keys.key_version + 1, updated_at = CURRENT_TIMESTAMP"
+  ).bind(identity.userId, JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] })).run();
+  const saved = await env.DB.prepare(
+    "SELECT key_version AS keyVersion, updated_at AS updatedAt FROM user_identity_keys WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  return json({ ok: true, ...saved });
+}
+
+async function handleGetIdentityKey(request, env, privateId) {
+  await requireIdentity(request, env);
+  if (privateId !== "0" && !/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const key = privateId === "0" && env.ADMIN_USER_ID
+    ? await env.DB.prepare(
+        "SELECT '0' AS privateId, u.username, k.public_key_jwk AS publicKey, " +
+        "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
+        "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
+        "WHERE u.id = ? AND u.disabled_at IS NULL"
+      ).bind(env.ADMIN_USER_ID).first()
+    : await env.DB.prepare(
+        "SELECT u.private_id AS privateId, u.username, k.public_key_jwk AS publicKey, " +
+        "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
+        "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
+        "WHERE u.private_id = ? AND u.disabled_at IS NULL"
+      ).bind(privateId).first();
+  if (!key) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (!key.publicKey) return json({ error: "IDENTITY_KEY_NOT_SET" }, 404);
+  try { key.publicKey = JSON.parse(key.publicKey); }
+  catch { return json({ error: "IDENTITY_KEY_INVALID" }, 503); }
+  return json({ ok: true, ...key });
+}
+
+async function handleStoreGroupEnvelope(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 8192); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const recipientPrivateId = typeof body.recipientPrivateId === "string" ? body.recipientPrivateId : "";
+  const envelope = typeof body.envelope === "string" ? body.envelope : "";
+  const keyVersion = Number(body.keyVersion || 1);
+  if (!/^\d{10}$/.test(recipientPrivateId) ||
+      !/^[A-Za-z0-9_-]{40,4096}$/.test(envelope) ||
+      !Number.isInteger(keyVersion) || keyVersion < 1 || keyVersion > 1000000) {
+    return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+  }
+  const conversation = await env.DB.prepare(
+    "SELECT conversation_type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.conversation_type !== "group") return json({ error: "GROUP_NOT_FOUND" }, 404);
+  const sender = await env.DB.prepare(
+    "SELECT member_role FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+  ).bind(conversationId, identity.userId).first();
+  if (!sender || !["owner", "admin"].includes(sender.member_role)) return json({ error: "GROUP_KEY_PERMISSION_DENIED" }, 403);
+  const recipient = await env.DB.prepare(
+    "SELECT u.id FROM users u JOIN conversation_members m ON m.user_id = u.id " +
+    "WHERE u.private_id = ? AND m.conversation_id = ? AND m.left_at IS NULL AND u.disabled_at IS NULL"
+  ).bind(recipientPrivateId, conversationId).first();
+  if (!recipient) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  await env.DB.prepare(
+    "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
+    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id, recipient_id, key_version) DO UPDATE SET " +
+    "sender_id = excluded.sender_id, envelope = excluded.envelope, created_at = CURRENT_TIMESTAMP"
+  ).bind(conversationId, recipient.id, identity.userId, envelope, keyVersion).run();
+  return json({ ok: true, stored: true });
+}
+
+async function handleGetGroupEnvelope(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const envelope = await env.DB.prepare(
+    "SELECT envelope, key_version AS keyVersion, sender_id AS senderId, created_at AS createdAt " +
+    "FROM conversation_key_envelopes WHERE conversation_id = ? AND recipient_id = ? " +
+    "ORDER BY key_version DESC LIMIT 1"
+  ).bind(conversationId, identity.userId).first();
+  if (!envelope) return json({ error: "GROUP_KEY_NOT_AVAILABLE" }, 404);
+  return json({ ok: true, ...envelope });
+}
+
+
+async function requireAdminRole(request, env, allowedRoles = ["admin"]) {
+  const identity = await requireIdentity(request, env);
+  if (env.ADMIN_USER_ID && identity.userId === env.ADMIN_USER_ID) {
+    return { ...identity, role: "admin" };
+  }
+  const record = await env.DB.prepare(
+    "SELECT role FROM user_roles WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  if (!record || !allowedRoles.includes(record.role)) throw new Error("ADMIN_FORBIDDEN");
+  return { ...identity, role: record.role };
+}
+
+async function writeAdminAudit(env, actorId, targetId, action, reason = "", metadata = {}) {
+  await env.DB.prepare(
+    "INSERT INTO admin_audit_logs (actor_id, target_user_id, action, reason, metadata_json) VALUES (?, ?, ?, ?, ?)"
+  ).bind(actorId, targetId || null, action, String(reason).slice(0, 300), JSON.stringify(metadata)).run();
+}
+
+async function handleAdminMe(request, env) {
+  try {
+    const admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]);
+    return json({ ok: true, role: admin.role, displayPrivateId: admin.role === "admin" ? "0" : null });
+  } catch (error) {
+    return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" },
+      error.message === "UNAUTHORIZED" ? 401 : 403);
+  }
+}
+
+async function handleAdminUsers(request, env, url) {
+  let admin;
+  try { admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  const q = (url.searchParams.get("q") || "").trim().slice(0, 64);
+  if (q.length < 2) return json({ ok: true, users: [] });
+  const result = await env.DB.prepare(
+    "SELECT u.id, u.private_id AS privateId, u.username, u.created_at AS createdAt, u.disabled_at AS disabledAt, " +
+    "EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id = ? AND b.blocked_id = u.id) AS blockedByAdmin, " +
+    "(SELECT role FROM user_roles r WHERE r.user_id = u.id) AS role " +
+    "FROM users u WHERE u.private_id = ? OR u.username LIKE ? COLLATE NOCASE " +
+    "ORDER BY u.created_at DESC LIMIT 50"
+  ).bind(env.ADMIN_USER_ID || "", q, "%" + q.replace(/[%_]/g, "") + "%").all();
+  return json({ ok: true, users: result.results || [], viewerRole: admin.role });
+}
+
+async function handleAdminReports(request, env) {
+  let admin;
+  try { admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  const result = await env.DB.prepare(
+    "SELECT r.id, r.reason_code AS reasonCode, r.status, r.created_at AS createdAt, " +
+    "reporter.private_id AS reporterPrivateId, reporter.username AS reporterUsername, " +
+    "sender.private_id AS senderPrivateId, sender.username AS senderUsername " +
+    "FROM message_reports r JOIN users reporter ON reporter.id = r.reporter_id " +
+    "JOIN encrypted_messages m ON m.id = r.message_id " +
+    "JOIN users sender ON sender.id = m.sender_id " +
+    "ORDER BY r.created_at DESC LIMIT 100"
+  ).all();
+  return json({ ok: true, reports: result.results || [], viewerRole: admin.role });
+}
+
+async function handleAdminReportStatus(request, env, reportId) {
+  let admin;
+  try { admin = await requireAdminRole(request, env, ["admin", "moderator"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const status = body.status;
+  if (!["reviewed", "closed", "pending"].includes(status)) return json({ error: "INVALID_REPORT_STATUS" }, 400);
+  const result = await env.DB.prepare(
+    "UPDATE message_reports SET status = ? WHERE id = ?"
+  ).bind(status, reportId).run();
+  if (!result.meta?.changes) return json({ error: "REPORT_NOT_FOUND" }, 404);
+  await writeAdminAudit(env, admin.userId, null, "report_status_changed", body.reason || "", { reportId, status });
+  return json({ ok: true, status });
+}
+
+async function handleAdminUserAction(request, env, privateId, action) {
+  let admin;
+  const roles = action === "role" ? ["admin"] : ["admin", "moderator"];
+  try { admin = await requireAdminRole(request, env, roles); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = await env.DB.prepare(
+    "SELECT id, private_id FROM users WHERE private_id = ?"
+  ).bind(privateId).first();
+  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (target.id === env.ADMIN_USER_ID) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
+  if (target.id === admin.userId) return json({ error: "CANNOT_MODERATE_SELF" }, 400);
+  let body = {};
+  if (action === "role" || action === "disable") {
+    try { body = await readJsonBody(request, 4096); }
+    catch (error) { return json({ error: error.message }, 400); }
+  }
+  if (action === "block") {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)"
+    ).bind(admin.userId, target.id).run();
+  } else if (action === "unblock") {
+    await env.DB.prepare(
+      "DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?"
+    ).bind(admin.userId, target.id).run();
+  } else if (action === "disable") {
+    await env.DB.prepare("UPDATE users SET disabled_at = CURRENT_TIMESTAMP WHERE id = ?").bind(target.id).run();
+    await env.DB.prepare("UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL").bind(target.id).run();
+  } else if (action === "enable") {
+    await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").bind(target.id).run();
+  } else if (action === "role") {
+    const role = body.role;
+    if (!["moderator", "support"].includes(role)) return json({ error: "INVALID_ROLE" }, 400);
+    await env.DB.prepare(
+      "INSERT INTO user_roles (user_id, role, assigned_by) VALUES (?, ?, ?) " +
+      "ON CONFLICT(user_id) DO UPDATE SET role = excluded.role, assigned_by = excluded.assigned_by, assigned_at = CURRENT_TIMESTAMP"
+    ).bind(target.id, role, admin.userId).run();
+  }
+  await writeAdminAudit(env, admin.userId, target.id, "user_" + action, body.reason || "", { privateId });
+  return json({ ok: true, action, privateId });
+}
+
+async function handleAdminAudit(request, env) {
+  try { await requireAdminRole(request, env, ["admin"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  const result = await env.DB.prepare(
+    "SELECT a.id, actor.private_id AS actorPrivateId, target.private_id AS targetPrivateId, " +
+    "a.action, a.reason, a.metadata_json AS metadata, a.created_at AS createdAt " +
+    "FROM admin_audit_logs a JOIN users actor ON actor.id = a.actor_id " +
+    "LEFT JOIN users target ON target.id = a.target_user_id " +
+    "ORDER BY a.created_at DESC LIMIT 200"
+  ).all();
+  return json({ ok: true, events: result.results || [] });
+}
+
+async function handleAdminRoute(request, env, url) {
+  const path = url.pathname;
+  if (path === "/v1/admin/me" && request.method === "GET") return handleAdminMe(request, env);
+  if (path === "/v1/admin/users" && request.method === "GET") return handleAdminUsers(request, env, url);
+  if (path === "/v1/admin/reports" && request.method === "GET") return handleAdminReports(request, env);
+  if (path === "/v1/admin/audit" && request.method === "GET") return handleAdminAudit(request, env);
+  let match = path.match(/^\/v1\/admin\/reports\/([0-9a-f-]{36})\/status$/i);
+  if (match && request.method === "POST") return handleAdminReportStatus(request, env, match[1]);
+  match = path.match(/^\/v1\/admin\/users\/(\d{10})\/(block|disable|role)$/);
+  if (match && request.method === "POST") return handleAdminUserAction(request, env, match[1], match[2]);
+  match = path.match(/^\/v1\/admin\/users\/(\d{10})\/(block|disable)$/);
+  if (match && request.method === "DELETE") return handleAdminUserAction(request, env, match[1], match[2] === "block" ? "unblock" : "enable");
+  return null;
+}
+
+async function handleMessagingRoute(request, env, url) {
+  const path = url.pathname;
+  if (path.startsWith("/v1/admin/")) return handleAdminRoute(request, env, url);
+  if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
+  let keyMatch = path.match(/^\/v1\/users\/(\d{10}|0)\/key$/);
+  if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
+  let envelopeMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelope$/);
+  if (envelopeMatch && request.method === "POST") return handleStoreGroupEnvelope(request, env, decodeURIComponent(envelopeMatch[1]));
+  if (envelopeMatch && request.method === "GET") return handleGetGroupEnvelope(request, env, decodeURIComponent(envelopeMatch[1]));
+  if (request.method === "POST" && path === "/v1/conversations/direct") return handleCreateDirect(request, env);
+  if (request.method === "POST" && path === "/v1/conversations/group") return handleCreateGroup(request, env);
+  if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
+  if (request.method === "GET" && path === "/v1/blocks") return handleListBlocks(request, env);
+  if (request.method === "POST" && path === "/v1/reports/messages") return handleReportMessage(request, env);
+  let match = path.match(/^\/v1\/conversations\/([^/]+)\/messages$/);
+  if (match && request.method === "POST") return handleSendMessage(request, env, decodeURIComponent(match[1]));
+  if (match && request.method === "GET") return handleListMessages(request, env, decodeURIComponent(match[1]));
+  match = path.match(/^\/v1\/users\/(\d{10}|0)\/block$/);
+  if (match && request.method === "POST") return handleBlockUser(request, env, match[1], false);
+  if (match && request.method === "DELETE") return handleBlockUser(request, env, match[1], true);
+  return null;
+}
+
+export default {
+  async fetch(request, env) {
+    const headers = {
+      ...corsHeaders(request, env),
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "permissions-policy": "camera=(), microphone=(), geolocation=()",
+      "cache-control": "no-store"
+    };
+    if (!["GET", "POST", "DELETE", "OPTIONS"].includes(request.method)) {
+      return json({ error: "METHOD_NOT_ALLOWED" }, 405, headers);
+    }
+    if (request.method === "OPTIONS") {
+      if (!headers["access-control-allow-origin"]) return new Response(null, { status: 403 });
+      return new Response(null, { status: 204, headers });
+    }
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ ok: true, service: "Private Chat AI API", version: "0.1.0" }, 200, headers);
+    }
+    if (request.headers.get("Origin") && !headers["access-control-allow-origin"]) {
+      return json({ error: "ORIGIN_NOT_ALLOWED" }, 403, headers);
+    }
+    let response = null;
+    if (request.method === "POST" && url.pathname === "/v1/auth/register") response = await handleRegister(request, env);
+    else if (request.method === "POST" && url.pathname === "/v1/auth/login") response = await handleLogin(request, env);
+    else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
+    else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
+    else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
+    else {
+      try { response = await handleMessagingRoute(request, env, url); }
+      catch (error) {
+        response = json(
+          { error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" :
+              error.message === "RATE_LIMITED" ? "RATE_LIMITED" :
+              error.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? "RATE_LIMIT_STORE_UNAVAILABLE" : "REQUEST_FAILED" },
+          error.message === "UNAUTHORIZED" ? 401 :
+          error.message === "RATE_LIMITED" ? 429 :
+          error.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? 503 : 500
+        );
+      }
+    }
+    if (response) {
+      const merged = new Headers(response.headers);
+      for (const [key, value] of Object.entries(headers)) if (value) merged.set(key, value);
+      merged.set("cache-control", "no-store");
+      return new Response(response.body, { status: response.status, headers: merged });
+    }
+    return json({ error: "NOT_FOUND" }, 404, headers);
+  }
+};

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#078b98">
+  <meta name="description" content="Private Chat - تطبيق مراسلة يهتم بالخصوصية.">
+  <title>Private Chat | التطبيق</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="js/app.js" defer></script>
+</head>
+<body class="app-page">
+  <header class="app-header">
+    <a class="brand" href="index.html"><span class="logo">P</span><span>Private <b>Chat</b></span></a>
+    <div class="app-header-actions">
+      <span id="account-label" class="account-label"></span>
+      <button id="open-admin" class="quiet-button" hidden>لوحة الإدارة</button>
+      <button id="logout-button" class="quiet-button" hidden>تسجيل الخروج</button>
+      <a class="quiet-button" href="index.html">الرئيسية</a>
+    </div>
+  </header>
+
+  <main class="app-container">
+    <section id="setup-panel" class="setup-panel">
+      <div class="setup-heading">
+        <span class="tag">Private Chat</span>
+        <h1>ابدأ محادثاتك الخاصة</h1>
+        <p>أدخل عنوان خادم التطبيق الذي تم نشره على Cloudflare لربط حسابك.</p>
+      </div>
+      <label for="api-url">عنوان الخادم (Worker URL)</label>
+      <div class="api-row">
+        <input id="api-url" type="url" inputmode="url" placeholder="https://your-worker.workers.dev" autocomplete="url">
+        <button id="save-api" class="primary-button">حفظ الاتصال</button>
+      </div>
+      <p id="connection-status" class="status-line" role="status">لم يتم إعداد الخادم بعد.</p>
+      <div class="auth-grid">
+        <form id="login-form" class="auth-card">
+          <h2>تسجيل الدخول</h2>
+          <label for="login-identifier">اسم المستخدم أو Private ID</label>
+          <input id="login-identifier" required maxlength="64" autocomplete="username">
+          <label for="login-password">كلمة المرور</label>
+          <input id="login-password" type="password" required maxlength="128" autocomplete="current-password">
+          <button class="primary-button" type="submit">دخول</button>
+        </form>
+        <form id="register-form" class="auth-card">
+          <h2>إنشاء حساب</h2>
+          <label for="register-username">اسم المستخدم</label>
+          <input id="register-username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_ء-ي]+" autocomplete="username">
+          <label for="register-password">كلمة المرور (12 حرفًا على الأقل)</label>
+          <input id="register-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password">
+          <button class="primary-button" type="submit">إنشاء الحساب</button>
+        </form>
+      </div>
+      <p class="security-note">مفتاح التشفير الخاص يُحفظ على هذا الجهاز داخل تخزين محلي مشفّر بكلمة مرور حسابك. لا تحذف بيانات المتصفح قبل إعداد وسيلة استرداد للمفتاح. النسخ الاحتياطي ونقل المفاتيح بين الأجهزة غير متاحين بعد.</p>
+    </section>
+
+    <section id="messenger" class="messenger" hidden>
+      <aside class="conversation-sidebar">
+        <div class="sidebar-title">
+          <div><span class="tag">محادثاتك</span><h2>الرسائل</h2></div>
+          <div class="new-actions">
+            <button id="new-direct" class="icon-button" title="محادثة جديدة" aria-label="محادثة جديدة">＋</button>
+            <button id="new-group" class="icon-button" title="مجموعة جديدة" aria-label="مجموعة جديدة">◎</button>
+          </div>
+        </div>
+        <div class="sidebar-tools">
+          <input id="conversation-search" type="search" placeholder="ابحث في المحادثات">
+          <button id="show-blocks" class="quiet-button">قائمة الحظر</button>
+        </div>
+        <div id="conversation-list" class="conversation-list" aria-live="polite">
+          <p class="empty-state">لا توجد محادثات بعد.</p>
+        </div>
+      </aside>
+
+      <section class="chat-panel">
+        <div id="chat-empty" class="chat-empty">
+          <div class="empty-symbol">P</div>
+          <h2>Private Chat</h2>
+          <p>اختر محادثة أو ابدأ محادثة جديدة.</p>
+        </div>
+        <div id="active-chat" class="active-chat" hidden>
+          <header class="chat-header">
+            <div><h2 id="chat-title">المحادثة</h2><small id="chat-subtitle"></small></div>
+            <div class="chat-tools"><button id="block-peer" class="quiet-button" hidden>حظر الحساب</button><button id="refresh-messages" class="quiet-button">تحديث</button></div>
+          </header>
+          <div id="message-list" class="message-list" aria-live="polite"></div>
+          <form id="send-form" class="send-form">
+            <input id="message-input" maxlength="4000" placeholder="اكتب رسالتك..." autocomplete="off" required>
+            <button class="primary-button" type="submit">إرسال</button>
+          </form>
+          <p class="chat-disclaimer">تشفير تجريبي يعتمد على مفاتيح الأجهزة. تحقق من بصمة مفتاح الطرف الآخر قبل مشاركة معلومات حساسة. هذه النسخة لم تخضع لمراجعة أمنية مستقلة.</p>
+        </div>
+      </section>
+    </section>
+
+    <section id="blocks-panel" class="blocks-panel" hidden>
+      <div class="panel-heading"><div><span class="tag">الخصوصية</span><h2>إدارة الحظر</h2></div><button id="close-blocks" class="quiet-button">رجوع للمحادثات</button></div>
+      <div class="blocks-grid">
+        <article><h3>الحسابات التي حظرتها</h3><div id="blocked-by-me"></div></article>
+        <article><h3>الحسابات التي حظرتك</h3><div id="blocked-me"></div></article>
+      </div>
+    </section>
+
+    <section id="admin-panel" class="admin-panel" hidden>
+      <div class="panel-heading"><div><span class="tag">إدارة النظام</span><h2>لوحة Private Chat</h2></div><button id="close-admin" class="quiet-button">العودة للمحادثات</button></div>
+      <div class="admin-search"><input id="admin-query" type="search" placeholder="ابحث باسم المستخدم أو Private ID"><button id="admin-search-button" class="primary-button">بحث</button></div>
+      <div id="admin-users" class="admin-results"></div>
+      <div class="admin-section"><h3>البلاغات</h3><div id="admin-reports" class="admin-results"></div></div>
+      <div id="admin-audit-section" class="admin-section" hidden><h3>سجل إجراءات الإدارة</h3><div id="admin-audit" class="admin-results"></div></div>
+    </section>
+    <p id="app-status" class="app-status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

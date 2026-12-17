@@ -1,0 +1,177 @@
+name: Build Private Chat Android APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - feature/private-chat-core-foundation
+  push:
+    branches:
+      - feature/private-chat-ai-foundation
+      - feature/private-chat-core-foundation
+      - feature/private-chat-messaging-api
+    paths:
+      - 'index.html'
+      - 'app.html'
+      - 'css/**'
+      - 'js/**'
+      - 'pages/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'capacitor.config.json'
+      - 'worker/src/**'
+      - 'worker/README.md'
+      - 'worker/migrations/**'
+      - 'worker/wrangler.toml'
+      - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    name: Build installable debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install project dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Validate JavaScript syntax
+        run: |
+          node --check worker/src/index.js
+          node --check js/app.js
+
+      - name: Validate all D1 migrations with SQLite
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          migrations = sorted(Path("worker/migrations").glob("*.sql"))
+          if not migrations:
+              raise SystemExit("No D1 migrations found")
+          for migration in migrations:
+              print(f"Applying {migration}")
+              db.executescript(migration.read_text(encoding="utf-8"))
+
+          required = {
+              "users", "user_sessions", "conversations", "conversation_members",
+              "encrypted_messages", "user_blocks", "message_reports",
+              "api_rate_limits", "security_events", "ai_daily_usage",
+              "user_identity_keys", "conversation_key_envelopes", "user_roles", "admin_audit_logs"
+          }
+          actual = {
+              row[0] for row in db.execute(
+                  "SELECT name FROM sqlite_master WHERE type='table'"
+              )
+          }
+          missing = required - actual
+          if missing:
+              raise SystemExit(f"Missing schema tables: {sorted(missing)}")
+
+          columns = {
+              row[1] for row in db.execute("PRAGMA table_info(encrypted_messages)")
+          }
+          if "ciphertext" not in columns or "nonce" not in columns or "body" in columns:
+              raise SystemExit("Encrypted messages table must not contain plaintext body")
+
+          db.execute(
+              "INSERT INTO users (id, private_id, username, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)",
+              ("test-user", "1234567890", "test_user", "hash", "salt")
+          )
+          db.execute(
+              "INSERT INTO user_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
+              ("test-session", "test-user", "token-hash", "2099-01-01T00:00:00Z")
+          )
+          db.execute(
+              "INSERT INTO conversations (id, conversation_type, created_by) VALUES (?, ?, ?)",
+              ("test-conversation", "direct", "test-user")
+          )
+          db.execute(
+              "INSERT INTO conversation_members (conversation_id, user_id) VALUES (?, ?)",
+              ("test-conversation", "test-user")
+          )
+          db.execute(
+              "INSERT INTO encrypted_messages (id, conversation_id, sender_id, ciphertext, nonce, crypto_version) VALUES (?, ?, ?, ?, ?, ?)",
+              ("test-message", "test-conversation", "test-user", b"ciphertext", b"nonce", 1)
+          )
+          db.execute(
+              "INSERT INTO api_rate_limits (user_id, window_start, request_count) VALUES (?, ?, ?)",
+              ("authip:hashed-ip", "2099-01-01T00:00", 1)
+          )
+          db.execute(
+              "INSERT INTO security_events (user_id, event_type) VALUES (?, ?)",
+              ("unknown", "login_failed")
+          )
+          conversation_columns = {
+              row[1] for row in db.execute("PRAGMA table_info(conversations)")
+          }
+          member_columns = {
+              row[1] for row in db.execute("PRAGMA table_info(conversation_members)")
+          }
+          if "title" not in conversation_columns or "updated_at" not in conversation_columns:
+              raise SystemExit("Conversation metadata migration is incomplete")
+          if "last_read_at" not in member_columns:
+              raise SystemExit("Conversation read cursor migration is incomplete")
+          role_columns = {row[1] for row in db.execute("PRAGMA table_info(user_roles)")}
+          audit_columns = {row[1] for row in db.execute("PRAGMA table_info(admin_audit_logs)")}
+          if not {"role", "assigned_by", "assigned_at"}.issubset(role_columns):
+              raise SystemExit("Admin role schema is incomplete")
+          if not {"actor_id", "target_user_id", "action", "reason", "created_at"}.issubset(audit_columns):
+              raise SystemExit("Admin audit schema is incomplete")
+
+          worker_source = Path("worker/src/index.js").read_text(encoding="utf-8")
+          required_routes = [
+              "/v1/conversations/direct", "/v1/conversations/group",
+              "/v1/conversations", "/v1/blocks", "/v1/reports/messages",
+              "handleSendMessage", "handleListMessages", "handleBlockUser",
+              "/v1/me/key", "/v1/admin/me", "/v1/admin/users", "/v1/admin/reports"
+          ]
+          missing_routes = [route for route in required_routes if route not in worker_source]
+          if missing_routes:
+              raise SystemExit(f"Missing messaging API routes: {missing_routes}")
+
+          print("D1 migration schema smoke test passed")
+          PY
+
+      - name: Prepare web app
+        run: npm run build:web
+
+      - name: Generate Android project
+        run: npx cap add android
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Private-Chat-debug-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

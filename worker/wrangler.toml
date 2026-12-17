@@ -1,0 +1,22 @@
+name = "private-chat-ai"
+main = "src/index.js"
+compatibility_date = "2026-12-17"
+
+[vars]
+ALLOWED_ORIGINS = "https://omarabdallah112010-a11y.github.io"
+AI_PROVIDER_ORDER = "groq,gemini,openrouter,cloudflare"
+DAILY_REQUEST_LIMIT = "20"
+PER_MINUTE_REQUEST_LIMIT = "8"
+GROQ_MODEL = "llama-3.3-70b-versatile"
+GEMINI_MODEL = "gemini-3.8-flash"
+OPENROUTER_MODEL = "openrouter/free"
+CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "private-chat-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[ai]
+binding = "AI"
