@@ -1,50 +1,54 @@
 # Private Chat — Product Roadmap
 
-## Current repository status
+## Current implementation status
 
-This repository currently contains a static product website (HTML, CSS, JavaScript). It is not yet the Android messaging application and does not currently contain user accounts, realtime messaging, media storage, or a production authentication service.
+The repository contains a responsive website, a browser-based messenger client in `app.html`, a Cloudflare Worker API in `worker/src/index.js`, six D1 migrations, and a Capacitor Android wrapper.
 
-## Delivery sequence
+The GitHub Actions workflow has successfully built an installable **debug APK**. This confirms the Android packaging pipeline, not production readiness. The API and D1 database have not been deployed to a live Cloudflare environment in this repository, and the client still requires a deployed Worker URL.
 
-### Phase 1 — AI backend foundation
-- Cloudflare Worker API.
-- Provider fallback adapters.
-- D1 usage accounting.
-- JWT authentication boundary.
-- Secret handling and request validation.
+## Implemented in source
 
-### Phase 2 — Identity and account security
-- Registration/login and session lifecycle.
-- Private ID assignment.
-- Server-side authorization on every private resource.
-- Account recovery and device/session management.
+- Account registration and login using PBKDF2 password hashing and revocable server-side sessions.
+- Private IDs and profile lookup.
+- Direct and group conversation creation and encrypted message persistence.
+- Account-private block lists and message reports.
+- P-256 ECDH/HKDF/AES-GCM client-side encryption foundation.
+- Server-enforced admin, moderator, and support roles with audit logging.
+- Browser messenger UI and Capacitor Android packaging.
+- SQLite migration smoke checks and JavaScript syntax checks in CI.
 
-### Phase 3 — Messaging core
-- One-to-one conversations.
-- Realtime message delivery.
-- Message persistence, pagination, read/delivery state.
-- Block/report and admin moderation enforced server-side.
+## Remaining delivery phases
 
-### Phase 4 — Groups and media
-- Group membership and roles.
-- Image/file uploads with private access rules.
-- Voice-message recording and playback.
-- Upload validation, limits, and abuse protection.
+### 1. Live service deployment
+- Create Cloudflare D1 and replace the database ID placeholder.
+- Configure strong Worker secrets and the production origin allow-list.
+- Apply all six migrations to the remote database.
+- Deploy the Worker and configure its HTTPS URL in the app.
+- Run live API integration tests using test accounts only.
 
-### Phase 5 — Android client
-- Responsive web client first, then Android packaging or a native Android client.
-- Push notifications and deep links.
-- Accessibility, localization, and offline behavior.
+### 2. Account and messaging completeness
+- Password recovery and verified contact method.
+- Session/device management and secure key recovery.
+- Group member management, leaving/deleting groups, and group key rotation.
+- Message delivery/read state, pagination UX, and realtime updates.
+- Attachments, voice notes, push notifications, and calls.
 
-### Phase 6 — Security and launch readiness
-- Threat modeling and security review.
-- End-to-end encryption design and independent review before making any E2EE claims.
-- Backups, monitoring, rate limits, privacy policy, and operational testing.
+### 3. Android release
+- Test the debug APK on supported Android versions and screen sizes.
+- Configure protected release signing outside the repository.
+- Build and verify a signed release APK/AAB.
+- Publish a privacy notice, support channel, and release instructions.
+
+### 4. Security and launch readiness
+- Threat model and independent cryptographic review.
+- API authorization, abuse, and penetration testing.
+- Backup/restore and data deletion drills.
+- Monitoring, dependency review, and operational incident procedures.
 
 ## Product principles
 
-- Never expose provider credentials in client-side code.
+- Never expose provider credentials or signing keys in client-side code or Git.
 - Enforce authorization on the server, not only in the interface.
-- Do not claim end-to-end encryption until it is implemented and independently reviewed.
-- Keep user messages out of diagnostic logs by default.
-- Build in small reviewable milestones and preserve the original main branch.
+- Describe the current cryptography as an initial encryption implementation, not a reviewed Signal-style protocol.
+- Do not claim production readiness or guaranteed safety before independent review and live testing.
+- Preserve existing features and make changes in small, reviewable commits.
