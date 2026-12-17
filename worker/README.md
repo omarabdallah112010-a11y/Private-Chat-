@@ -16,13 +16,13 @@ Backend foundation for the Private Chat AI service. The static GitHub Pages site
 1. Create a Cloudflare D1 database named `private-chat-db`.
 2. Replace `database_id` in `wrangler.toml` with the ID returned by Cloudflare.
 3. Apply the migration: `npm run db:migrate:remote`.
-4. Set Worker secrets with Wrangler:
+4. Apply all migrations, including 0002_security_and_messaging.sql, using the remote migration command. This adds account/session and ciphertext-only message schema foundations plus per-minute rate limiting.\n5. Set Worker secrets with Wrangler:
    - `AUTH_JWT_SECRET` (same signing secret as the app's authentication service).
    - `GROQ_API_KEY` (optional).
    - `GEMINI_API_KEY` (optional).
    - `OPENROUTER_API_KEY` (optional).
-5. Configure `ALLOWED_ORIGINS` for the real app domains.
-6. Deploy with `npm run deploy`.
+6. Configure `ALLOWED_ORIGINS` for the real app domains.
+7. Deploy with `npm run deploy`.
 
 Do not put secrets in GitHub files, browser JavaScript, chat messages, or screenshots. Use Cloudflare Worker secrets.
 
@@ -59,3 +59,8 @@ The client may send only user/assistant messages. The server owns the system pro
 - The daily counter is an application limit, not a live reading of each provider's remaining quota.
 - A request is counted before provider execution, including a failed provider attempt.
 - Add a real account/authentication service and abuse controls before public launch.
+
+
+## Security hardening added
+
+The Worker now validates optional JWT issuer/audience claims, checks token time claims, limits request body size, enforces an account-level per-minute limit, and adds defensive HTTP response headers. Configure JWT_ISSUER and JWT_AUDIENCE only when the token issuer uses those exact values. The security schema is groundwork; it does not mean login, message APIs, or end-to-end encryption are complete.
