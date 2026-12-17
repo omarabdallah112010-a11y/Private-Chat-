@@ -351,7 +351,7 @@
   }
 
   async function createDirect() {
-    const privateId = prompt("اكتب Private ID المكوّن من 10 أرقام:");
+    const privateId = prompt("اكتب Private ID المكوّن من 10 أرقام، أو 0 للتواصل مع الأدمن:");
     if (!privateId) return;
     const data = await api("/v1/conversations/direct", {
       method: "POST", body: JSON.stringify({ privateId: privateId.trim() })
@@ -485,6 +485,7 @@
       const result = await api("/v1/admin/me");
       state.adminRole = result.role;
       $("#open-admin").hidden = false;
+      if (result.role === "admin") $("#account-label").textContent = state.user.username + " · Admin ID 0";
     } catch {
       // Ordinary accounts do not receive access to the admin interface.
     }
