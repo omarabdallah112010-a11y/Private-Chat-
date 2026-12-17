@@ -1,11 +1,20 @@
 
 /* =====================================
    PRIVATE CHAT - TERMS PAGE
-   Premium Mixed Design
+   Premium Aqua Design
 ===================================== */
 
 .terms-page {
     min-height: 70vh;
+}
+
+.terms-theme-toggle {
+    padding: 9px 13px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--primary);
+    background: var(--surface);
+    font-size: 18px;
 }
 
 .terms-hero {
@@ -21,21 +30,21 @@
     padding: 8px 18px;
     margin-bottom: 18px;
     border-radius: 30px;
-    color: var(--primary-color, #00aaa6);
-    background: rgba(0, 190, 180, .12);
+    color: var(--primary);
+    background: var(--primary-soft);
     font-size: 14px;
     font-weight: 700;
 }
 
 .terms-hero h1 {
     margin-bottom: 15px;
-    color: var(--text-color, #142d3b);
+    color: var(--text);
     font-size: clamp(30px, 5vw, 48px);
     font-weight: 800;
 }
 
 .terms-hero p {
-    color: var(--text-secondary, #71808b);
+    color: var(--muted);
     font-size: 16px;
     line-height: 1.9;
 }
@@ -51,10 +60,10 @@
 
 .terms-card {
     padding: 25px 28px;
-    border: 1px solid var(--border-color, #e4eeee);
+    border: 1px solid var(--border);
     border-radius: 18px;
-    background: var(--card-bg, #ffffff);
-    box-shadow: 0 5px 20px rgba(20, 70, 80, .04);
+    background: var(--surface);
+    box-shadow: var(--shadow);
     transition:
         border-color .25s ease,
         transform .25s ease,
@@ -63,20 +72,20 @@
 
 .terms-card:hover {
     transform: translateY(-3px);
-    border-color: var(--primary-color, #00aaa6);
-    box-shadow: 0 10px 28px rgba(0, 170, 166, .08);
+    border-color: var(--primary);
+    box-shadow: var(--shadow-hover);
 }
 
 .terms-card h2 {
     margin-bottom: 12px;
-    color: var(--primary-color, #00aaa6);
+    color: var(--primary);
     font-size: 19px;
     font-weight: 800;
 }
 
 .terms-card p {
     margin: 0;
-    color: var(--text-secondary, #71808b);
+    color: var(--muted);
     font-size: 15px;
     line-height: 2;
 }
@@ -86,7 +95,7 @@
     border-right: 4px solid #d99a35;
     border-radius: 12px;
     background: rgba(217, 154, 53, .09);
-    color: var(--text-color, #142d3b);
+    color: var(--text);
     font-size: 14px;
     line-height: 2;
 }
@@ -95,48 +104,20 @@
     color: #bd8121;
 }
 
-/* Dark Mode */
-
-body[data-theme="dark"] .terms-hero h1 {
-    color: var(--text-color, #f1f7f8);
-}
-
-body[data-theme="dark"] .terms-card {
-    background: var(--card-bg, #102b38);
-    border-color: var(--border-color, #244451);
-}
-
-body[data-theme="dark"] .terms-card:hover {
-    border-color: var(--primary-color, #21c9c1);
-}
-
-body[data-theme="dark"] .terms-card p,
-body[data-theme="dark"] .terms-hero p {
-    color: var(--text-secondary, #b0c4cb);
-}
-
-body[data-theme="dark"] .terms-notice {
-    color: var(--text-color, #f1f7f8);
-}
-
-/* Accessibility - Keyboard Focus */
-
 .terms-card:focus-within,
 .terms-notice:focus-within {
-    outline: 2px solid var(--primary-color, #00aaa6);
+    outline: 2px solid var(--primary);
     outline-offset: 4px;
 }
 
-/* Text Selection */
-
 .terms-page ::selection {
-    background: rgba(0, 170, 166, .22);
-    color: var(--text-color, #142d3b);
+    background: var(--primary-soft);
+    color: var(--text);
 }
 
 /* Responsive */
 
-@media (max-width: 600px) {
+@media (max-width: 680px) {
     .terms-hero {
         padding: 60px 18px 45px;
     }
@@ -164,8 +145,6 @@ body[data-theme="dark"] .terms-notice {
         padding: 18px;
     }
 }
-
-/* Reduced Motion */
 
 @media (prefers-reduced-motion: reduce) {
     .terms-card {
