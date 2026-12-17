@@ -1,0 +1,85 @@
+name: Deploy Private Chat Worker
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-chat-worker-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Migrate D1 and deploy Worker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Validate deployment settings and configure D1 ID
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+          database_id = os.environ.get("CLOUDFLARE_D1_DATABASE_ID", "").strip()
+          jwt_secret = os.environ.get("AUTH_JWT_SECRET", "")
+
+          if not re.fullmatch(r"[a-fA-F0-9]{32}", account_id):
+              raise SystemExit("CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal Cloudflare Account ID.")
+          if not re.fullmatch(r"[a-fA-F0-9-]{36}", database_id):
+              raise SystemExit("CLOUDFLARE_D1_DATABASE_ID must be the real D1 database UUID.")
+          if len(jwt_secret) < 32:
+              raise SystemExit("AUTH_JWT_SECRET must be configured as a GitHub Actions secret with at least 32 characters.")
+
+          config = Path("worker/wrangler.toml")
+          source = config.read_text(encoding="utf-8")
+          updated, count = re.subn(
+              r'(?m)^database_id\\s*=\\s*"[^"]+"$',
+              f'database_id = "{database_id}"',
+              source,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("Could not find exactly one D1 database_id setting in worker/wrangler.toml.")
+          config.write_text(updated, encoding="utf-8")
+          print("Deployment settings validated; D1 ID configured for this workflow run.")
+          PY
+
+      - name: Apply remote D1 migrations
+        run: npm run db:migrate:remote
+
+      - name: Configure authentication secret
+        env:
+          AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
+        run: printf '%s' "$AUTH_JWT_SECRET" | npx wrangler secret put AUTH_JWT_SECRET --config worker/wrangler.toml
+
+      - name: Configure primary administrator (when provided)
+        if: ${{ secrets.ADMIN_USER_ID != '' }}
+        env:
+          ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
+        run: |
+          if ! printf '%s' "$ADMIN_USER_ID" | grep -Eq '^[0-9a-fA-F-]{36}$'; then
+            echo "ADMIN_USER_ID must be the database users.id UUID of the intended admin account."
+            exit 1
+          fi
+          printf '%s' "$ADMIN_USER_ID" | npx wrangler secret put ADMIN_USER_ID --config worker/wrangler.toml
+
+      - name: Deploy Worker
+        run: npm run deploy:worker
