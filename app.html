@@ -15,6 +15,7 @@
     <a class="brand" href="index.html"><span class="logo">P</span><span>Private <b>Chat</b></span></a>
     <div class="app-header-actions">
       <span id="account-label" class="account-label"></span>
+      <button id="open-admin" class="quiet-button" hidden>لوحة الإدارة</button>
       <button id="logout-button" class="quiet-button" hidden>تسجيل الخروج</button>
       <a class="quiet-button" href="index.html">الرئيسية</a>
     </div>
@@ -99,6 +100,14 @@
         <article><h3>الحسابات التي حظرتها</h3><div id="blocked-by-me"></div></article>
         <article><h3>الحسابات التي حظرتك</h3><div id="blocked-me"></div></article>
       </div>
+    </section>
+
+    <section id="admin-panel" class="admin-panel" hidden>
+      <div class="panel-heading"><div><span class="tag">إدارة النظام</span><h2>لوحة Private Chat</h2></div><button id="close-admin" class="quiet-button">العودة للمحادثات</button></div>
+      <div class="admin-search"><input id="admin-query" type="search" placeholder="ابحث باسم المستخدم أو Private ID"><button id="admin-search-button" class="primary-button">بحث</button></div>
+      <div id="admin-users" class="admin-results"></div>
+      <div class="admin-section"><h3>البلاغات</h3><div id="admin-reports" class="admin-results"></div></div>
+      <div id="admin-audit-section" class="admin-section" hidden><h3>سجل إجراءات الإدارة</h3><div id="admin-audit" class="admin-results"></div></div>
     </section>
     <p id="app-status" class="app-status" role="status" aria-live="polite"></p>
   </main>
