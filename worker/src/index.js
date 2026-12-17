@@ -993,7 +993,25 @@ export default {
     }
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "Private Chat AI API", version: "0.1.0" }, 200, headers);
+      return json({ ok: true, service: "Private Chat API", version: "0.1.0" }, 200, headers);
+    }
+    if (request.method === "GET" && url.pathname === "/ready") {
+      const databaseConfigured = !!env.DB;
+      const authenticationConfigured = typeof env.AUTH_JWT_SECRET === "string" && env.AUTH_JWT_SECRET.length >= 32;
+      let databaseReachable = false;
+      if (databaseConfigured) {
+        try {
+          const result = await env.DB.prepare("SELECT 1 AS ok").first();
+          databaseReachable = result?.ok === 1;
+        } catch {
+          databaseReachable = false;
+        }
+      }
+      const ready = databaseConfigured && databaseReachable && authenticationConfigured;
+      return json({
+        ok: ready,
+        checks: { databaseConfigured, databaseReachable, authenticationConfigured }
+      }, ready ? 200 : 503, headers);
     }
     if (request.headers.get("Origin") && !headers["access-control-allow-origin"]) {
       return json({ error: "ORIGIN_NOT_ALLOWED" }, 403, headers);
