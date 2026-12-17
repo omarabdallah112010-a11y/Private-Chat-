@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://omarabdallah112010-a11y.github.io/Private-Chat-/sitemap.xml
