@@ -17,8 +17,8 @@ Migration 0002 adds account/session, conversation membership, ciphertext-only me
 The message table deliberately has no plaintext body column. This is a schema foundation, not a completed end-to-end encryption implementation. Do not store real conversations until client-side cryptography, key backup/recovery, multi-device behavior, and independent review are complete.
 
 ## Required deployment configuration
-- AUTH_JWT_SECRET: long random secret shared only with the trusted token issuer.
-- JWT_ISSUER and JWT_AUDIENCE: set expected values when the authentication service is configured to issue them.
+- AUTH_JWT_SECRET: random secret of at least 32 characters, stored only as a Cloudflare Worker secret.
+- JWT_ISSUER and JWT_AUDIENCE: optional Worker variables; when configured, the Worker embeds and validates them.
 - Provider API keys must be Cloudflare Worker secrets.
 - PER_MINUTE_REQUEST_LIMIT is configurable; default is 8 requests per account per minute. Migration 0002 is required.
 
