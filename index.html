@@ -1,21 +1,40 @@
-
 <!DOCTYPE html>
 <html lang="ar" dir="rtl" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#087f8c">
-
-  <meta name="description" content="Private Chat - تجربة مراسلة عصرية تهتم بالخصوصية.">
+  <meta name="description" content="الموقع الرسمي لمشروع Private Chat. تعرّف على تطبيق المراسلة وصفحة تحميل Private Chat APK للأندرويد عند توفر الإصدار الرسمي.">
   <meta name="author" content="Private Chat">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <link rel="canonical" href="https://omarabdallah112010-a11y.github.io/Private-Chat-/">
 
-  <title>Private Chat | تواصل بخصوصية</title>
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ar_EG">
+  <meta property="og:site_name" content="Private Chat">
+  <meta property="og:title" content="Private Chat APK | الموقع الرسمي">
+  <meta property="og:description" content="الموقع الرسمي لمشروع Private Chat. اكتشف المشروع وتابع أخبار إصدار تطبيق Android.">
+  <meta property="og:url" content="https://omarabdallah112010-a11y.github.io/Private-Chat-/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Private Chat APK | الموقع الرسمي">
+  <meta name="twitter:description" content="تابع مشروع Private Chat وصفحة تحميل التطبيق الرسمية للأندرويد.">
 
-  <!-- CSS -->
+  <title>Private Chat APK | الموقع الرسمي لتطبيق المراسلة</title>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Private Chat",
+    "url": "https://omarabdallah112010-a11y.github.io/Private-Chat-/",
+    "inLanguage": "ar",
+    "description": "الموقع الرسمي لمشروع Private Chat وصفحة معلومات التطبيق."
+  }
+  </script>
+
   <link rel="stylesheet" href="css/styles.css">
   <link rel="stylesheet" href="css/animations.css">
 
-  <!-- JavaScript -->
   <script src="js/script.js" defer></script>
   <script src="js/theme.js" defer></script>
   <script src="js/navigation.js" defer></script>
@@ -23,19 +42,19 @@
 </head>
 
 <body>
-
   <header class="header">
     <nav class="container nav">
-
-      <a class="brand" href="#home">
+      <a class="brand" href="./" aria-label="Private Chat الصفحة الرئيسية">
         <span class="logo">P</span>
         <span>Private <b>Chat</b></span>
       </a>
 
       <button class="menu-toggle"
         id="menu-toggle"
+        type="button"
         aria-label="فتح القائمة"
-        aria-expanded="false">
+        aria-expanded="false"
+        aria-controls="nav-menu">
         ☰
       </button>
 
@@ -43,132 +62,112 @@
         <a href="#features">المميزات</a>
         <a href="#privacy">الخصوصية</a>
         <a href="#about">عن التطبيق</a>
-        <a class="nav-button" href="#download">تحميل التطبيق</a>
+        <a class="nav-button" href="pages/download.html">تحميل التطبيق</a>
       </div>
 
       <button class="theme-toggle"
         id="theme-toggle"
+        type="button"
         aria-label="تفعيل الوضع الليلي"
         aria-pressed="false">
         🌙
       </button>
-
     </nav>
   </header>
 
   <main id="home">
-
     <section class="hero container">
-
       <div class="hero-content">
         <span class="tag">تواصل بخصوصية وحرية</span>
-
         <h1>
           محادثاتك،
           <br>
           <span>بمساحتك الخاصة.</span>
         </h1>
-
         <p>
-          اكتشف تجربة مراسلة عصرية تجمع بين سهولة الاستخدام
-          والاهتمام بحماية بياناتك.
+          تعرّف على مشروع Private Chat، وهو مشروع لتطوير تجربة مراسلة
+          عصرية تجمع بين سهولة الاستخدام والاهتمام بحماية البيانات.
         </p>
-
         <div class="actions">
-          <a href="#features" class="primary-button">اكتشف المميزات</a>
-          <a href="#privacy" class="secondary-button">الأمان والخصوصية</a>
+          <a href="pages/download.html" class="primary-button">صفحة تحميل Private Chat APK</a>
+          <a href="#features" class="secondary-button">اكتشف المشروع</a>
         </div>
       </div>
 
       <div class="hero-visual">
         <div class="phone">
-
           <div class="phone-header">
             <div class="avatar">م</div>
             <div>
               <strong>Private Chat</strong>
-              <small>متصل الآن</small>
+              <small>معاينة تصميمية</small>
             </div>
           </div>
-
           <div class="messages">
             <div class="message received">أهلًا! كيف حالك؟</div>
             <div class="message sent">أنا بخير، شكرًا!</div>
             <div class="message received">نتحدث قريبًا 👋</div>
           </div>
-
           <div class="message-input">
-            <span>اكتب رسالة...</span>
+            <span>معاينة لواجهة المحادثة</span>
             <b>➤</b>
           </div>
-
         </div>
       </div>
-
     </section>
 
     <section class="features container" id="features">
-
       <div class="section-title">
-        <span class="tag">مميزات التطبيق</span>
-        <h2>كل ما تحتاجه للتواصل</h2>
-        <p>تجربة متكاملة بتصميم بسيط وسهل.</p>
+        <span class="tag">مخطط المميزات</span>
+        <h2>تجربة تواصل قيد التطوير</h2>
+        <p>هذه المميزات جزء من خطة المشروع، وقد لا تكون متاحة في إصدار قابل للاستخدام حاليًا.</p>
       </div>
 
       <div class="feature-grid">
-
         <article class="feature">
           <span>✉</span>
           <h3>المحادثات</h3>
-          <p>مراسلة فردية فورية ومنظمة.</p>
+          <p>العمل على تجربة مراسلة فردية واضحة ومنظمة.</p>
         </article>
-
         <article class="feature">
           <span>◎</span>
           <h3>المجموعات</h3>
-          <p>أنشئ مجموعات وتواصل مع أصدقائك.</p>
+          <p>التخطيط لمساحات تواصل جماعية.</p>
         </article>
-
         <article class="feature">
           <span>♫</span>
           <h3>الرسائل الصوتية</h3>
-          <p>سجل واستمع إلى الرسائل الصوتية.</p>
+          <p>ضمن المميزات المستهدفة للمشروع.</p>
         </article>
-
         <article class="feature">
           <span>☏</span>
           <h3>المكالمات</h3>
-          <p>مكالمات صوتية داخل التطبيق.</p>
+          <p>ضمن خارطة تطوير المشروع المستقبلية.</p>
         </article>
-
         <article class="feature">
           <span>◷</span>
           <h3>الحالات</h3>
-          <p>شارك تحديثات تختفي بعد 24 ساعة.</p>
+          <p>فكرة مستقبلية لمشاركة التحديثات.</p>
         </article>
-
         <article class="feature">
           <span>⌕</span>
           <h3>البحث</h3>
-          <p>ابحث عن محادثاتك بسهولة.</p>
+          <p>تسهيل الوصول إلى المحادثات والمحتوى.</p>
         </article>
-
       </div>
     </section>
 
     <section class="privacy" id="privacy">
       <div class="container">
         <span class="tag">الأمان أولًا</span>
-
         <h2>
-          خصوصية كل مستخدم
+          الخصوصية والأمان
           <br>
-          مسؤولية أساسية.
+          جزء أساسي من خطة التطوير.
         </h2>
-
         <p>
-          نعمل على بناء نظام صلاحيات يعزل بيانات الحسابات،
-          ويمنع الوصول غير المصرح به إلى المحادثات والملفات.
+          نعمل على تصميم نظام صلاحيات يحمي الحسابات ويحد من الوصول غير المصرح به.
+          لا تعتبر هذه العبارة شهادة أمان أو تأكيدًا لاكتمال جميع وسائل الحماية.
         </p>
       </div>
     </section>
@@ -176,35 +175,28 @@
     <section class="about container" id="about">
       <span class="tag">عن المشروع</span>
       <h2>Private Chat</h2>
-
       <p>
-        مشروع مستقل لتطوير تجربة مراسلة حديثة،
-        تجمع بين التصميم العملي والخصوصية.
+        مشروع مستقل قيد التطوير لتقديم تجربة مراسلة حديثة بتصميم Aqua Blue
+        والأبيض، مع الاهتمام بالخصوصية وسهولة الاستخدام.
       </p>
     </section>
 
     <section class="download container" id="download">
-      <h2>التطبيق قيد التطوير</h2>
-
-      <p>
-        سيتم الإعلان عن رابط التحميل بعد اكتمال الاختبارات.
-      </p>
-
-      <span class="coming-soon">قريبًا</span>
+      <h2>تحميل Private Chat APK للأندرويد</h2>
+      <p>انتقل إلى صفحة التحميل الرسمية لمعرفة حالة الإصدار. لن نعرض رابط تنزيل إلا عند توفر نسخة مناسبة ومختبرة.</p>
+      <a class="coming-soon" href="pages/download.html">عرض حالة التحميل</a>
     </section>
-
   </main>
 
   <footer class="footer">
     <div class="container">
       <strong>Private Chat</strong>
-
       <p>
         © <span id="year">2026</span>
         Private Chat. جميع الحقوق محفوظة.
       </p>
+      <p><a href="pages/privacy-policy.html">سياسة الخصوصية</a> · <a href="pages/terms.html">الشروط</a> · <a href="pages/download.html">تحميل التطبيق</a></p>
     </div>
   </footer>
-
 </body>
 </html>
