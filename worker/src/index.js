@@ -76,7 +76,7 @@ async function verifyJwt(token, env) {
 
 async function authenticate(request, env) {
   const authorization = request.headers.get("Authorization") || "";
-  const match = authorization.match(/^Bearer\\s+(.+)$/i);
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
   if (!match || !env.DB) throw new Error("UNAUTHORIZED");
   const identity = await verifyJwt(match[1], env);
   const session = await env.DB.prepare(
@@ -89,7 +89,7 @@ async function authenticate(request, env) {
 function base64UrlEncode(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
 async function sha256Base64(value) {
@@ -171,7 +171,7 @@ async function handleRegister(request, env) {
   try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
   const username = typeof body.username === "string" ? body.username.normalize("NFKC").trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
-  if (!/^[\\p{L}\\p{N}_]{3,24}$/u.test(username)) return json({ error: "INVALID_USERNAME" }, 400);
+  if (!/^[\p{L}\p{N}_]{3,24}$/u.test(username)) return json({ error: "INVALID_USERNAME" }, 400);
   if (password.length < 12 || password.length > 128) return json({ error: "PASSWORD_REQUIREMENTS" }, 400);
   try {
     const userId = crypto.randomUUID();
