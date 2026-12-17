@@ -4,7 +4,7 @@
   const $ = (selector) => document.querySelector(selector);
   const state = {
     api: localStorage.getItem("pc_api_url") || "",
-    token: sessionStorage.getItem("pc_access_token") || "",
+    token: "",
     user: null,
     identityPrivateKey: null,
     identityPublicJwk: null,
@@ -327,6 +327,7 @@
       ? (conversation.peer?.username || conversation.peer?.privateId || "محادثة فردية")
       : (conversation.title || "مجموعة");
     $("#chat-subtitle").textContent = conversation.type === "group" ? "مجموعة مشفّرة تجريبيًا" : "محادثة فردية";
+    $("#block-peer").hidden = conversation.type !== "direct";
     renderConversations();
     try { await renderMessages(); }
     catch (error) { status(error.message, true); }
@@ -469,7 +470,6 @@
 
   async function finishAuthentication(data, password) {
     state.token = data.accessToken;
-    sessionStorage.setItem("pc_access_token", state.token);
     state.user = data.user;
     await unlockIdentity(password);
     enterMessenger();
@@ -505,7 +505,6 @@
     state.identityPublicJwk = null;
     state.active = null;
     state.conversationKey = null;
-    sessionStorage.removeItem("pc_access_token");
     $("#messenger").hidden = true;
     $("#blocks-panel").hidden = true;
     $("#active-chat").hidden = true;
@@ -542,6 +541,7 @@
     $("#conversation-search").addEventListener("input", renderConversations);
     $("#send-form").addEventListener("submit", (event) => sendMessage(event).catch((error) => status(error.message, true)));
     $("#refresh-messages").addEventListener("click", () => renderMessages().catch((error) => status(error.message, true)));
+    $("#block-peer").addEventListener("click", () => blockCurrentPeer().catch((error) => status(error.message, true)));
     $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
     $("#close-blocks").addEventListener("click", () => {
       $("#blocks-panel").hidden = true;
@@ -557,6 +557,7 @@
       }
     }
 
+    sessionStorage.removeItem("pc_access_token");
     if (state.token) {
       try {
         const me = await api("/v1/auth/me");
