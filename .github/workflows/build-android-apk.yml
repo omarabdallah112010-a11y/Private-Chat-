@@ -52,8 +52,10 @@ jobs:
       - name: Install project dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Validate Worker JavaScript syntax
-        run: node --check worker/src/index.js
+      - name: Validate JavaScript syntax
+        run: |
+          node --check worker/src/index.js
+          node --check js/app.js
 
       - name: Validate all D1 migrations with SQLite
         run: |
@@ -73,7 +75,7 @@ jobs:
           required = {
               "users", "user_sessions", "conversations", "conversation_members",
               "encrypted_messages", "user_blocks", "message_reports",
-              "api_rate_limits", "security_events", "ai_daily_usage"
+              "api_rate_limits", "security_events", "ai_daily_usage",\n              "user_identity_keys", "conversation_key_envelopes", "user_roles", "admin_audit_logs"
           }
           actual = {
               row[0] for row in db.execute(
@@ -128,12 +130,19 @@ jobs:
               raise SystemExit("Conversation metadata migration is incomplete")
           if "last_read_at" not in member_columns:
               raise SystemExit("Conversation read cursor migration is incomplete")
+          role_columns = {row[1] for row in db.execute("PRAGMA table_info(user_roles)")}
+          audit_columns = {row[1] for row in db.execute("PRAGMA table_info(admin_audit_logs)")}
+          if not {"role", "assigned_by", "assigned_at"}.issubset(role_columns):
+              raise SystemExit("Admin role schema is incomplete")
+          if not {"actor_id", "target_user_id", "action", "reason", "created_at"}.issubset(audit_columns):
+              raise SystemExit("Admin audit schema is incomplete")
 
           worker_source = Path("worker/src/index.js").read_text(encoding="utf-8")
           required_routes = [
               "/v1/conversations/direct", "/v1/conversations/group",
               "/v1/conversations", "/v1/blocks", "/v1/reports/messages",
-              "handleSendMessage", "handleListMessages", "handleBlockUser"
+              "handleSendMessage", "handleListMessages", "handleBlockUser",
+              "/v1/me/key", "/v1/admin/me", "/v1/admin/users", "/v1/admin/reports"
           ]
           missing_routes = [route for route in required_routes if route not in worker_source]
           if missing_routes:
