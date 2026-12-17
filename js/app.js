@@ -537,7 +537,8 @@
       const name = document.createElement("strong");
       name.textContent = user.username;
       const meta = document.createElement("small");
-      meta.textContent = "Private ID: " + user.privateId + (user.disabledAt ? " · معطل" : " · نشط");
+      meta.textContent = "Private ID: " + user.privateId + (user.disabledAt ? " · معطل" : " · نشط") +
+        (user.role ? " · الدور: " + user.role : "");
       info.append(name, meta);
       const actions = document.createElement("div");
       actions.className = "admin-actions";
@@ -548,10 +549,17 @@
         button.addEventListener("click", () => handler().catch((error) => status(error.message, true)));
         actions.append(button);
       };
-      makeAction("حظر", async () => {
-        await api("/v1/admin/users/" + user.privateId + "/block", { method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" }) });
-        status("تم تنفيذ الحظر الإداري.");
-      });
+      if (state.adminRole !== "support") {
+        makeAction(user.blockedByAdmin ? "إلغاء الحظر الإداري" : "حظر", async () => {
+          if (user.blockedByAdmin) {
+            await api("/v1/admin/users/" + user.privateId + "/block", { method: "DELETE" });
+          } else {
+            await api("/v1/admin/users/" + user.privateId + "/block", { method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" }) });
+          }
+          status("تم تحديث الحظر الإداري.");
+          await searchAdminUsers();
+        });
+      }
       makeAction(user.disabledAt ? "تفعيل" : "تعطيل", async () => {
         if (user.disabledAt) {
           await api("/v1/admin/users/" + user.privateId + "/disable", { method: "DELETE" });
