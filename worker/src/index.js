@@ -147,7 +147,10 @@ async function readAuthBody(request) {
   if (length > 8192) throw new Error("REQUEST_TOO_LARGE");
   const raw = await request.text();
   if (raw.length > 8192) throw new Error("REQUEST_TOO_LARGE");
-  try { return JSON.parse(raw); } catch { throw new Error("INVALID_JSON"); }
+  let body;
+  try { body = JSON.parse(raw); } catch { throw new Error("INVALID_JSON"); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("INVALID_JSON");
+  return body;
 }
 
 async function createPrivateId(env) {
@@ -396,6 +399,7 @@ async function handleChat(request, env) {
   let body;
   try { body = JSON.parse(rawBody); }
   catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "INVALID_JSON" }, 400);
 
   let messages;
   try { messages = validateMessages(body.messages); }
