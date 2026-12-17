@@ -17,9 +17,9 @@ This document separates source-code controls and database foundations from featu
 ## Database foundations
 
 - Migration 0001 creates Private Chat AI daily usage accounting.
-- Migration 0002 creates users, sessions, conversations, conversation membership, ciphertext-only message records, blocks, reports, API rate limits, and security events.
+- Migration 0002 creates users, sessions, conversations, conversation membership, encrypted message records, blocks, reports, API rate limits, and security events.
 - Migration 0003 adds username uniqueness and Private ID indexing.
-- The message table has no plaintext body column. It stores ciphertext-related fields only.
+- The encrypted message table stores ciphertext, nonce, and crypto version only; it has no plaintext body column.
 
 These tables are schema groundwork, not proof of end-to-end encryption or a complete messaging service. No chat read/write API or client-side cryptographic protocol is currently implemented. Do not store real private conversations in this development backend.
 
