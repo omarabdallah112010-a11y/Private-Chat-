@@ -1,99 +1,106 @@
-# Private Chat AI Worker
+# Private Chat Worker
 
-Cloudflare Worker backend foundation for Private Chat. The GitHub Pages site is static and must never contain provider API keys.
+Cloudflare Worker backend for the Private Chat development application. GitHub Pages hosts the static website only; it does not run this API.
 
-## Implemented in the Worker source
+## Implemented API foundations
 
-- `POST /v1/ai/chat` with authenticated requests and provider fallback: Groq, Gemini, OpenRouter, then Cloudflare Workers AI.
-- Account registration, username/Private ID login, profile lookup, and session logout.
-- PBKDF2-HMAC-SHA-256 password hashing with per-account random salt.
-- HS256 bearer tokens backed by revocable D1 sessions.
-- Per-account daily AI request accounting and per-minute rate limiting.
-- Strict request validation, CORS origin allow-list, and defensive response headers.
-- AI conversation prompts are not persisted by the Worker.
+- Registration, username/Private ID login, profile lookup, logout, PBKDF2 password hashing, and revocable HS256 sessions.
+- Direct and group conversation creation, membership-scoped message send/list, and read cursors.
+- Account-private block lists, block/unblock, block enforcement for direct messages, and message reporting.
+- P-256 ECDH public identity-key registration and lookup; encrypted group-key envelope storage and retrieval.
+- Browser messenger at /app.html, using Web Crypto API for AES-GCM message encryption and a password-wrapped local private identity key.
+- Server-enforced admin, moderator, and support roles, user search, report review, account block/disable controls, and administrative audit log.
+- Private Chat AI endpoint with provider fallback and account quotas.
 
-## D1 schema
+## Database migrations
 
-Migrations are stored in `worker/migrations` and applied in numeric order:
+Apply in numeric order with Wrangler:
 
-1. `0001_ai_usage.sql`: daily Private Chat AI usage.
-2. `0002_security_and_messaging.sql`: users, sessions, conversations, membership, encrypted message records, blocks, reports, rate limits, and security events.
-3. `0003_auth_constraints.sql`: case-insensitive unique usernames and Private ID index.
+1. 0001_ai_usage.sql
+2. 0002_security_and_messaging.sql
+3. 0003_auth_constraints.sql
+4. 0004_conversation_metadata.sql
+5. 0005_identity_and_group_keys.sql
+6. 0006_admin_roles_and_audit.sql
 
-The `encrypted_messages` table stores ciphertext, nonce, and a crypto version; it has no plaintext message body. This is only a database foundation. The app does not yet implement a reviewed end-to-end encryption protocol, client key management, or messaging API. Do not store real private conversations in this development backend.
+The message table stores ciphertext, nonce, and crypto version only. The server does not receive plaintext message bodies.
 
-## Local setup and migration checks
+## API setup
 
-Install dependencies:
+1. Create a Cloudflare D1 database named private-chat-db.
+2. Set its actual ID in worker/wrangler.toml.
+3. Apply migrations with npm run db:migrate:remote.
+4. Configure Worker secrets. At minimum:
+   - AUTH_JWT_SECRET: random secret with at least 32 characters.
+   - ADMIN_USER_ID: the UUID (user.id) of the designated primary admin account, set only after the account is created. This account is exposed in the app as Admin ID 0; ordinary users cannot assign themselves this identity.
+   - Optional provider secrets: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
+5. Set ALLOWED_ORIGINS to the exact production website origin. Include the Android app origin only if it is intentionally used.
+6. Deploy with npm run deploy:worker.
+7. Open app.html, enter the deployed HTTPS Worker URL, and save the connection.
 
-```sh
-npm install
-```
+Never commit API keys, JWT secrets, or the admin account UUID to public source files. Do not send secrets in chat.
 
-Apply migrations to a local D1 database:
+## Authentication and account keys
 
-```sh
-npm run db:migrate:local
-```
+- POST /v1/auth/register
+- POST /v1/auth/login
+- GET /v1/auth/me
+- POST /v1/auth/logout
+- POST /v1/me/key
+- GET /v1/users/{privateId}/key
 
-The Android CI workflow executes every SQL migration against an in-memory SQLite database and checks the expected tables and ciphertext-only message schema.
+The client creates a P-256 ECDH key pair. The private JWK is encrypted locally using an AES-GCM key derived from the account password with PBKDF2 and stored in IndexedDB. Only the public JWK is uploaded.
 
-## Required setup before remote deployment
+Recovery limitation: there is no encrypted key backup, device migration, verified key-change flow, or multi-device sync. If the browser's local data is lost, previously encrypted messages may no longer be readable. Do not clear browser storage after using the app.
 
-1. Create a D1 database named `private-chat-db` in your own Cloudflare account.
-2. Replace `database_id` in `worker/wrangler.toml` with the real D1 database ID.
-3. Apply migrations: `npm run db:migrate:remote`.
-4. Set Worker secrets using Wrangler:
-   - `AUTH_JWT_SECRET`: a long random secret, at least 32 characters.
-   - `GROQ_API_KEY`, `GEMINI_API_KEY`, and `OPENROUTER_API_KEY`: optional provider credentials.
-5. Configure `ALLOWED_ORIGINS` for the final website and app origins.
-6. Deploy only after reviewing the configuration: `npm run deploy:worker`.
+## Messaging
 
-Never put secrets in GitHub files, browser JavaScript, chat messages, screenshots, or APK assets. Set them as Cloudflare Worker secrets. Do not send secrets in this chat.
+- POST /v1/conversations/direct
+- POST /v1/conversations/group
+- GET /v1/conversations
+- POST /v1/conversations/{id}/messages
+- GET /v1/conversations/{id}/messages
+- POST /v1/users/{privateId}/block and DELETE to unblock
+- GET /v1/blocks
+- POST /v1/reports/messages
+- POST /v1/conversations/{id}/key-envelope
+- GET /v1/conversations/{id}/key-envelope
 
-## Authentication API
+Direct-message keys are derived client-side using ECDH and HKDF. Group keys are generated by the group creator and wrapped separately for members using ECDH-derived AES-GCM keys. The Worker stores opaque ciphertext and encrypted key envelopes.
 
-- `POST /v1/auth/register` with `{ "username": "...", "password": "..." }` creates an account and returns its Private ID plus a 12-hour bearer token.
-- `POST /v1/auth/login` with `{ "identifier": "username-or-private-id", "password": "..." }` starts a session.
-- `GET /v1/auth/me` returns the authenticated account profile.
-- `POST /v1/auth/logout` revokes the current session.
+## Admin and moderation
 
-Usernames must be 3-24 Unicode letters, digits, or underscores. Passwords must be 12-128 characters. Raw passwords are never stored. Tokens are linked to server-side session rows, and authenticated requests check that the session remains active.
+The primary administrator is selected only by the ADMIN_USER_ID Worker secret. The UI labels that account Admin ID 0; the database account UUID is never chosen by a user.
 
-## Private Chat AI API
+- GET /v1/admin/me
+- GET /v1/admin/users?q=...
+- GET /v1/admin/reports
+- POST /v1/admin/reports/{id}/status
+- POST /v1/admin/users/{privateId}/block
+- POST /v1/admin/users/{privateId}/disable and DELETE to enable
+- POST /v1/admin/users/{privateId}/role with moderator or support
+- GET /v1/admin/audit (primary admin only)
 
-```http
-POST /v1/ai/chat
-Authorization: Bearer <app-session-jwt>
-Content-Type: application/json
-```
+The primary admin can assign moderator/support roles. Moderators can review reports and block/disable accounts. Support can search accounts and view reports. Role checks are performed in the Worker, not by hiding UI buttons. Admin actions are written to an audit log. The primary admin account cannot be blocked or disabled through these user-management endpoints.
 
-The client may send only user/assistant messages; the server owns the system prompt.
+The admin interface never returns passwords, session tokens, private identity keys, plaintext messages, or message decryption keys.
 
-## Important limits and unfinished work
+## Important security boundaries
 
-- The default application quota is 20 requests per account per UTC day. It is not a live reading of provider quota.
-- Provider free quotas differ and may change; fallback does not mean unlimited free usage.
-- The account API has no password recovery, verified contact method, account-management UI, refresh-token rotation, or device/session management UI yet.
-- Messaging endpoints, membership authorization, client-side end-to-end encryption, key exchange/recovery, attachments, and multi-device support are not implemented.
-- Admin roles, server-side moderation endpoints, and audited admin tools are not implemented.
-- Automated migration smoke tests are added, but full API tests, dependency scanning, penetration testing, independent cryptographic review, and production deployment remain required.
-- The Android APK workflow builds a debug wrapper. It is not a finished messaging app or a production release.
+This is an initial cryptographic implementation, not a reviewed Signal-style protocol. ECDH public keys are currently served from the same backend without signed identity certificates or a verified key-change workflow; a compromised or malicious server could substitute public keys. The app does not yet show a verified safety-number comparison. Group membership changes and key rotation are not implemented. Browser-side keys are not hardware-backed.
 
-Do not describe Private Chat as fully secure or end-to-end encrypted until the missing controls are implemented, tested, and independently reviewed.
+The application has not undergone independent cryptographic review, penetration testing, abuse testing, or production security certification. Do not use it for highly sensitive communications until those reviews and recovery controls exist.
 
+## Still outstanding
 
-## Messaging API foundation (development only)
+- Cloudflare D1 creation, Worker secrets, remote migrations, and Worker deployment.
+- Real API URL configuration and live integration testing.
+- Encrypted key backup/recovery and device linking.
+- Group member management, group key rotation, leaving/deleting conversations.
+- Delivery/read indicators, attachments, voice notes, push notifications, voice/video calls.
+- Password recovery, verified contact method, session/device management.
+- Admin group-management tools and richer moderation workflow.
+- Android native release signing, APK installation testing, and release distribution.
+- Independent security and cryptographic review.
 
-All endpoints below require an active bearer token from the account API:
-
-- `POST /v1/conversations/direct` with `{ "privateId": "0123456789" }` creates or returns a direct conversation. Direct conversations are rejected if either participant has blocked the other.
-- `POST /v1/conversations/group` with `{ "title": "Group", "memberPrivateIds": ["0123456789"] }` creates a group with up to 50 total participants, including the creator.
-- `GET /v1/conversations` lists the authenticated user's active conversations.
-- `POST /v1/conversations/{conversationId}/messages` accepts `{ "ciphertext": "<base64url>", "nonce": "<base64url>", "cryptoVersion": 1 }` from an active member.
-- `GET /v1/conversations/{conversationId}/messages?limit=50` returns the latest encrypted payloads for an active member and updates that member's read cursor.
-- `POST /v1/users/{privateId}/block` blocks a user; `DELETE` on the same path unblocks them.
-- `GET /v1/blocks` returns both accounts blocked by the current user and accounts that blocked the current user. This list is scoped to the authenticated account.
-- `POST /v1/reports/messages` with `{ "messageId": "...", "reasonCode": "spam|harassment|impersonation|other" }` submits a report.
-
-The API stores only ciphertext/nonce fields for message payloads, but this release does not include client-side encryption, key exchange, or a reviewed cryptographic protocol. Treat this as a backend API foundation, not a secure production messenger. Group membership administration, leaving/deleting conversations, typing indicators, delivery receipts, attachments, push notifications, calls, and admin moderation tools are still outstanding.
+The Android build workflow currently produces a debug wrapper APK; it is not a production-signed release.
