@@ -91,5 +91,3 @@ jobs:
             echo "ADMIN_USER_ID is not set yet; deploy will have no primary admin until this secret is added and the workflow is run again."
           fi
 
-      - name: Deploy Worker
-        run: npm run deploy:worker
