@@ -15,8 +15,8 @@ Backend foundation for the Private Chat AI service. The static GitHub Pages site
 
 1. Create a Cloudflare D1 database named `private-chat-db`.
 2. Replace `database_id` in `wrangler.toml` with the ID returned by Cloudflare.
-3. Apply the migration: `npm run db:migrate:remote`.
-4. Apply all migrations, including 0002_security_and_messaging.sql, using the remote migration command. This adds account/session and ciphertext-only message schema foundations plus per-minute rate limiting.\n5. Set Worker secrets with Wrangler:
+3. Apply every pending migration (0001 through 0003): `npm run db:migrate:remote`.
+4. Set Worker secrets with Wrangler:
    - `AUTH_JWT_SECRET` (same signing secret as the app's authentication service).
    - `GROQ_API_KEY` (optional).
    - `GEMINI_API_KEY` (optional).
@@ -26,13 +26,19 @@ Backend foundation for the Private Chat AI service. The static GitHub Pages site
 
 Do not put secrets in GitHub files, browser JavaScript, chat messages, or screenshots. Use Cloudflare Worker secrets.
 
-## Authentication contract
+## Authentication API
 
-The app's authentication service must issue an HS256 JWT with:
-- `sub`: stable internal user ID.
-- `exp`: expiration time in Unix seconds.
+The Worker now provides these account endpoints:
+- `POST /v1/auth/register` with `{ "username": "...", "password": "..." }` creates an account and returns its Private ID plus a 12-hour bearer token.
+- `POST /v1/auth/login` with `{ "identifier": "username-or-private-id", "password": "..." }` starts a session.
+- `GET /v1/auth/me` returns the authenticated account profile.
+- `POST /v1/auth/logout` revokes the current session.
 
-This Worker intentionally does not create accounts or issue login tokens yet. It must not be exposed as an unauthenticated public AI endpoint.
+Usernames must be 3-24 Unicode letters, digits, or underscores. Passwords must be 12-128 characters. Passwords are stored as PBKDF2-HMAC-SHA-256 hashes with a unique random salt (310,000 iterations); raw passwords are never stored. Tokens are HS256 JWTs linked to a server-side session row, and every authenticated request checks that the session remains active. Logout revokes that session immediately.
+
+Set `AUTH_JWT_SECRET` as a Cloudflare Worker secret using a long random value. `JWT_ISSUER` and `JWT_AUDIENCE` are optional Worker variables; if set, the same exact values are embedded in and checked against issued tokens.
+
+This is the backend account foundation. A registration/login screen, password recovery, verified contact method, and full chat client still need to be built. Do not expose AI endpoints without the D1 migrations and authentication secret.
 
 ## API request
 
@@ -64,3 +70,8 @@ The client may send only user/assistant messages. The server owns the system pro
 ## Security hardening added
 
 The Worker now validates optional JWT issuer/audience claims, checks token time claims, limits request body size, enforces an account-level per-minute limit, and adds defensive HTTP response headers. Configure JWT_ISSUER and JWT_AUDIENCE only when the token issuer uses those exact values. The security schema is groundwork; it does not mean login, message APIs, or end-to-end encryption are complete.
+
+
+## Messaging encryption status
+
+The database includes a ciphertext-only message table as a schema foundation. End-to-end encryption is not yet implemented: there is no chat client, key exchange, device-key storage, key recovery, or reviewed cryptographic protocol. Do not store real messages in this development backend yet.
