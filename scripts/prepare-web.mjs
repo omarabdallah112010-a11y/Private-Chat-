@@ -15,4 +15,6 @@ for (const file of files) {
 for (const folder of folders) {
   if (existsSync(resolve(root, folder))) await cp(resolve(root, folder), resolve(output, folder), { recursive: true });
 }
-// Android launches the actual messenger UI instead of the marketing landing page.\nawait cp(resolve(root, 'app.html'), resolve(output, 'index.html'));\nconsole.log('Private Chat messenger assets prepared in ./www');
+// Android launches the actual messenger UI instead of the marketing landing page.
+await cp(resolve(root, 'app.html'), resolve(output, 'index.html'));
+console.log('Private Chat messenger assets prepared in ./www');
