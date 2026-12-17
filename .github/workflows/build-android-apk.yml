@@ -6,6 +6,7 @@ on:
     branches:
       - feature/private-chat-ai-foundation
       - feature/private-chat-core-foundation
+      - feature/private-chat-messaging-api
     paths:
       - 'index.html'
       - 'css/**'
@@ -113,6 +114,17 @@ jobs:
               "INSERT INTO security_events (user_id, event_type) VALUES (?, ?)",
               ("unknown", "login_failed")
           )
+          conversation_columns = {
+              row[1] for row in db.execute("PRAGMA table_info(conversations)")
+          }
+          member_columns = {
+              row[1] for row in db.execute("PRAGMA table_info(conversation_members)")
+          }
+          if "title" not in conversation_columns or "updated_at" not in conversation_columns:
+              raise SystemExit("Conversation metadata migration is incomplete")
+          if "last_read_at" not in member_columns:
+              raise SystemExit("Conversation read cursor migration is incomplete")
+
           print("D1 migration schema smoke test passed")
           PY
 
