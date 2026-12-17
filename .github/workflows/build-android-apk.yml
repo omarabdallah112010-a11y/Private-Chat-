@@ -75,7 +75,8 @@ jobs:
           required = {
               "users", "user_sessions", "conversations", "conversation_members",
               "encrypted_messages", "user_blocks", "message_reports",
-              "api_rate_limits", "security_events", "ai_daily_usage",\n              "user_identity_keys", "conversation_key_envelopes", "user_roles", "admin_audit_logs"
+              "api_rate_limits", "security_events", "ai_daily_usage",
+              "user_identity_keys", "conversation_key_envelopes", "user_roles", "admin_audit_logs"
           }
           actual = {
               row[0] for row in db.execute(
