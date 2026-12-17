@@ -1,47 +1,47 @@
 # Private Chat Security Baseline
 
-This document separates source-code controls and database foundations from features that have not been implemented or deployed.
+This document distinguishes controls present in source code from deployment and assurance work that remains outstanding.
 
-## Implemented in the Worker source
+## Implemented in source
 
-- HS256 JWT signature verification, expiry checks, optional issuer/audience checks, optional nbf and bounded iat validation.
-- JSON request validation and request-size limits.
-- Per-account minute rate limit and per-account daily AI request quota in D1.
-- Security events do not store message content.
-- Provider credentials are read from Worker secrets, never browser code.
-- CORS allow-list for browser origins; native clients must still present a valid bearer token.
-- no-store, nosniff, no-referrer, frame denial, and restrictive permissions headers.
-- AI request validation rejects client-supplied system roles and limits message counts and lengths.
-- Account registration, login, profile lookup, logout, PBKDF2 password hashing, and revocable server-side sessions.
+- HS256 JWT signature verification, expiry checks, optional issuer/audience checks, and server-side session revocation.
+- PBKDF2 password hashing with per-account random salts.
+- JSON request validation and request-size limits on the API.
+- Per-account minute limits and daily AI usage accounting stored in D1.
+- Security event records that do not include message plaintext.
+- Provider credentials read from Worker secrets, not browser code.
+- CORS origin allow-list and security response headers.
+- Membership checks for conversation access and server-side enforcement of account blocks.
+- Server-enforced admin, moderator, and support permissions with administrative audit records.
+- Encrypted message records store ciphertext, nonce, and crypto version, not a plaintext body field.
 
-## Database foundations
+## Cryptography status
 
-- Migration 0001 creates Private Chat AI daily usage accounting.
-- Migration 0002 creates users, sessions, conversations, conversation membership, encrypted message records, blocks, reports, API rate limits, and security events.
-- Migration 0003 adds username uniqueness and Private ID indexing.
-- The encrypted message table stores ciphertext, nonce, and crypto version only; it has no plaintext body column.
+The browser client currently uses P-256 ECDH, HKDF-SHA-256, and AES-GCM to derive keys and encrypt message payloads. Private identity keys are wrapped locally with a password-derived AES-GCM key and stored in IndexedDB.
 
-These tables are schema groundwork, not proof of end-to-end encryption or a complete messaging service. No chat read/write API or client-side cryptographic protocol is currently implemented. Do not store real private conversations in this development backend.
+This is an initial implementation, not an independently reviewed end-to-end encryption protocol. Public identity keys are served by the same backend without signed identity certificates or a verified out-of-band identity process. A compromised or malicious server could substitute public keys. There is no encrypted key backup/recovery, device linking, verified key-change workflow, or group key rotation. Browser storage loss can make old conversations unreadable.
 
-## Required deployment configuration
+## Deployment requirements
 
-- Create the D1 database and replace the placeholder database ID in `worker/wrangler.toml`.
-- Apply migrations 0001 through 0003 before deploying.
-- Set AUTH_JWT_SECRET as a random Cloudflare Worker secret of at least 32 characters.
-- Keep provider API keys in Worker secrets.
-- Configure ALLOWED_ORIGINS for the final website and app domains.
-- JWT_ISSUER and JWT_AUDIENCE are optional Worker variables; when configured, the Worker embeds and validates them.
+- Create the Cloudflare D1 database and replace the placeholder ID in `worker/wrangler.toml`.
+- Apply migrations `0001` through `0006` in order.
+- Set `AUTH_JWT_SECRET` as a high-entropy Worker secret (at least 32 characters).
+- Set `ADMIN_USER_ID` only after creating the intended administrator account; it must be that account's database UUID.
+- Store optional AI provider keys only as Worker secrets.
+- Set `ALLOWED_ORIGINS` to exact production origins.
+- Deploy the Worker and configure the HTTPS API URL in the client.
 
-## Not yet implemented or verified
+Never commit secrets, account UUIDs, keystores, or passwords. Do not send them in chat.
 
-- Password recovery, verified contact methods, account-management UI, refresh-token rotation, and device/session management UI.
-- Messaging endpoints and authorization-aware conversation membership checks.
-- Client-side end-to-end encryption, key exchange, key backup/recovery, and multi-device key management.
-- Attachment encryption, private object storage, malware/type/size validation.
-- Backup encryption, restore drills, retention/deletion workflows.
-- Admin role enforcement, moderation endpoints, and audited admin controls.
-- Automated API tests, dependency scanning, penetration testing, independent cryptographic review, and production deployment.
+## Not yet implemented or independently verified
+
+- Password recovery, verified contact methods, and session/device management UI.
+- Key backup/recovery, multi-device support, signed identity verification, and group key rotation.
+- Attachments and private object storage with upload validation.
+- Realtime delivery, push notifications, and call infrastructure.
+- Automated API authorization tests, dependency vulnerability review, penetration testing, and independent cryptographic review.
+- Production deployment, backup/restore drills, retention/deletion verification, and incident response.
 
 ## Release gate
 
-Do not claim that the product guarantees safety, is fully secure, or has end-to-end encryption until the relevant controls are implemented, tested, and independently reviewed. Do not use real private messages or credentials in this development environment.
+A successful debug APK build is not a security assessment. Do not describe the product as fully secure, production-ready, or independently verified end-to-end encrypted. Use test accounts and non-sensitive test messages until deployment and security review are complete.
