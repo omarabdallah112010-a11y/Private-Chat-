@@ -1,24 +1,38 @@
 
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="صفحة تحميل تطبيق Private Chat.">
+    <meta name="theme-color" content="#087f8c">
+    <meta name="description" content="صفحة تحميل تطبيق Private Chat الرسمي.">
+
     <title>تحميل التطبيق | Private Chat</title>
 
     <link rel="stylesheet" href="../css/styles.css">
     <link rel="stylesheet" href="../css/download.css">
+    <link rel="stylesheet" href="../css/animations.css">
+
     <script src="../js/script.js" defer></script>
+    <script src="../js/theme.js" defer></script>
+    <script src="../js/navigation.js" defer></script>
+    <script src="../js/animations.js" defer></script>
+    <script src="../js/download.js" defer></script>
 </head>
+
 <body>
 
 <header class="site-header">
     <nav class="navbar">
         <a href="../index.html" class="logo">Private Chat</a>
 
-        <button id="menu-toggle" aria-label="فتح القائمة"
-                aria-expanded="false">☰</button>
+        <button id="menu-toggle"
+                type="button"
+                aria-label="فتح القائمة"
+                aria-expanded="false"
+                aria-controls="nav-menu">
+            ☰
+        </button>
 
         <div id="nav-menu" class="nav-menu">
             <a href="../index.html">الرئيسية</a>
@@ -26,54 +40,75 @@
             <a href="privacy.html">الخصوصية</a>
             <a href="about.html">عن المشروع</a>
             <a href="faq.html">الأسئلة الشائعة</a>
-            <a href="download.html">تحميل التطبيق</a>
+            <a href="download.html" aria-current="page">تحميل التطبيق</a>
         </div>
 
-        <button id="theme-toggle" aria-label="تغيير المظهر">🌙</button>
+        <button id="theme-toggle"
+                type="button"
+                aria-label="تغيير المظهر">
+            🌙
+        </button>
     </nav>
 </header>
 
 <main>
+
     <section class="download-hero">
+
         <div class="download-content">
             <span class="section-tag">Private Chat App</span>
 
             <h1>تجربتك الجديدة في التواصل تبدأ هنا</h1>
 
             <p>
-                نعمل على تطوير تطبيق Private Chat لتقديم تجربة مراسلة
-                عصرية تهتم بسهولة الاستخدام والخصوصية.
+                نعمل على تطوير تطبيق Private Chat لتقديم تجربة
+                مراسلة عصرية تهتم بسهولة الاستخدام والخصوصية.
             </p>
 
-            <div class="download-status">
+            <div class="download-status"
+                 id="download-status"
+                 role="status"
+                 aria-live="polite">
                 <span class="status-dot"></span>
                 التطبيق قيد التطوير
             </div>
 
-            <button class="download-button" disabled>
+            <button class="download-button"
+                    id="app-download"
+                    type="button"
+                    disabled>
                 التحميل غير متاح حاليًا
             </button>
 
             <p class="download-note">
-                سيتم توفير رابط التحميل الرسمي بعد اكتمال التطوير والاختبارات.
+                سيتم توفير رابط التحميل الرسمي بعد اكتمال
+                التطوير والاختبارات.
             </p>
         </div>
 
         <div class="download-visual">
             <div class="app-preview">
                 <div class="app-preview-icon">PC</div>
+
                 <h2>Private Chat</h2>
+
                 <p>Private Communication</p>
+
                 <div class="preview-line"></div>
                 <div class="preview-line short"></div>
                 <div class="preview-circle"></div>
             </div>
         </div>
+
     </section>
+
 </main>
 
 <footer class="site-footer">
-    <p>© <span id="year"></span> Private Chat. جميع الحقوق محفوظة.</p>
+    <p>
+        © <span id="year"></span>
+        Private Chat. جميع الحقوق محفوظة.
+    </p>
 </footer>
 
 </body>
