@@ -70,7 +70,7 @@ Direct-message keys are derived client-side using ECDH and HKDF. Group keys are 
 
 ## Admin and moderation
 
-The primary administrator is selected only by the ADMIN_USER_ID Worker secret. The UI labels that account Admin ID 0; the database account UUID is never chosen by a user.
+The primary administrator is selected only by the ADMIN_USER_ID Worker secret. The UI and direct-chat lookup label that account Admin ID 0; the database account UUID is never chosen by a user.
 
 - GET /v1/admin/me
 - GET /v1/admin/users?q=...
