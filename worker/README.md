@@ -81,3 +81,19 @@ The client may send only user/assistant messages; the server owns the system pro
 - The Android APK workflow builds a debug wrapper. It is not a finished messaging app or a production release.
 
 Do not describe Private Chat as fully secure or end-to-end encrypted until the missing controls are implemented, tested, and independently reviewed.
+
+
+## Messaging API foundation (development only)
+
+All endpoints below require an active bearer token from the account API:
+
+- `POST /v1/conversations/direct` with `{ "privateId": "0123456789" }` creates or returns a direct conversation. Direct conversations are rejected if either participant has blocked the other.
+- `POST /v1/conversations/group` with `{ "title": "Group", "memberPrivateIds": ["0123456789"] }` creates a group with up to 50 total participants, including the creator.
+- `GET /v1/conversations` lists the authenticated user's active conversations.
+- `POST /v1/conversations/{conversationId}/messages` accepts `{ "ciphertext": "<base64url>", "nonce": "<base64url>", "cryptoVersion": 1 }` from an active member.
+- `GET /v1/conversations/{conversationId}/messages?limit=50` returns the latest encrypted payloads for an active member and updates that member's read cursor.
+- `POST /v1/users/{privateId}/block` blocks a user; `DELETE` on the same path unblocks them.
+- `GET /v1/blocks` returns both accounts blocked by the current user and accounts that blocked the current user. This list is scoped to the authenticated account.
+- `POST /v1/reports/messages` with `{ "messageId": "...", "reasonCode": "spam|harassment|impersonation|other" }` submits a report.
+
+The API stores only ciphertext/nonce fields for message payloads, but this release does not include client-side encryption, key exchange, or a reviewed cryptographic protocol. Treat this as a backend API foundation, not a secure production messenger. Group membership administration, leaving/deleting conversations, typing indicators, delivery receipts, attachments, push notifications, calls, and admin moderation tools are still outstanding.
