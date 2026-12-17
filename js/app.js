@@ -314,6 +314,22 @@
       const meta = document.createElement("small");
       meta.textContent = new Date(message.createdAt).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit" });
       bubble.append(content, meta);
+      if (message.senderId !== state.user.id) {
+        const reportButton = document.createElement("button");
+        reportButton.type = "button";
+        reportButton.className = "quiet-button";
+        reportButton.textContent = "إبلاغ";
+        reportButton.addEventListener("click", async () => {
+          const reasonCode = prompt("سبب البلاغ: spam أو harassment أو impersonation أو other", "other");
+          if (!["spam", "harassment", "impersonation", "other"].includes(reasonCode)) return;
+          await api("/v1/reports/messages", {
+            method: "POST",
+            body: JSON.stringify({ messageId: message.id, reasonCode })
+          });
+          status("تم إرسال البلاغ للمراجعة.");
+        });
+        bubble.append(reportButton);
+      }
       host.append(bubble);
     }
     host.scrollTop = host.scrollHeight;
