@@ -36,8 +36,8 @@ function base64UrlToBytes(value) {
   return Uint8Array.from(binary, char => char.charCodeAt(0));
 }
 
-async function verifyJwt(token, secret) {
-  if (!secret || !token) throw new Error("AUTH_NOT_CONFIGURED");
+async function verifyJwt(token, env) {
+  if (!env?.AUTH_JWT_SECRET || !token) throw new Error("AUTH_NOT_CONFIGURED");
   if (typeof token !== "string" || token.length > 8192) throw new Error("INVALID_TOKEN");
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("INVALID_TOKEN");
@@ -62,7 +62,7 @@ async function verifyJwt(token, secret) {
   }
 
   const key = await crypto.subtle.importKey(
-    "raw", new TextEncoder().encode(secret),
+    "raw", new TextEncoder().encode(env.AUTH_JWT_SECRET),
     { name: "HMAC", hash: "SHA-256" }, false, ["verify"]
   );
   const valid = await crypto.subtle.verify(
@@ -78,7 +78,7 @@ async function authenticate(request, env) {
   const authorization = request.headers.get("Authorization") || "";
   const match = authorization.match(/^Bearer\\s+(.+)$/i);
   if (!match || !env.DB) throw new Error("UNAUTHORIZED");
-  const identity = await verifyJwt(match[1], env.AUTH_JWT_SECRET);
+  const identity = await verifyJwt(match[1], env);
   const session = await env.DB.prepare(
     "SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL"
   ).bind(identity.sessionId, identity.userId, new Date().toISOString()).first();
@@ -203,7 +203,7 @@ async function handleLogin(request, env) {
     return json({ error: "INVALID_CREDENTIALS" }, 401);
   }
   const user = await env.DB.prepare(
-    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE username = ? COLLATE NOCASE OR private_id = ? LIMIT 1"
+    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE disabled_at IS NULL AND (username = ? COLLATE NOCASE OR private_id = ?) LIMIT 1"
   ).bind(identifier, identifier).first();
   const salt = user ? base64UrlToBytes(user.password_salt) : new Uint8Array(16);
   const computed = await passwordHash(password, salt);
