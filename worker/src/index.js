@@ -482,6 +482,18 @@ async function isBlockedEitherWay(env, firstId, secondId) {
   ).bind(firstId, secondId, secondId, firstId).first());
 }
 
+
+async function isDirectConversationBlocked(env, conversationId, userId) {
+  const conversation = await env.DB.prepare(
+    "SELECT conversation_type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.conversation_type !== "direct") return false;
+  const peer = await env.DB.prepare(
+    "SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ? AND left_at IS NULL LIMIT 1"
+  ).bind(conversationId, userId).first();
+  return peer ? isBlockedEitherWay(env, userId, peer.user_id) : false;
+}
+
 async function handleCreateDirect(request, env) {
   const identity = await requireIdentity(request, env);
   let body;
@@ -577,6 +589,7 @@ async function handleSendMessage(request, env, conversationId) {
   const identity = await requireIdentity(request, env);
   if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
   if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
   let body;
   try { body = await readJsonBody(request, 48000); }
   catch (error) { return json({ error: error.message }, 400); }
@@ -598,6 +611,7 @@ async function handleSendMessage(request, env, conversationId) {
 async function handleListMessages(request, env, conversationId) {
   const identity = await requireIdentity(request, env);
   if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
   const url = new URL(request.url);
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
   const before = url.searchParams.get("before");
