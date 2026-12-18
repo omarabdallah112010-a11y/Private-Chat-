@@ -1,87 +1,29 @@
-
 /**
  * Private Chat - Download Manager
- * إدارة حالة تحميل التطبيق وروابط الإصدارات الرسمية.
+ * يوجّه المستخدم إلى أحدث إصدار Android منشور رسميًا على GitHub.
  */
-
 document.addEventListener("DOMContentLoaded", () => {
     const downloadButton = document.querySelector("#app-download");
     const downloadStatus = document.querySelector("#download-status");
 
     if (!downloadButton) return;
 
-    // بيانات الإصدار الرسمي.
-    // يظل التحميل معطلًا حتى نشر إصدار حقيقي.
-    const APP_RELEASE = {
-        available: false,
-        version: null,
-        url: null
-    };
+    const releaseUrl = "https://github.com/omarabdallah112010-a11y/Private-Chat-/releases/latest/download/Private-Chat.apk";
 
-    // التحقق من صحة رابط التحميل.
-    function isValidDownloadUrl(url) {
-        if (typeof url !== "string" || !url.trim()) {
-            return false;
-        }
+    downloadButton.href = releaseUrl;
+    downloadButton.removeAttribute("disabled");
+    downloadButton.setAttribute("aria-disabled", "false");
+    downloadButton.textContent = "تحميل تطبيق Android (APK)";
 
-        try {
-            const parsedUrl = new URL(url);
-
-            return (
-                parsedUrl.protocol === "https:" &&
-                parsedUrl.hostname.length > 0
-            );
-        } catch {
-            return false;
-        }
-    }
-
-    // تحديث الرسالة مع الحفاظ على النقطة الملونة.
-    function updateStatus(message) {
-        if (!downloadStatus) return;
-
+    if (downloadStatus) {
         const statusDot = downloadStatus.querySelector(".status-dot");
-
         if (statusDot) {
             downloadStatus.replaceChildren(
                 statusDot,
-                document.createTextNode(" " + message)
+                document.createTextNode(" رابط التحميل يتصل بأحدث إصدار رسمي.")
             );
         } else {
-            downloadStatus.textContent = message;
+            downloadStatus.textContent = "رابط التحميل يتصل بأحدث إصدار رسمي.";
         }
     }
-
-    // تحديد حالة التحميل.
-    function updateDownloadState() {
-        const canDownload =
-            APP_RELEASE.available === true &&
-            typeof APP_RELEASE.version === "string" &&
-            APP_RELEASE.version.trim().length > 0 &&
-            isValidDownloadUrl(APP_RELEASE.url);
-
-        if (!canDownload) {
-            downloadButton.disabled = true;
-            downloadButton.textContent = "التحميل غير متاح حاليًا";
-
-            updateStatus("التطبيق لا يزال قيد التطوير.");
-
-            return;
-        }
-
-        downloadButton.disabled = false;
-        downloadButton.textContent = "تحميل التطبيق";
-
-        updateStatus(
-            `الإصدار المتاح: ${APP_RELEASE.version}`
-        );
-
-        downloadButton.addEventListener("click", () => {
-            if (downloadButton.disabled) return;
-
-            window.location.assign(APP_RELEASE.url);
-        }, { once: true });
-    }
-
-    updateDownloadState();
 });
