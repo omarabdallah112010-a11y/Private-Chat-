@@ -23,7 +23,6 @@ Apply in numeric order with Wrangler:
 5. 0005_identity_and_group_keys.sql
 6. 0006_admin_roles_and_audit.sql
 7. 0007_email_verification.sql
-7. 0007_email_verification.sql
 
 The message table stores ciphertext, nonce, and crypto version only. The server does not receive plaintext message bodies.
 
