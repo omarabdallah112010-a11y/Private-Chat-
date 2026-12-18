@@ -118,24 +118,30 @@
         if (!db.objectStoreNames.contains("conversationKeys")) db.createObjectStore("conversationKeys");
         if (!db.objectStoreNames.contains("peerKeys")) db.createObjectStore("peerKeys");
       };
-      request.onsuccess = () => {
-        const value = request.result;
-        db.close();
-        resolve(value);
-      };
-      request.onerror = () => {
-        db.close();
-        reject(request.error);
-      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
     });
   }
 
   async function vaultGet(store, key) {
     const db = await openLocalDb();
     return new Promise((resolve, reject) => {
-      const request = db.transaction(store, "readonly").objectStore(store).get(key);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      let settled = false;
+      const close = () => { if (!settled) { settled = true; db.close(); } };
+      let transaction;
+      try {
+        transaction = db.transaction(store, "readonly");
+        const request = transaction.objectStore(store).get(key);
+        let result;
+        request.onsuccess = () => { result = request.result; };
+        request.onerror = () => { close(); reject(request.error || new Error("تعذر قراءة بيانات التشفير المحلية.")); };
+        transaction.oncomplete = () => { close(); resolve(result); };
+        transaction.onerror = () => { close(); reject(transaction.error || new Error("تعذر قراءة بيانات التشفير المحلية.")); };
+        transaction.onabort = () => { close(); reject(transaction.error || new Error("تعذر قراءة بيانات التشفير المحلية.")); };
+      } catch (error) {
+        close();
+        reject(error);
+      }
     });
   }
 
