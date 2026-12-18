@@ -3,7 +3,7 @@
 
   const $ = (selector) => document.querySelector(selector);
   const state = {
-    api: localStorage.getItem("pc_api_url") || "",
+    api: localStorage.getItem("pc_api_url") || "https://private-chat-api.omar-abdallah112010.workers.dev",
     token: sessionStorage.getItem("pc_access_token") || "",
     user: null,
     sessionLocked: false,
