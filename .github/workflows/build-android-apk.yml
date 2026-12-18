@@ -191,7 +191,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    if: (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') || startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -240,7 +240,7 @@ jobs:
           import re
 
           source = Path("android/variables.gradle").read_text(encoding="utf-8")
-          match = re.search(r"targetSdkVersion\\s*=\\s*(\\d+)", source)
+          match = re.search(r"targetSdkVersion\s*=\s*(\d+)", source)
           if not match or int(match.group(1)) < 36:
               raise SystemExit("Android release must target API 36 or newer.")
           print(f"Android target SDK verified: {match.group(1)}")
@@ -289,8 +289,8 @@ jobs:
       - name: Publish APK as GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-          name: Private Chat ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || format('v1.0.{0}', github.run_number) }}
+          name: Private Chat ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || format('v1.0.{0}', github.run_number) }}
           generate_release_notes: true
           files: |
             release-output/Private-Chat.apk
