@@ -117,8 +117,15 @@
         if (!db.objectStoreNames.contains("conversationKeys")) db.createObjectStore("conversationKeys");
         if (!db.objectStoreNames.contains("peerKeys")) db.createObjectStore("peerKeys");
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const value = request.result;
+        db.close();
+        resolve(value);
+      };
+      request.onerror = () => {
+        db.close();
+        reject(request.error);
+      };
     });
   }
 
@@ -136,8 +143,18 @@
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(store, "readwrite");
       transaction.objectStore(store).put(value, key);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
+      transaction.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      transaction.onerror = () => {
+        db.close();
+        reject(transaction.error);
+      };
+      transaction.onabort = () => {
+        db.close();
+        reject(transaction.error || new Error("تعذر حفظ مفتاح التشفير محليًا."));
+      };
     });
   }
 
@@ -416,13 +433,17 @@
         reportButton.className = "quiet-button";
         reportButton.textContent = "إبلاغ";
         reportButton.addEventListener("click", async () => {
-          const reasonCode = prompt("سبب البلاغ: spam أو harassment أو impersonation أو other", "other");
-          if (!["spam", "harassment", "impersonation", "other"].includes(reasonCode)) return;
-          await api("/v1/reports/messages", {
-            method: "POST",
-            body: JSON.stringify({ messageId: message.id, reasonCode })
-          });
-          status("تم إرسال البلاغ للمراجعة.");
+          try {
+            const reasonCode = prompt("سبب البلاغ: spam أو harassment أو impersonation أو other", "other");
+            if (!["spam", "harassment", "impersonation", "other"].includes(reasonCode)) return;
+            await api("/v1/reports/messages", {
+              method: "POST",
+              body: JSON.stringify({ messageId: message.id, reasonCode })
+            });
+            status("تم إرسال البلاغ للمراجعة.");
+          } catch (error) {
+            status(error.message, true);
+          }
         });
         bubble.append(reportButton);
       }
@@ -599,10 +620,11 @@
         const button = document.createElement("button");
         button.className = "quiet-button";
         button.textContent = "إلغاء الحظر";
-        button.addEventListener("click", async () => {
-          await api("/v1/users/" + encodeURIComponent(user.privateId) + "/block", { method: "DELETE" });
-          await showBlocks();
-          status("تم إلغاء الحظر.");
+        button.addEventListener("click", () => {
+          api("/v1/users/" + encodeURIComponent(user.privateId) + "/block", { method: "DELETE" })
+            .then(showBlocks)
+            .then(() => status("تم إلغاء الحظر."))
+            .catch((error) => status(error.message, true));
         });
         row.append(button);
       }
@@ -736,11 +758,15 @@
         button.className = "quiet-button";
         button.textContent = nextStatus === "reviewed" ? "تمت المراجعة" : "إغلاق البلاغ";
         button.addEventListener("click", async () => {
-          await api("/v1/admin/reports/" + report.id + "/status", {
-            method: "POST", body: JSON.stringify({ status: nextStatus, reason: "مراجعة البلاغ" })
-          });
-          await loadAdminReports();
-          status("تم تحديث البلاغ.");
+          try {
+            await api("/v1/admin/reports/" + report.id + "/status", {
+              method: "POST", body: JSON.stringify({ status: nextStatus, reason: "مراجعة البلاغ" })
+            });
+            await loadAdminReports();
+            status("تم تحديث البلاغ.");
+          } catch (error) {
+            status(error.message, true);
+          }
         });
         actions.append(button);
       }
