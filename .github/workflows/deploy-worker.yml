@@ -31,6 +31,24 @@ jobs:
         with:
           node-version: 22
 
+      - name: Normalize Cloudflare API token
+        env:
+          RAW_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          token = os.environ.get("RAW_CLOUDFLARE_TOKEN", "").strip()
+          token = re.sub(r"(?i)^authorization\\s*:\\s*", "", token)
+          token = re.sub(r"(?i)^bearer\\s+", "", token)
+          token = token.strip().strip('"').strip("'").strip()
+          token = "".join(token.split())
+          if not token:
+              raise SystemExit("CLOUDFLARE_API_TOKEN is empty after normalization.")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+              output.write("CLOUDFLARE_API_TOKEN=" + token + "\\n")
+          print("Cloudflare token formatting normalized; token value was not displayed.")
+          PY
+
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
@@ -40,6 +58,9 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "Missing CLOUDFLARE_API_TOKEN"; exit 1; }
           test "${#JWT_SECRET}" -ge 32 || { echo "AUTH_JWT_SECRET must contain at least 32 characters"; exit 1; }
+
+      - name: Verify Cloudflare token and account access
+        run: npx wrangler whoami
 
       - name: Apply D1 migrations
         run: npx wrangler d1 migrations apply private-chat-db --remote --config worker/wrangler.toml
