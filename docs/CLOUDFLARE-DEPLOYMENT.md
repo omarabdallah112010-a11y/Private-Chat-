@@ -49,9 +49,10 @@ New account registration sends a six-digit, ten-minute verification code through
 
 ```bash
 npx wrangler secret put RESEND_API_KEY --config worker/wrangler.toml
+npx wrangler secret put EMAIL_FROM --config worker/wrangler.toml
 ```
 
-Set `EMAIL_FROM` in the Cloudflare Worker environment variables to a sender address on the verified domain (for example, `Private Chat <no-reply@example.com>`). Never commit the Resend API key. Existing accounts remain usable; only new registrations require email verification.
+For `EMAIL_FROM`, enter a sender address on the verified domain (for example, `Private Chat <no-reply@example.com>`). Never commit the Resend API key. The `/ready` endpoint also checks that both email settings exist. Existing accounts remain usable; only new registrations require email verification.
 
 ## 5. Deploy the Worker
 
