@@ -806,10 +806,12 @@ async function handleListMessages(request, env, conversationId) {
 
 async function handleBlockUser(request, env, privateId, unblock = false) {
   const identity = await requireIdentity(request, env);
-  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const target = await env.DB.prepare(
-    "SELECT id FROM users WHERE private_id = ? AND disabled_at IS NULL"
-  ).bind(privateId).first();
+  if (privateId !== "0" && !/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = privateId === "0" && env.ADMIN_USER_ID
+    ? await env.DB.prepare("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL").bind(env.ADMIN_USER_ID).first()
+    : await env.DB.prepare(
+        "SELECT id FROM users WHERE private_id = ? AND disabled_at IS NULL"
+      ).bind(privateId).first();
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (target.id === identity.userId) return json({ error: "CANNOT_BLOCK_SELF" }, 400);
   if (env.ADMIN_USER_ID && target.id === env.ADMIN_USER_ID) return json({ error: "ADMIN_CANNOT_BE_BLOCKED" }, 403);
