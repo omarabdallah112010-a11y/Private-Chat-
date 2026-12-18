@@ -24,19 +24,17 @@ Open the repository on GitHub:
 
 **Settings → Secrets and variables → Actions**
 
-Add these repository variables:
-
-| Name | Value |
-| --- | --- |
-| `CLOUDFLARE_ACCOUNT_ID` | Your Cloudflare account ID (32 hexadecimal characters). |
-| `CLOUDFLARE_D1_DATABASE_ID` | The real UUID of the `private-chat-db` database. |
+The workflow already has the account and D1 IDs for this project as safe defaults. You may override them with repository variables named `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_D1_DATABASE_ID` if the Cloudflare resources are recreated.
 
 Add these repository secrets:
 
 | Name | Value |
 | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | The dedicated Cloudflare API token. |
+| `CLOUDFLARE_API_TOKEN` | A valid account-scoped Cloudflare API token with D1 edit and Workers edit permissions. Paste the token itself, without a `Bearer ` prefix. |
 | `AUTH_JWT_SECRET` | A newly generated random secret of at least 32 characters. |
+| `RESEND_API_KEY` | Resend API key for email verification. |
+
+Add a repository variable named `EMAIL_FROM` containing a sender address on the verified Resend domain.
 
 Never paste secret values into a chat or commit them to Git.
 
