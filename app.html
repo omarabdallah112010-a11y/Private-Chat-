@@ -24,36 +24,51 @@
   </header>
 
   <main class="app-container">
-    <section id="setup-panel" class="setup-panel">
+    <section id="setup-panel" class="setup-panel auth-shell">
       <div class="setup-heading">
         <span class="tag">Private Chat</span>
-        <h1>ابدأ محادثاتك الخاصة</h1>
-        <p>أدخل عنوان خادم التطبيق الذي تم نشره على Cloudflare لربط حسابك.</p>
+        <h1 id="auth-title">مرحبًا بعودتك</h1>
+        <p id="auth-subtitle">سجّل الدخول للمتابعة إلى محادثاتك.</p>
       </div>
-      <label for="api-url">عنوان الخادم (Worker URL)</label>
-      <div class="api-row">
-        <input id="api-url" type="url" inputmode="url" placeholder="https://your-worker.workers.dev" autocomplete="url">
-        <button id="save-api" class="primary-button">حفظ الاتصال</button>
+
+      <div class="auth-tabs" role="tablist" aria-label="الدخول أو إنشاء حساب">
+        <button id="auth-login-tab" class="auth-tab active" type="button" role="tab" aria-selected="true">تسجيل الدخول</button>
+        <button id="auth-register-tab" class="auth-tab" type="button" role="tab" aria-selected="false">إنشاء حساب</button>
       </div>
-      <p id="connection-status" class="status-line" role="status">لم يتم إعداد الخادم بعد.</p>
+
       <div class="auth-grid">
-        <form id="login-form" class="auth-card">
+        <form id="login-form" class="auth-card" aria-labelledby="auth-login-tab">
           <h2>تسجيل الدخول</h2>
           <label for="login-identifier">اسم المستخدم أو Private ID</label>
-          <input id="login-identifier" required maxlength="64" autocomplete="username">
+          <input id="login-identifier" required maxlength="64" autocomplete="username" placeholder="اكتب اسم المستخدم أو المعرّف">
           <label for="login-password">كلمة المرور</label>
-          <input id="login-password" type="password" required maxlength="128" autocomplete="current-password">
-          <button class="primary-button" type="submit">دخول</button>
+          <input id="login-password" type="password" required maxlength="128" autocomplete="current-password" placeholder="كلمة مرور حسابك">
+          <button class="primary-button" type="submit">دخول إلى حسابي</button>
+          <p class="auth-switch-note">ليس لديك حساب؟ <button id="switch-to-register" type="button" class="text-button">إنشاء حساب جديد</button></p>
         </form>
-        <form id="register-form" class="auth-card">
-          <h2>إنشاء حساب</h2>
+
+        <form id="register-form" class="auth-card" aria-labelledby="auth-register-tab" hidden>
+          <h2>إنشاء حساب جديد</h2>
           <label for="register-username">اسم المستخدم</label>
-          <input id="register-username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_ء-ي]+" autocomplete="username">
+          <input id="register-username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_ء-ي]+" autocomplete="username" placeholder="اختر اسم مستخدم">
           <label for="register-password">كلمة المرور (12 حرفًا على الأقل)</label>
-          <input id="register-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password">
+          <input id="register-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="أنشئ كلمة مرور قوية">
           <button class="primary-button" type="submit">إنشاء الحساب</button>
+          <p class="auth-switch-note">لديك حساب بالفعل؟ <button id="switch-to-login" type="button" class="text-button">تسجيل الدخول</button></p>
         </form>
       </div>
+
+      <details class="connection-settings">
+        <summary>إعداد الاتصال بالخادم</summary>
+        <p>يُطلب إعداد عنوان الخادم عند استخدام التطبيق لأول مرة فقط.</p>
+        <label for="api-url">عنوان الخادم (Worker URL)</label>
+        <div class="api-row">
+          <input id="api-url" type="url" inputmode="url" placeholder="https://your-worker.workers.dev" autocomplete="url">
+          <button id="save-api" class="primary-button" type="button">حفظ الاتصال</button>
+        </div>
+        <p id="connection-status" class="status-line" role="status">لم يتم إعداد الخادم بعد.</p>
+      </details>
+
       <p class="security-note">مفتاح التشفير الخاص يُحفظ على هذا الجهاز داخل تخزين محلي مشفّر بكلمة مرور حسابك. لا تحذف بيانات المتصفح قبل إعداد وسيلة استرداد للمفتاح. النسخ الاحتياطي ونقل المفاتيح بين الأجهزة غير متاحين بعد.</p>
     </section>
 
