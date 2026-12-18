@@ -136,6 +136,28 @@
       </section>
     </section>
 
+    <dialog id="new-chat-dialog" class="app-dialog">
+      <form id="new-chat-form" class="dialog-card">
+        <div class="dialog-heading"><h2>محادثة جديدة</h2><button id="close-new-chat" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <label for="new-chat-private-id">Private ID</label>
+        <input id="new-chat-private-id" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" required placeholder="اكتب معرّف الحساب المكوّن من 10 أرقام">
+        <p class="field-hint">اكتب معرّف الشخص لفتح محادثة مباشرة معه.</p>
+        <div class="dialog-actions"><button id="cancel-new-chat" class="quiet-button" type="button">إلغاء</button><button class="primary-button" type="submit">فتح المحادثة</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="new-group-dialog" class="app-dialog">
+      <form id="new-group-form" class="dialog-card">
+        <div class="dialog-heading"><h2>إنشاء مجموعة</h2><button id="close-new-group" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <label for="new-group-title">اسم المجموعة</label>
+        <input id="new-group-title" maxlength="60" required placeholder="اسم المجموعة">
+        <label for="new-group-members">Private IDs للأعضاء</label>
+        <textarea id="new-group-members" rows="3" required placeholder="اكتب المعرّفات مفصولة بفواصل"></textarea>
+        <p class="field-hint">يمكن إضافة حتى 49 عضوًا. يجب أن تكون مفاتيح التشفير لديهم مُعدّة.</p>
+        <div class="dialog-actions"><button id="cancel-new-group" class="quiet-button" type="button">إلغاء</button><button class="primary-button" type="submit">إنشاء المجموعة</button></div>
+      </form>
+    </dialog>
+
     <section id="blocks-panel" class="blocks-panel" hidden>
       <div class="panel-heading"><div><span class="tag">الخصوصية</span><h2>إدارة الحظر</h2></div><button id="close-blocks" class="quiet-button">رجوع للمحادثات</button></div>
       <div class="blocks-grid">
