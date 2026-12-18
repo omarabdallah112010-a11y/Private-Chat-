@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-12-17"
 
 [vars]
-ALLOWED_ORIGINS = "https://omarabdallah112010-a11y.github.io,https://localhost"
+ALLOWED_ORIGINS = "https://omarabdallah112010-a11y.github.io,https://localhost,capacitor://localhost,http://localhost"
 AI_PROVIDER_ORDER = "groq,gemini,openrouter,cloudflare"
 DAILY_REQUEST_LIMIT = "20"
 PER_MINUTE_REQUEST_LIMIT = "30"
