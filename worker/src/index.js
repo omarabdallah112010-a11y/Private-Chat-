@@ -836,15 +836,47 @@ async function handlePublishIdentityKey(request, env) {
       !/^[A-Za-z0-9_-]{40,50}$/.test(key.y)) {
     return json({ error: "INVALID_PUBLIC_KEY" }, 400);
   }
+  const serializedKey = JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] });
+  // Publishing the same device key is idempotent. A different key is never
+  // silently substituted because that would strand old encrypted messages.
   await env.DB.prepare(
     "INSERT INTO user_identity_keys (user_id, public_key_jwk, key_version, updated_at) " +
-    "VALUES (?, ?, 1, CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET " +
-    "public_key_jwk = excluded.public_key_jwk, key_version = user_identity_keys.key_version + 1, updated_at = CURRENT_TIMESTAMP"
-  ).bind(identity.userId, JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] })).run();
+    "VALUES (?, ?, 1, CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO NOTHING"
+  ).bind(identity.userId, serializedKey).run();
   const saved = await env.DB.prepare(
-    "SELECT key_version AS keyVersion, updated_at AS updatedAt FROM user_identity_keys WHERE user_id = ?"
+    "SELECT public_key_jwk AS publicKeyJwk, key_version AS keyVersion, updated_at AS updatedAt " +
+    "FROM user_identity_keys WHERE user_id = ?"
   ).bind(identity.userId).first();
+  if (!saved || saved.publicKeyJwk !== serializedKey) return json({ error: "IDENTITY_KEY_CONFLICT" }, 409);
+  delete saved.publicKeyJwk;
   return json({ ok: true, ...saved });
+}
+
+async function handleGetIdentityKeys(request, env, url) {
+  const identity = await requireIdentity(request, env);
+  const rawIds = (url.searchParams.get("ids") || "").split(",").map(value => value.trim()).filter(Boolean);
+  const privateIds = [...new Set(rawIds)];
+  if (privateIds.length < 1 || privateIds.length > 49 ||
+      privateIds.some(value => !/^\d{10}$/.test(value))) {
+    return json({ error: "INVALID_GROUP_DATA" }, 400);
+  }
+  const placeholders = privateIds.map(() => "?").join(",");
+  const result = await env.DB.prepare(
+    "SELECT u.private_id AS privateId, u.username, k.public_key_jwk AS publicKey, " +
+    "k.key_version AS keyVersion FROM users u " +
+    "LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
+    "WHERE u.disabled_at IS NULL AND u.private_id IN (" + placeholders + ")"
+  ).bind(...privateIds).all();
+  const found = result.results || [];
+  if (found.length !== privateIds.length || found.some(item => !item.publicKey)) {
+    return json({ error: "GROUP_MEMBER_KEY_NOT_SET" }, 409);
+  }
+  try {
+    for (const item of found) item.publicKey = JSON.parse(item.publicKey);
+  } catch {
+    return json({ error: "IDENTITY_KEY_INVALID" }, 503);
+  }
+  return json({ ok: true, keys: found });
 }
 
 async function handleGetIdentityKey(request, env, privateId) {
@@ -902,6 +934,49 @@ async function handleStoreGroupEnvelope(request, env, conversationId) {
     "sender_id = excluded.sender_id, envelope = excluded.envelope, created_at = CURRENT_TIMESTAMP"
   ).bind(conversationId, recipient.id, identity.userId, envelope, keyVersion).run();
   return json({ ok: true, stored: true });
+}
+
+async function handleStoreGroupEnvelopes(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 64000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const envelopes = Array.isArray(body.envelopes) ? body.envelopes : [];
+  if (envelopes.length < 1 || envelopes.length > 49) return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+  const seen = new Set();
+  for (const item of envelopes) {
+    if (!item || typeof item.recipientPrivateId !== "string" ||
+        !/^\d{10}$/.test(item.recipientPrivateId) || seen.has(item.recipientPrivateId) ||
+        typeof item.envelope !== "string" || !/^[A-Za-z0-9_-]{40,4096}$/.test(item.envelope) ||
+        Number(item.keyVersion || 1) !== 1) {
+      return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+    }
+    seen.add(item.recipientPrivateId);
+  }
+  const conversation = await env.DB.prepare(
+    "SELECT conversation_type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.conversation_type !== "group") return json({ error: "GROUP_NOT_FOUND" }, 404);
+  const sender = await env.DB.prepare(
+    "SELECT member_role FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+  ).bind(conversationId, identity.userId).first();
+  if (!sender || !["owner", "admin"].includes(sender.member_role)) return json({ error: "GROUP_KEY_PERMISSION_DENIED" }, 403);
+  const privateIds = [...seen];
+  const placeholders = privateIds.map(() => "?").join(",");
+  const members = await env.DB.prepare(
+    "SELECT u.id, u.private_id FROM users u JOIN conversation_members m ON m.user_id = u.id " +
+    "WHERE u.private_id IN (" + placeholders + ") AND m.conversation_id = ? " +
+    "AND m.left_at IS NULL AND u.disabled_at IS NULL"
+  ).bind(...privateIds, conversationId).all();
+  const memberByPrivateId = new Map((members.results || []).map(item => [item.private_id, item.id]));
+  if (memberByPrivateId.size !== privateIds.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  const statements = envelopes.map(item => env.DB.prepare(
+    "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
+    "VALUES (?, ?, ?, ?, 1) ON CONFLICT(conversation_id, recipient_id, key_version) DO UPDATE SET " +
+    "sender_id = excluded.sender_id, envelope = excluded.envelope, created_at = CURRENT_TIMESTAMP"
+  ).bind(conversationId, memberByPrivateId.get(item.recipientPrivateId), identity.userId, item.envelope));
+  await env.DB.batch(statements);
+  return json({ ok: true, stored: envelopes.length });
 }
 
 async function handleGetGroupEnvelope(request, env, conversationId) {
@@ -1068,8 +1143,11 @@ async function handleMessagingRoute(request, env, url) {
   const path = url.pathname;
   if (path.startsWith("/v1/admin/")) return handleAdminRoute(request, env, url);
   if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
+  if (path === "/v1/users/keys" && request.method === "GET") return handleGetIdentityKeys(request, env, url);
   let keyMatch = path.match(/^\/v1\/users\/(\d{10}|0)\/key$/);
   if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
+  let envelopeBatchMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelopes$/);
+  if (envelopeBatchMatch && request.method === "POST") return handleStoreGroupEnvelopes(request, env, decodeURIComponent(envelopeBatchMatch[1]));
   let envelopeMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelope$/);
   if (envelopeMatch && request.method === "POST") return handleStoreGroupEnvelope(request, env, decodeURIComponent(envelopeMatch[1]));
   if (envelopeMatch && request.method === "GET") return handleGetGroupEnvelope(request, env, decodeURIComponent(envelopeMatch[1]));
