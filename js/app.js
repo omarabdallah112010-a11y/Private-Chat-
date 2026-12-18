@@ -529,13 +529,9 @@
       if (recipients.length !== memberPrivateIds.length) {
         throw new Error("تعذر تجهيز مفاتيح جميع أعضاء المجموعة.");
       }
-      const created = await api("/v1/conversations/group", {
-        method: "POST", body: JSON.stringify({ title, memberPrivateIds })
-      });
+      const conversationId = crypto.randomUUID();
       const rawGroupKey = crypto.getRandomValues(new Uint8Array(32));
       const groupKey = await crypto.subtle.importKey("raw", rawGroupKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-      await vaultPut("conversationKeys", created.conversationId, groupKey);
-
       const envelopes = [];
       for (const recipient of recipients) {
         const privateId = recipient.privateId;
@@ -543,7 +539,7 @@
         const wrappingKey = await deriveAesKey(
           ephemeral.privateKey,
           recipient.publicKey,
-          created.conversationId + ":" + privateId,
+          conversationId + ":" + privateId,
           "PrivateChat group envelope v1"
         );
         const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -559,10 +555,12 @@
           keyVersion: 1
         });
       }
-      await api("/v1/conversations/" + encodeURIComponent(created.conversationId) + "/key-envelopes", {
+      // The server creates the group, memberships, and encrypted envelopes atomically.
+      const created = await api("/v1/conversations/group", {
         method: "POST",
-        body: JSON.stringify({ envelopes })
+        body: JSON.stringify({ title, memberPrivateIds, conversationId, envelopes })
       });
+      await vaultPut("conversationKeys", created.conversationId, groupKey);
       closeDialog("#new-group-dialog");
       $("#new-group-form").reset();
       await refreshConversations();
