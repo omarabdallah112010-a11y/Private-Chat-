@@ -55,6 +55,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -171,11 +172,23 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Build APK
+      - name: Build APK (retry transient Maven and Google repository rate limits)
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          for attempt in 1 2 3 4; do
+            echo "Gradle build attempt ${attempt}/4"
+            if ./gradlew assembleDebug --no-daemon --stacktrace; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              delay=$((attempt * 30))
+              echo "Dependency resolution/build failed; waiting ${delay}s before retry"
+              sleep "$delay"
+            fi
+          done
+          echo "Android build failed after 4 attempts. Review the first non-rate-limit Gradle error above."
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
