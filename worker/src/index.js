@@ -686,27 +686,32 @@ async function handleCreateGroup(request, env) {
     if (envelopeByPrivateId.size !== privateIds.length + 1) return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
   }
 
+  const membersToAdd = [
+    { id: identity.userId, role: "owner" },
+    ...found.results.filter(member => member.id !== identity.userId).map(member => ({ id: member.id, role: "member" }))
+  ];
+  const memberValues = membersToAdd.map(() => "(?, ?, ?)").join(", ");
+  const memberParams = membersToAdd.flatMap(member => [conversationId, member.id, member.role]);
   const groupStatements = [
     env.DB.prepare(
       "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'group', ?, ?)"
     ).bind(conversationId, identity.userId, title),
     env.DB.prepare(
-      "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner')"
-    ).bind(conversationId, identity.userId)
+      "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES " + memberValues
+    ).bind(...memberParams)
   ];
-  for (const member of found.results) {
-    if (member.id === identity.userId) continue;
-    groupStatements.push(env.DB.prepare(
-      "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
-    ).bind(conversationId, member.id));
-  }
   if (envelopes) {
-    for (const [privateId, envelope] of envelopeByPrivateId) {
-      groupStatements.push(env.DB.prepare(
-        "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
-        "VALUES (?, ?, ?, ?, 1)"
-      ).bind(conversationId, memberIdByPrivateId.get(privateId), identity.userId, envelope));
-    }
+    const envelopeValues = envelopes.map(() => "(?, ?, ?, ?, 1)").join(", ");
+    const envelopeParams = envelopes.flatMap(item => [
+      conversationId,
+      memberIdByPrivateId.get(item.recipientPrivateId),
+      identity.userId,
+      item.envelope
+    ]);
+    groupStatements.push(env.DB.prepare(
+      "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
+      "VALUES " + envelopeValues
+    ).bind(...envelopeParams));
   }
   // The group, memberships, and all member key envelopes commit together.
   await env.DB.batch(groupStatements);
