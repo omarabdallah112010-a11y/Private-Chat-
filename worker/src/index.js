@@ -165,7 +165,71 @@ async function createPrivateId(env) {
   throw new Error("PRIVATE_ID_GENERATION_FAILED");
 }
 
+async function sendEmailVerification(env, email, code) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) throw new Error("EMAIL_NOT_CONFIGURED");
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + env.RESEND_API_KEY,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      from: env.EMAIL_FROM,
+      to: [email],
+      subject: "كود تأكيد البريد الإلكتروني - Private Chat",
+      text: "كود تأكيد بريدك في Private Chat هو: " + code + "\nصلاحية الكود 10 دقائق. لا تشاركه مع أي شخص."
+    })
+  });
+  if (!response.ok) throw new Error("EMAIL_DELIVERY_FAILED");
+}
+
 async function handleRegister(request, env) {
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
+  if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return json({ error: "EMAIL_NOT_CONFIGURED" }, 503);
+  const rate = await authRateLimit(request, env).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
+  let body;
+  try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
+  const username = typeof body.username === "string" ? body.username.normalize("NFKC").trim() : "";
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!/^[\p{L}\p{N}_]{3,24}$/u.test(username)) return json({ error: "INVALID_USERNAME" }, 400);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(email) || email.length > 254) return json({ error: "INVALID_EMAIL" }, 400);
+  if (password.length < 12 || password.length > 128) return json({ error: "PASSWORD_REQUIREMENTS" }, 400);
+  const existingEmail = await env.DB.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").bind(email).first();
+  if (existingEmail) return json({ error: "EMAIL_UNAVAILABLE" }, 409);
+  const existingUsername = await env.DB.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE").bind(username).first();
+  if (existingUsername) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
+  const pendingUsername = await env.DB.prepare("SELECT email FROM email_verifications WHERE username = ? COLLATE NOCASE AND email <> ?").bind(username, email).first();
+  if (pendingUsername) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
+  const codeBytes = new Uint32Array(1);
+  crypto.getRandomValues(codeBytes);
+  const code = String(codeBytes[0] % 1000000).padStart(6, "0");
+  const codeSalt = base64UrlEncode(salt);
+  const codeHash = base64UrlEncode(new Uint8Array(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(email + ":" + codeSalt + ":" + code)
+  )));
+  const passwordDigest = await passwordHash(password, passwordSalt);
+  try {
+    await sendEmailVerification(env, email, code);
+    await env.DB.prepare(
+      "INSERT INTO email_verifications (email, username, password_hash, password_salt, code_hash, code_salt, expires_at, attempts) " +
+      "VALUES (?, ?, ?, ?, ?, ?, datetime('now', '+10 minutes'), 0) " +
+      "ON CONFLICT(email) DO UPDATE SET username = excluded.username, password_hash = excluded.password_hash, " +
+      "password_salt = excluded.password_salt, code_hash = excluded.code_hash, code_salt = excluded.code_salt, " +
+      "expires_at = excluded.expires_at, attempts = 0, created_at = CURRENT_TIMESTAMP"
+    ).bind(email, username, passwordDigest, base64UrlEncode(passwordSalt), codeHash, codeSalt).run();
+    return json({ ok: true, verificationRequired: true, email, message: "تم إرسال كود التحقق إلى بريدك الإلكتروني." }, 200);
+  } catch (error) {
+    return json({ error: error.message === "EMAIL_NOT_CONFIGURED" ? "EMAIL_NOT_CONFIGURED" : "EMAIL_DELIVERY_FAILED" }, 503);
+  }
+}
+
+async function handleVerifyEmail(request, env) {
   if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
   if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
   const rate = await authRateLimit(request, env).catch(() => null);
@@ -173,24 +237,47 @@ async function handleRegister(request, env) {
   if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
   let body;
   try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
-  const username = typeof body.username === "string" ? body.username.normalize("NFKC").trim() : "";
-  const password = typeof body.password === "string" ? body.password : "";
-  if (!/^[\p{L}\p{N}_]{3,24}$/u.test(username)) return json({ error: "INVALID_USERNAME" }, 400);
-  if (password.length < 12 || password.length > 128) return json({ error: "PASSWORD_REQUIREMENTS" }, 400);
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const code = typeof body.code === "string" ? body.code.trim() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(email) || !/^\d{6}$/.test(code)) return json({ error: "VERIFICATION_CODE_INVALID" }, 400);
+  const pending = await env.DB.prepare(
+    "SELECT email, username, password_hash, password_salt, code_hash, code_salt, expires_at, attempts " +
+    "FROM email_verifications WHERE email = ? COLLATE NOCASE"
+  ).bind(email).first();
+  if (!pending) return json({ error: "VERIFICATION_CODE_EXPIRED" }, 400);
+  if (new Date(pending.expires_at.replace(" ", "T") + "Z").getTime() <= Date.now()) {
+    await env.DB.prepare("DELETE FROM email_verifications WHERE email = ?").bind(email).run();
+    return json({ error: "VERIFICATION_CODE_EXPIRED" }, 400);
+  }
+  if (pending.attempts >= 5) {
+    await env.DB.prepare("DELETE FROM email_verifications WHERE email = ?").bind(email).run();
+    return json({ error: "VERIFICATION_ATTEMPTS_EXCEEDED" }, 429);
+  }
+  const calculated = base64UrlEncode(new Uint8Array(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(email + ":" + pending.code_salt + ":" + code)
+  )));
+  if (!constantTimeEqual(calculated, pending.code_hash)) {
+    await env.DB.prepare("UPDATE email_verifications SET attempts = attempts + 1 WHERE email = ?").bind(email).run();
+    return json({ error: "VERIFICATION_CODE_INVALID" }, 400);
+  }
+  const userId = crypto.randomUUID();
   try {
-    const userId = crypto.randomUUID();
-    const privateId = await createPrivateId(env);
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const hash = await passwordHash(password, salt);
-    await env.DB.prepare(
-      "INSERT INTO users (id, private_id, username, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)"
-    ).bind(userId, privateId, username, hash, base64UrlEncode(salt)).run();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO users (id, private_id, username, email, email_verified_at, password_hash, password_salt) " +
+        "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)"
+      ).bind(userId, await createPrivateId(env), pending.username, email, pending.password_hash, pending.password_salt),
+      env.DB.prepare("DELETE FROM email_verifications WHERE email = ?").bind(email)
+    ]);
     const session = await issueSession(env, userId);
-    await writeSecurityEvent(env, userId, "account_registered");
-    return json({ ok: true, user: { id: userId, privateId, username }, ...session }, 201);
-  } catch (e) {
-    if (String(e.message || "").toLowerCase().includes("unique")) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
-    return json({ error: e.message === "AUTH_NOT_CONFIGURED" ? "AUTH_NOT_CONFIGURED" : "REGISTRATION_FAILED" }, 503);
+    await writeSecurityEvent(env, userId, "account_registered_email_verified");
+    const user = await env.DB.prepare("SELECT id, private_id, username FROM users WHERE id = ?").bind(userId).first();
+    return json({ ok: true, user: { id: user.id, privateId: user.private_id, username: user.username }, ...session }, 201);
+  } catch (error) {
+    if (String(error.message || "").toLowerCase().includes("unique")) {
+      return json({ error: "USERNAME_UNAVAILABLE" }, 409);
+    }
+    return json({ error: "REGISTRATION_FAILED" }, 503);
   }
 }
 
@@ -1022,6 +1109,7 @@ export default {
     }
     let response = null;
     if (request.method === "POST" && url.pathname === "/v1/auth/register") response = await handleRegister(request, env);
+    else if (request.method === "POST" && url.pathname === "/v1/auth/verify-email") response = await handleVerifyEmail(request, env);
     else if (request.method === "POST" && url.pathname === "/v1/auth/login") response = await handleLogin(request, env);
     else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
     else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
