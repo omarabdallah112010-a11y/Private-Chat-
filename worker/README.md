@@ -106,7 +106,7 @@ The application has not undergone independent cryptographic review, penetration 
 - Encrypted key backup/recovery and device linking.
 - Group member management, group key rotation, leaving/deleting conversations.
 - Delivery/read indicators, attachments, voice notes, push notifications, voice/video calls.
-- Password recovery, verified contact method, session/device management.
+- Password recovery, email change/reverification, and session/device management UI.
 - Admin group-management tools and richer moderation workflow.
 - Android native release signing, APK installation testing, and release distribution.
 - Independent security and cryptographic review.
