@@ -84,10 +84,7 @@ jobs:
           if len(matches) != 1:
               raise SystemExit("Could not find exactly one D1 database_id setting in worker/wrangler.toml.")
           lines[matches[0]] = f'database_id = "{database_id}"'
-          config.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
-          if count != 1:
-              raise SystemExit("Could not find exactly one D1 database_id in worker/wrangler.toml.")
-          config.write_text(updated, encoding="utf-8")
+          config.write_text("\n".join(lines) + "\n", encoding="utf-8")
           print("Deployment settings validated.")
           PY
 
