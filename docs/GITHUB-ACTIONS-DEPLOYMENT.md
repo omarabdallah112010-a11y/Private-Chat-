@@ -51,7 +51,7 @@ The workflow will:
 4. Deploy the Worker so it exists in the account.
 5. Upload `AUTH_JWT_SECRET` and, if provided, `ADMIN_USER_ID` to the deployed Worker.
 
-A successful GitHub Actions run means the deployment command completed. Check the deployment output for the actual `workers.dev` URL, then test `/health` and `/ready`. The `/ready` endpoint must return HTTP 200 before the app can register accounts or send messages.
+A successful GitHub Actions run means the deployment command completed. Check the deployment output for the actual `workers.dev` URL, then test `/health` and `/ready`. The `/ready` endpoint checks core API readiness (D1 connectivity and JWT configuration) and must return HTTP 200 before connecting the app. Email verification is an optional capability reported separately by `checks.emailConfigured` / `checks.emailVerificationAvailable`; new email-verified registration still requires `RESEND_API_KEY` and `EMAIL_FROM`, while existing-account login and messaging do not.
 
 ## 5. Set the primary administrator
 
