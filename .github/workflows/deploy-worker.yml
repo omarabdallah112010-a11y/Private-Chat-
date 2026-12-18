@@ -114,6 +114,29 @@ jobs:
             echo "::warning::Email verification is unavailable. Add RESEND_API_KEY as a secret and EMAIL_FROM as a repository variable."
           fi
 
+
+      - name: Verify deployed Worker health and readiness
+        run: |
+          set -e
+          BASE="https://private-chat-api.omar-abdallah112010.workers.dev"
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/health" -o /tmp/health.json
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/ready" -o /tmp/ready.json
+          python3 - <<'PY'
+          import json
+          with open("/tmp/health.json", encoding="utf-8") as f:
+              health = json.load(f)
+          with open("/tmp/ready.json", encoding="utf-8") as f:
+              ready = json.load(f)
+          if health.get("ok") is not True or health.get("service") != "Private Chat API":
+              raise SystemExit("Worker health check failed.")
+          if ready.get("ok") is not True:
+              raise SystemExit("Worker is deployed but not ready; inspect database/authentication checks.")
+          checks = ready.get("checks", {})
+          print("Worker health, database, and authentication: PASS")
+          if not checks.get("emailVerificationAvailable"):
+              print("WARNING: email verification is not configured; new registrations cannot complete.")
+          PY
+
       - name: Configure primary administrator (when provided)
         if: steps.preflight.outputs.configured == 'true'
         env:
