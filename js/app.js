@@ -52,12 +52,6 @@
     state.statusTimer = setTimeout(() => node.classList.remove("visible"), 4200);
   }
 
-  function setConnectionStatus(message, error = false) {
-    const node = $("#connection-status");
-    node.textContent = message;
-    node.style.color = error ? "#b23b3b" : "var(--muted)";
-  }
-
   function apiUrl(path) {
     if (!state.api) throw new Error("أدخل عنوان الخادم أولًا.");
     return state.api.replace(/\/+$/, "") + path;
@@ -976,26 +970,6 @@
   }
 
   async function initialize() {
-    $("#api-url").value = state.api;
-    $("#api-url").readOnly = true;
-    $("#save-api").hidden = true;
-    $("#connection-status").textContent = "عنوان الخادم مضبوط تلقائيًا بواسطة التطبيق.";
-    $("#save-api").addEventListener("click", async () => {
-      const value = $("#api-url").value.trim().replace(/\/+$/, "");
-      if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(value)) {
-        setConnectionStatus("أدخل عنوان HTTPS صالحًا للخادم.", true);
-        return;
-      }
-      state.api = value;
-      localStorage.setItem("pc_api_url", value);
-      try {
-        const health = await api("/health");
-        setConnectionStatus("اتصال الخادم ناجح: " + (health.service || "Private Chat"));
-      } catch (error) {
-        setConnectionStatus(error.message, true);
-      }
-    });
-
     $("#login-form").addEventListener("submit", (event) => login(event).catch((error) => status(error.message, true)));
     $("#register-form").addEventListener("submit", (event) => register(event).catch((error) => status(error.message, true)));
     $("#email-verify-form").addEventListener("submit", (event) => verifyEmail(event).catch((error) => status(error.message, true)));
@@ -1052,15 +1026,6 @@
       $("#blocks-panel").hidden = true;
       $("#messenger").hidden = false;
     });
-
-    if (state.api) {
-      try {
-        const health = await api("/health");
-        setConnectionStatus("الخادم متاح: " + (health.service || "Private Chat"));
-      } catch (error) {
-        setConnectionStatus(error.message, true);
-      }
-    }
 
     if (state.token) {
       try {
