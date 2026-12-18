@@ -196,6 +196,7 @@ async function handleRegister(request, env) {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (!/^[\p{L}\p{N}_]{3,24}$/u.test(username)) return json({ error: "INVALID_USERNAME" }, 400);
+  if (!email) return json({ error: "EMAIL_REQUIRED" }, 400);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(email) || email.length > 254) return json({ error: "INVALID_EMAIL" }, 400);
   if (password.length < 12 || password.length > 128) return json({ error: "PASSWORD_REQUIREMENTS" }, 400);
   const existingEmail = await env.DB.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").bind(email).first();
@@ -1089,6 +1090,8 @@ export default {
     if (request.method === "GET" && url.pathname === "/ready") {
       const databaseConfigured = !!env.DB;
       const authenticationConfigured = typeof env.AUTH_JWT_SECRET === "string" && env.AUTH_JWT_SECRET.length >= 32;
+      const emailConfigured = typeof env.RESEND_API_KEY === "string" && !!env.RESEND_API_KEY &&
+        typeof env.EMAIL_FROM === "string" && !!env.EMAIL_FROM;
       let databaseReachable = false;
       if (databaseConfigured) {
         try {
@@ -1098,10 +1101,10 @@ export default {
           databaseReachable = false;
         }
       }
-      const ready = databaseConfigured && databaseReachable && authenticationConfigured;
+      const ready = databaseConfigured && databaseReachable && authenticationConfigured && emailConfigured;
       return json({
         ok: ready,
-        checks: { databaseConfigured, databaseReachable, authenticationConfigured }
+        checks: { databaseConfigured, databaseReachable, authenticationConfigured, emailConfigured }
       }, ready ? 200 : 503, headers);
     }
     if (request.headers.get("Origin") && !headers["access-control-allow-origin"]) {
