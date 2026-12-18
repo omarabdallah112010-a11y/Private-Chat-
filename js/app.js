@@ -36,6 +36,13 @@
   const encodeJson = (value) => b64(encoder.encode(JSON.stringify(value)));
   const decodeJson = (value) => JSON.parse(decoder.decode(unb64(value)));
 
+  function parseServerDate(value) {
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) {
+      return new Date(value.replace(" ", "T") + "Z");
+    }
+    return new Date(value);
+  }
+
   function status(message, error = false) {
     const node = $("#app-status");
     node.textContent = message;
@@ -425,7 +432,7 @@
       const content = document.createElement("span");
       content.textContent = text;
       const meta = document.createElement("small");
-      meta.textContent = new Date(message.createdAt).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+      meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
       bubble.append(content, meta);
       if (message.senderId !== state.user.id) {
         const reportButton = document.createElement("button");
@@ -749,7 +756,7 @@
       const title = document.createElement("strong");
       title.textContent = "بلاغ: " + report.reasonCode + " · " + report.status;
       const meta = document.createElement("small");
-      meta.textContent = "المبلّغ: " + report.reporterUsername + " · الحساب المُبلّغ عنه: " + report.senderUsername + " · " + new Date(report.createdAt).toLocaleString("ar-EG");
+      meta.textContent = "المبلّغ: " + report.reporterUsername + " · الحساب المُبلّغ عنه: " + report.senderUsername + " · " + parseServerDate(report.createdAt).toLocaleString("ar-EG");
       info.append(title, meta);
       const actions = document.createElement("div");
       actions.className = "admin-actions";
@@ -791,7 +798,7 @@
       const title = document.createElement("strong");
       title.textContent = event.action;
       const meta = document.createElement("small");
-      meta.textContent = "المنفذ: " + event.actorPrivateId + " · المستهدف: " + (event.targetPrivateId || "غير محدد") + " · " + new Date(event.createdAt).toLocaleString("ar-EG");
+      meta.textContent = "المنفذ: " + event.actorPrivateId + " · المستهدف: " + (event.targetPrivateId || "غير محدد") + " · " + parseServerDate(event.createdAt).toLocaleString("ar-EG");
       row.append(title, meta);
       host.append(row);
     }
