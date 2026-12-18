@@ -1,4 +1,4 @@
-name = "private-chat-ai"
+name = "private-chat-api"
 main = "src/index.js"
 compatibility_date = "2026-12-17"
 
