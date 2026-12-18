@@ -53,8 +53,47 @@
   }
 
   function apiUrl(path) {
-    if (!state.api) throw new Error("أدخل عنوان الخادم أولًا.");
+    if (!state.api) throw new Error("عنوان خادم Private Chat غير مضبوط في هذه النسخة.");
     return state.api.replace(/\/+$/, "") + path;
+  }
+
+  async function checkServiceReadiness() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 7000);
+    try {
+      const healthResponse = await fetch(apiUrl("/health"), {
+        headers: { Accept: "application/json" },
+        signal: controller.signal
+      });
+      const health = await healthResponse.json().catch(() => null);
+      if (!healthResponse.ok || health?.service !== "Private Chat API" || health?.ok !== true) {
+        status("خادم Private Chat API لم يُنشر بعد على العنوان المتصل به التطبيق. التسجيل والمحادثات لن يعملا حتى نشر الخادم الحقيقي.", true);
+        return false;
+      }
+
+      const readyResponse = await fetch(apiUrl("/ready"), {
+        headers: { Accept: "application/json" },
+        signal: controller.signal
+      });
+      const readiness = await readyResponse.json().catch(() => null);
+      if (!readyResponse.ok || readiness?.ok !== true) {
+        const checks = readiness?.checks || {};
+        const missing = [];
+        if (!checks.databaseConfigured || !checks.databaseReachable) missing.push("قاعدة البيانات");
+        if (!checks.authenticationConfigured) missing.push("إعداد المصادقة");
+        status("الخادم منشور، لكن الإعدادات التالية غير جاهزة: " + (missing.join(" و") || "إعدادات الخادم") + ".", true);
+        return false;
+      }
+      if (readiness.checks?.emailVerificationAvailable !== true) {
+        status("الخادم جاهز، لكن إنشاء الحساب الجديد ينتظر تفعيل خدمة تأكيد البريد الإلكتروني.", true);
+      }
+      return true;
+    } catch {
+      status("تعذر الوصول إلى خادم Private Chat. تحقق من اتصال الإنترنت أو انتظر نشر الخادم.", true);
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async function api(path, options = {}) {
@@ -995,6 +1034,7 @@
     $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
     showAuthView("register");
     $("#logout-button").addEventListener("click", () => logout());
+    await checkServiceReadiness();
     $("#chat-back").addEventListener("click", backToConversationList);
     $("#new-direct").addEventListener("click", () => {
       $("#new-chat-private-id").value = "";
