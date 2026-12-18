@@ -1,6 +1,6 @@
 # GitHub Actions Deployment for the Private Chat Worker
 
-This repository now includes a manual deployment workflow at `.github/workflows/deploy-worker.yml`. It installs the project dependencies, validates the Cloudflare settings, applies the six remote D1 migrations, uploads the authentication secret, optionally uploads the primary-admin ID, and deploys the Worker.
+This repository now includes a manual deployment workflow at `.github/workflows/deploy-worker.yml`. It installs the project dependencies, validates the Cloudflare settings, applies all seven remote D1 migrations, uploads the authentication secret, optionally uploads the primary-admin ID, and deploys the Worker.
 
 The workflow does not create Cloudflare resources or invent account identifiers. The owner must create the D1 database and authorize GitHub Actions first.
 
