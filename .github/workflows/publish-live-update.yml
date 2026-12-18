@@ -26,6 +26,8 @@ jobs:
   publish:
     name: Build and publish OTA bundle
     runs-on: ubuntu-latest
+    env:
+      CAPGO_TOKEN: ${{ secrets.CAPGO_TOKEN }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -42,12 +44,10 @@ jobs:
         run: npm run build:web
 
       - name: Publish to Capgo production
-        if: ${{ secrets.CAPGO_TOKEN != '' }}
-        env:
-          CAPGO_TOKEN: ${{ secrets.CAPGO_TOKEN }}
+        if: ${{ env.CAPGO_TOKEN != '' }}
         run: npx @capgo/cli@latest bundle upload --channel production -a "$CAPGO_TOKEN"
 
       - name: Explain missing Capgo setup
-        if: ${{ secrets.CAPGO_TOKEN == '' }}
+        if: ${{ env.CAPGO_TOKEN == '' }}
         run: |
           echo "::warning::OTA bundle was built but not published. Add the CAPGO_TOKEN repository secret after creating the Private Chat app and production channel in Capgo."
