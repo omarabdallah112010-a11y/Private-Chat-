@@ -38,14 +38,14 @@ jobs:
           python3 - <<'PY'
           import os, re
           token = os.environ.get("RAW_CLOUDFLARE_TOKEN", "").strip()
-          token = re.sub(r"(?i)^authorization\s*:\s*", "", token)
-          token = re.sub(r"(?i)^bearer\s+", "", token)
+          token = re.sub(r"(?i)^authorization[ \\t]*:[ \\t]*", "", token)
+          token = re.sub(r"(?i)^bearer[ \\t]+", "", token)
           token = token.strip().strip('"').strip("'").strip()
           token = "".join(token.split())
           if not token:
               raise SystemExit("CLOUDFLARE_API_TOKEN is empty after normalization.")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-              output.write("CLOUDFLARE_API_TOKEN=" + token + "\n")
+              output.write("CLOUDFLARE_API_TOKEN=" + token + chr(10))
           print("Cloudflare token formatting normalized; token value was not displayed.")
           PY
 
