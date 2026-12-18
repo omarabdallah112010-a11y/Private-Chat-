@@ -319,12 +319,15 @@
       return;
     }
     const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
-    for (const message of data.messages || []) {
-      const bubble = document.createElement("article");
-      bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
+    const decodedMessages = await Promise.all((data.messages || []).map(async (message) => {
       let text;
       try { text = await decryptMessage(message, key); }
       catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
+      return { message, text };
+    }));
+    for (const { message, text } of decodedMessages) {
+      const bubble = document.createElement("article");
+      bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
       const content = document.createElement("span");
       content.textContent = text;
       const meta = document.createElement("small");
