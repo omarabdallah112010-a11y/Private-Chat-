@@ -50,13 +50,6 @@ jobs:
         with:
           node-version: 22
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: gradle
-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
@@ -168,6 +161,13 @@ jobs:
 
       - name: Generate Android project
         run: npx cap add android
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
