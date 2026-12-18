@@ -43,7 +43,17 @@ npx wrangler secret put OPENROUTER_API_KEY --config worker/wrangler.toml
 
 Never paste these values into chat or save them in source files.
 
-## 4. Deploy the Worker
+## 4. Configure email verification
+
+New account registration sends a six-digit, ten-minute verification code through Resend. First verify a sending domain in Resend, then configure the Worker:
+
+```bash
+npx wrangler secret put RESEND_API_KEY --config worker/wrangler.toml
+```
+
+Set `EMAIL_FROM` in the Cloudflare Worker environment variables to a sender address on the verified domain (for example, `Private Chat <no-reply@example.com>`). Never commit the Resend API key. Existing accounts remain usable; only new registrations require email verification.
+
+## 5. Deploy the Worker
 
 ```bash
 npm run deploy:worker
@@ -54,11 +64,11 @@ Wrangler prints the deployed HTTPS Worker URL. Open these endpoints:
 - `/health`: confirms the Worker process responds.
 - `/ready`: checks the D1 binding, D1 connectivity, and JWT secret configuration. It returns HTTP 503 until those dependencies are ready.
 
-## 5. Connect the app
+## 6. Connect the app
 
 Open the deployed GitHub Pages site, go to `app.html`, enter the Worker HTTPS URL, and save the connection. The Worker CORS allow-list includes the GitHub Pages origin and Capacitor's `https://localhost` origin for the Android WebView.
 
-## 6. Verify with test accounts
+## 7. Verify with test accounts
 
 Use non-sensitive test accounts only. Verify registration, login, logout, direct chats, group creation, message encryption/decryption, block/unblock, reports, and admin authorization. Confirm ordinary accounts cannot access admin endpoints.
 
