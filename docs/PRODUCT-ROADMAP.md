@@ -27,7 +27,7 @@ The GitHub Actions workflow has successfully built an installable **debug APK**.
 - Run live API integration tests using test accounts only.
 
 ### 2. Account and messaging completeness
-- Password recovery and verified contact method.
+- Password recovery, email change/reverification, and session/device management.
 - Session/device management and secure key recovery.
 - Group member management, leaving/deleting groups, and group key rotation.
 - Message delivery/read state, pagination UX, and realtime updates.
