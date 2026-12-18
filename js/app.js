@@ -746,6 +746,7 @@
   }
 
   function enterMessenger() {
+    $("#messenger").classList.remove("mobile-chat-open");
     $("#setup-panel").hidden = true;
     $("#messenger").hidden = false;
     $("#blocks-panel").hidden = true;
@@ -842,6 +843,7 @@
     state.identityPublicJwk = null;
     state.active = null;
     state.conversationKey = null;
+    $("#messenger").classList.remove("mobile-chat-open");
     $("#messenger").hidden = true;
     $("#blocks-panel").hidden = true;
     $("#admin-panel").hidden = true;
