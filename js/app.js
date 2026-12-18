@@ -4,8 +4,9 @@
   const $ = (selector) => document.querySelector(selector);
   const state = {
     api: localStorage.getItem("pc_api_url") || "",
-    token: "",
+    token: sessionStorage.getItem("pc_access_token") || "",
     user: null,
+    sessionLocked: false,
     identityPrivateKey: null,
     identityPublicJwk: null,
     conversations: [],
@@ -768,14 +769,48 @@
   async function finishAuthentication(data, password) {
     state.token = data.accessToken;
     state.user = data.user;
+    sessionStorage.setItem("pc_access_token", state.token);
+    showSessionUnlockView();
     await unlockIdentity(password);
     enterMessenger();
     await refreshConversations();
     await detectAdminRole();
-    status("تم تسجيل الدخول بنجاح. احتفظ بكلمة مرورك ومفتاح جهازك.");
+    status("تم تسجيل الدخول بنجاح.");
+  }
+
+  function showSessionUnlockView() {
+    state.sessionLocked = true;
+    $("#setup-panel").hidden = false;
+    $("#messenger").hidden = true;
+    $("#auth-login-tab").hidden = true;
+    $("#auth-register-tab").hidden = true;
+    $("#auth-tabs").hidden = true;
+    $("#auth-title").textContent = "مرحبًا بعودتك";
+    $("#auth-subtitle").textContent = "أدخل كلمة مرورك لفتح محادثاتك على هذا الجهاز.";
+    $("#login-form h2").textContent = "فتح التطبيق";
+    $("#login-identifier").value = state.user?.username || "";
+    $("#login-identifier").readOnly = true;
+    $("#login-identifier").autocomplete = "username";
+    $("#login-password").value = "";
+    $("#login-password").placeholder = "كلمة مرور حسابك";
+    $("#login-form button[type=submit]").textContent = "فتح Private Chat";
+    $(".auth-switch-note").hidden = true;
+    $("#register-form").hidden = true;
+    $("#email-verify-form").hidden = true;
+    $("#login-form").hidden = false;
   }
 
   function showAuthView(view) {
+    state.sessionLocked = false;
+    $("#auth-login-tab").hidden = false;
+    $("#auth-register-tab").hidden = false;
+    $("#auth-tabs").hidden = false;
+    $("#login-form h2").textContent = "تسجيل الدخول";
+    $("#login-identifier").readOnly = false;
+    $("#login-identifier").value = "";
+    $("#login-password").placeholder = "كلمة مرور حسابك";
+    $("#login-form button[type=submit]").textContent = "دخول إلى حسابي";
+    $(".auth-switch-note").hidden = false;
     const loginView = view !== "register";
     $("#login-form").hidden = !loginView;
     $("#register-form").hidden = loginView;
@@ -826,8 +861,16 @@
 
   async function login(event) {
     event.preventDefault();
-    const identifier = $("#login-identifier").value.trim();
     const password = $("#login-password").value;
+    if (state.sessionLocked && state.token && state.user) {
+      await unlockIdentity(password);
+      enterMessenger();
+      await refreshConversations();
+      await detectAdminRole();
+      status("تم فتح Private Chat.");
+      return;
+    }
+    const identifier = $("#login-identifier").value.trim();
     const data = await api("/v1/auth/login", {
       method: "POST", body: JSON.stringify({ identifier, password })
     });
@@ -837,8 +880,10 @@
   async function logout() {
     try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
     stopMessagePolling();
+    sessionStorage.removeItem("pc_access_token");
     state.token = "";
     state.user = null;
+    state.sessionLocked = false;
     state.identityPrivateKey = null;
     state.identityPublicJwk = null;
     state.active = null;
@@ -942,21 +987,15 @@
       }
     }
 
-    sessionStorage.removeItem("pc_access_token");
     if (state.token) {
       try {
         const me = await api("/v1/auth/me");
         state.user = me.user;
-        $("#setup-panel").hidden = true;
-        $("#messenger").hidden = false;
-        $("#logout-button").hidden = false;
-        $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
-        // The private identity key is intentionally not unlocked without the password.
-        await refreshConversations();
-        status("الجلسة مستمرة. أعد تسجيل الدخول لفتح مفتاح التشفير على هذا الجهاز.");
+        showSessionUnlockView();
       } catch {
         sessionStorage.removeItem("pc_access_token");
         state.token = "";
+        state.user = null;
       }
     }
   }
