@@ -564,7 +564,13 @@
         method: "POST",
         body: JSON.stringify({ title, memberPrivateIds, conversationId, envelopes })
       });
-      await vaultPut("conversationKeys", created.conversationId, groupKey);
+      try {
+        await vaultPut("conversationKeys", created.conversationId, groupKey);
+      } catch {
+        // The creator envelope was committed with the group, so it can be fetched
+        // and unwrapped if local group-key caching is unavailable.
+        status("تم إنشاء المجموعة؛ سيتم فتح مفتاحها المشفّر من الخادم.", true);
+      }
       closeDialog("#new-group-dialog");
       $("#new-group-form").reset();
       await refreshConversations();
