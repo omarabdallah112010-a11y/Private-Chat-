@@ -256,10 +256,10 @@ jobs:
                   }
               }
           """, 1)
-          pattern = r"(buildTypes\\s*\\{\\s*release\\s*\\{)"
+          pattern = r"(buildTypes\s*\{\s*release\s*\{)"
           if not re.search(pattern, s):
               raise SystemExit("Could not locate Android release buildType")
-          s = re.sub(pattern, r"\\1\\n            signingConfig signingConfigs.release", s, count=1)
+          s = re.sub(pattern, r"\1\n            signingConfig signingConfigs.release", s, count=1)
           p.write_text(s, encoding="utf-8")
           PY
           cd android
