@@ -38,8 +38,10 @@ jobs:
           python3 - <<'PY'
           import os, re
           token = os.environ.get("RAW_CLOUDFLARE_TOKEN", "").strip()
-          token = re.sub(r"(?i)^authorization[ \\t]*:[ \\t]*", "", token)
-          token = re.sub(r"(?i)^bearer[ \\t]+", "", token)
+          if token.lower().startswith("authorization:"):
+              token = token.split(":", 1)[1].strip()
+          if token.lower().startswith("bearer "):
+              token = token[7:].strip()
           token = token.strip().strip('"').strip("'").strip()
           token = "".join(token.split())
           if not token:
