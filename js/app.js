@@ -87,6 +87,18 @@
         VERIFICATION_ATTEMPTS_EXCEEDED: "تم تجاوز عدد المحاولات. اطلب كودًا جديدًا.",
         USER_NOT_FOUND: "لم يتم العثور على الحساب.",
         IDENTITY_KEY_NOT_SET: "الحساب لم ينشئ مفتاح تشفير بعد.",
+        IDENTITY_KEY_CONFLICT: "مفتاح هذا الحساب على الخادم مختلف عن مفتاح هذا الجهاز. أوقفنا المزامنة لحماية المحادثات.",
+        GROUP_KEY_NOT_AVAILABLE: "مفتاح تشفير المجموعة غير متاح لهذا الحساب.",
+        GROUP_KEY_PERMISSION_DENIED: "ليس لديك صلاحية توزيع مفتاح هذه المجموعة.",
+        GROUP_MEMBER_NOT_FOUND: "أحد أعضاء المجموعة غير موجود أو ليس عضوًا فيها.",
+        INVALID_GROUP_DATA: "بيانات المجموعة غير صحيحة.",
+        INVALID_PRIVATE_ID: "معرّف Private ID غير صحيح.",
+        CANNOT_MESSAGE_SELF: "لا يمكنك بدء محادثة مع حسابك.",
+        CANNOT_BLOCK_SELF: "لا يمكنك حظر حسابك.",
+        ADMIN_CANNOT_BE_BLOCKED: "لا يمكن حظر حساب الإدارة.",
+        RATE_LIMITED: "طلبات كثيرة في وقت قصير. انتظر قليلًا ثم حاول مجددًا.",
+        RATE_LIMIT_STORE_UNAVAILABLE: "خدمة حماية الخادم مشغولة مؤقتًا. حاول بعد قليل.",
+        ALL_PROVIDERS_UNAVAILABLE: "مساعد Private Chat AI غير متاح حاليًا.",
         DIRECT_MESSAGE_BLOCKED: "لا يمكن بدء هذه المحادثة بسبب إعدادات الحظر.",
         DAILY_LIMIT_REACHED: "انتهى وقت استخدام Private Chat AI."
       };
@@ -169,6 +181,11 @@
           "jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
         );
         state.identityPublicJwk = local.publicJwk;
+        // Repair a previously interrupted key publication without rotating the key.
+        await api("/v1/me/key", {
+          method: "POST",
+          body: JSON.stringify({ publicKey: local.publicJwk })
+        });
         return;
       } catch {
         throw new Error("تعذر فتح مفتاح هذا الجهاز. تأكد من كلمة المرور التي أنشأت بها المفتاح.");
