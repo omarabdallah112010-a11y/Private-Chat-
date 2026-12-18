@@ -657,12 +657,19 @@ async function handleCreateGroup(request, env) {
   ).bind(...privateIds).all();
   if ((found.results || []).length !== privateIds.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
 
+  const owner = await env.DB.prepare(
+    "SELECT private_id FROM users WHERE id = ? AND disabled_at IS NULL"
+  ).bind(identity.userId).first();
+  if (!owner || privateIds.includes(owner.private_id)) return json({ error: "INVALID_GROUP_DATA" }, 400);
   const conversationId = suppliedId || crypto.randomUUID();
   const memberIdByPrivateId = new Map((found.results || []).map(member => [member.private_id, member.id]));
+  // Include the creator's envelope too, so a failed local group-key save can be recovered
+  // from the server while the creator's own identity key remains available.
+  memberIdByPrivateId.set(owner.private_id, identity.userId);
   const envelopes = body.envelopes === undefined ? null : body.envelopes;
   const envelopeByPrivateId = new Map();
   if (envelopes !== null) {
-    if (!Array.isArray(envelopes) || envelopes.length !== privateIds.length) {
+    if (!Array.isArray(envelopes) || envelopes.length !== privateIds.length + 1) {
       return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
     }
     for (const item of envelopes) {
@@ -676,7 +683,7 @@ async function handleCreateGroup(request, env) {
       }
       envelopeByPrivateId.set(item.recipientPrivateId, item.envelope);
     }
-    if (envelopeByPrivateId.size !== privateIds.length) return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+    if (envelopeByPrivateId.size !== privateIds.length + 1) return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
   }
 
   const groupStatements = [
