@@ -35,7 +35,7 @@ Never commit secrets, account UUIDs, keystores, or passwords. Do not send them i
 
 ## Not yet implemented or independently verified
 
-- Password recovery, verified contact methods, and session/device management UI.
+- Password recovery, email change/reverification, and session/device management UI.
 - Key backup/recovery, multi-device support, signed identity verification, and group key rotation.
 - Attachments and private object storage with upload validation.
 - Realtime delivery, push notifications, and call infrastructure.
