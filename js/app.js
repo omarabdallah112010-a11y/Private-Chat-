@@ -14,6 +14,7 @@
     statusTimer: null,
     adminRole: null
   };
+  let pendingRegistration = null;
 
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -68,6 +69,13 @@
         INVALID_CREDENTIALS: "بيانات الدخول غير صحيحة.",
         USERNAME_UNAVAILABLE: "اسم المستخدم مستخدم بالفعل.",
         PASSWORD_REQUIREMENTS: "كلمة المرور يجب أن تكون 12 حرفًا على الأقل.",
+        EMAIL_NOT_CONFIGURED: "إرسال البريد غير مُعدّ على الخادم بعد.",
+        EMAIL_DELIVERY_FAILED: "تعذر إرسال كود التحقق. حاول لاحقًا.",
+        EMAIL_UNAVAILABLE: "هذا البريد مرتبط بحساب آخر.",
+        USERNAME_UNAVAILABLE: "اسم المستخدم مستخدم بالفعل.",
+        VERIFICATION_CODE_INVALID: "كود التحقق غير صحيح.",
+        VERIFICATION_CODE_EXPIRED: "انتهت صلاحية الكود. اطلب كودًا جديدًا.",
+        VERIFICATION_ATTEMPTS_EXCEEDED: "تم تجاوز عدد المحاولات. اطلب كودًا جديدًا.",
         USER_NOT_FOUND: "لم يتم العثور على الحساب.",
         IDENTITY_KEY_NOT_SET: "الحساب لم ينشئ مفتاح تشفير بعد.",
         DIRECT_MESSAGE_BLOCKED: "لا يمكن بدء هذه المحادثة بسبب إعدادات الحظر.",
@@ -670,23 +678,48 @@
     const loginView = view !== "register";
     $("#login-form").hidden = !loginView;
     $("#register-form").hidden = loginView;
+    $("#email-verify-form").hidden = true;
     $("#auth-login-tab").classList.toggle("active", loginView);
     $("#auth-register-tab").classList.toggle("active", !loginView);
     $("#auth-login-tab").setAttribute("aria-selected", String(loginView));
     $("#auth-register-tab").setAttribute("aria-selected", String(!loginView));
     $("#auth-title").textContent = loginView ? "مرحبًا بعودتك" : "انضم إلى Private Chat";
     $("#auth-subtitle").textContent = loginView
-      ? "سجّل الدخول للمتابعة إلى محادثاتك."
-      : "أنشئ حسابك باسم مستخدم وكلمة مرور، دون رقم هاتف.";
+      ? "سجّل الدخول باسم المستخدم أو Private ID وكلمة المرور."
+      : "أنشئ حسابك ثم أكّد بريدك الإلكتروني بكود تحقق.";
+  }
+
+  async function requestEmailVerification(username, email, password) {
+    const data = await api("/v1/auth/register", {
+      method: "POST", body: JSON.stringify({ username, email, password })
+    });
+    pendingRegistration = { username, email, password };
+    $("#register-form").hidden = true;
+    $("#email-verify-form").hidden = false;
+    $("#verify-email-caption").textContent = "أرسلنا كودًا من 6 أرقام إلى " + email + ". صالح لمدة 10 دقائق.";
+    $("#email-verification-code").value = "";
+    $("#email-verification-code").focus();
+    status(data.message || "تم إرسال كود التحقق إلى بريدك الإلكتروني.");
   }
 
   async function register(event) {
     event.preventDefault();
     const username = $("#register-username").value.trim();
+    const email = $("#register-email").value.trim().toLowerCase();
     const password = $("#register-password").value;
-    const data = await api("/v1/auth/register", {
-      method: "POST", body: JSON.stringify({ username, password })
+    await requestEmailVerification(username, email, password);
+  }
+
+  async function verifyEmail(event) {
+    event.preventDefault();
+    if (!pendingRegistration) throw new Error("ابدأ إنشاء الحساب من جديد لإرسال كود التحقق.");
+    const code = $("#email-verification-code").value.trim();
+    const data = await api("/v1/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ email: pendingRegistration.email, code })
     });
+    const password = pendingRegistration.password;
+    pendingRegistration = null;
     await finishAuthentication(data, password);
   }
 
@@ -742,6 +775,17 @@
 
     $("#login-form").addEventListener("submit", (event) => login(event).catch((error) => status(error.message, true)));
     $("#register-form").addEventListener("submit", (event) => register(event).catch((error) => status(error.message, true)));
+    $("#email-verify-form").addEventListener("submit", (event) => verifyEmail(event).catch((error) => status(error.message, true)));
+    $("#resend-verification").addEventListener("click", () => {
+      if (!pendingRegistration) return status("ابدأ إنشاء الحساب من جديد.", true);
+      requestEmailVerification(pendingRegistration.username, pendingRegistration.email, pendingRegistration.password)
+        .catch((error) => status(error.message, true));
+    });
+    $("#edit-registration").addEventListener("click", () => {
+      pendingRegistration = null;
+      $("#email-verify-form").hidden = true;
+      $("#register-form").hidden = false;
+    });
     $("#auth-login-tab").addEventListener("click", () => showAuthView("login"));
     $("#auth-register-tab").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-register").addEventListener("click", () => showAuthView("register"));
