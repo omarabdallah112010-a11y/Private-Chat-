@@ -68,3 +68,7 @@
 .connection-settings input{width:100%;min-width:0;padding:12px;border:1px solid var(--border);border-radius:11px;background:var(--background);color:var(--text);font:inherit}
 .connection-settings .api-row{margin-top:8px}
 @media(max-width:760px){.auth-shell{border-radius:0;min-height:calc(100dvh - 66px);padding:26px 20px}.auth-card{padding:19px}.connection-settings .api-row{flex-direction:column}}
+
+.field-hint{font-size:12px;line-height:1.7;color:var(--muted);margin:6px 0 10px}
+.verify-actions{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px}
+.auth-card[hidden]{display:none!important}
