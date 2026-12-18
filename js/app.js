@@ -747,6 +747,7 @@
   }
 
   function enterMessenger() {
+    state.sessionLocked = false;
     $("#messenger").classList.remove("mobile-chat-open");
     $("#setup-panel").hidden = true;
     $("#messenger").hidden = false;
@@ -992,10 +993,14 @@
         const me = await api("/v1/auth/me");
         state.user = me.user;
         showSessionUnlockView();
-      } catch {
-        sessionStorage.removeItem("pc_access_token");
-        state.token = "";
-        state.user = null;
+      } catch (error) {
+        if (error.message === "انتهت الجلسة. سجّل الدخول من جديد.") {
+          sessionStorage.removeItem("pc_access_token");
+          state.token = "";
+          state.user = null;
+        } else {
+          status("تعذر استعادة الجلسة الآن. تحقق من اتصال الخادم ثم حاول مرة أخرى.", true);
+        }
       }
     }
   }
