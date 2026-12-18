@@ -47,3 +47,24 @@
 .admin-user-row small,.admin-report-row small,.admin-audit-row small{display:block;color:var(--muted);font-size:11px}
 .admin-actions{display:flex;flex-wrap:wrap;gap:7px}.admin-actions button{padding:7px 10px;font-size:12px}.admin-report-row{align-items:flex-start}
 @media(max-width:760px){.admin-panel{border-radius:0}.admin-user-row,.admin-report-row,.admin-audit-row{align-items:flex-start;flex-direction:column}.admin-search{flex-direction:column}.chat-tools{gap:4px}.chat-tools .quiet-button{font-size:10px;padding:7px}}
+
+
+/* Simplified WhatsApp-style authentication flow */
+.auth-shell{max-width:520px}
+.auth-shell .setup-heading{margin-bottom:22px}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:5px;margin:0 0 16px;border-radius:14px;background:var(--surface-alt)}
+.auth-tab{border:0;border-radius:10px;padding:11px 12px;background:transparent;color:var(--muted);font:inherit;font-weight:800;cursor:pointer}
+.auth-tab.active{background:var(--surface);color:var(--primary);box-shadow:0 2px 9px rgba(0,0,0,.07)}
+.auth-grid{display:block;margin-top:0}
+.auth-card{padding:22px;border:1px solid var(--border);border-radius:18px;background:var(--background)}
+.auth-card h2{margin-bottom:16px}
+.auth-card .primary-button{width:100%;margin-top:20px;border:0}
+.auth-switch-note{text-align:center;margin:17px 0 0;color:var(--muted);font-size:13px}
+.text-button{border:0;background:none;color:var(--primary);font:inherit;font-weight:800;cursor:pointer;padding:3px}
+.connection-settings{margin-top:18px;padding:13px 15px;border:1px solid var(--border);border-radius:13px;background:var(--surface-alt)}
+.connection-settings summary{font-weight:700;cursor:pointer;color:var(--text)}
+.connection-settings>p{font-size:12px;color:var(--muted);margin:9px 0}
+.connection-settings label{display:block;margin:12px 0 6px;font-weight:700;font-size:13px}
+.connection-settings input{width:100%;min-width:0;padding:12px;border:1px solid var(--border);border-radius:11px;background:var(--background);color:var(--text);font:inherit}
+.connection-settings .api-row{margin-top:8px}
+@media(max-width:760px){.auth-shell{border-radius:0;min-height:calc(100dvh - 66px);padding:26px 20px}.auth-card{padding:19px}.connection-settings .api-row{flex-direction:column}}
