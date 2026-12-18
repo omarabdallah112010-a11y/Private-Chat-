@@ -59,7 +59,28 @@ jobs:
       - name: Validate JavaScript syntax
         run: |
           node --check worker/src/index.js
-          node --check js/app.js
+          node --check script.js
+          find js scripts -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Validate messenger DOM selectors
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          html = Path("app.html").read_text(encoding="utf-8")
+          js = Path("js/app.js").read_text(encoding="utf-8")
+          ids = re.findall(r'\\bid="([^"]+)"', html)
+          duplicates = sorted({item for item in ids if ids.count(item) > 1})
+          if duplicates:
+              raise SystemExit(f"Duplicate app element IDs: {duplicates}")
+          known = set(ids)
+          selectors = set(re.findall(r'\\$\\("#([A-Za-z0-9_-]+)"\\)', js))
+          missing = sorted(selectors - known)
+          if missing:
+              raise SystemExit(f"Missing app DOM elements: {missing}")
+          print(f"Validated {len(selectors)} app DOM selectors")
+          PY
 
       - name: Validate all D1 migrations with SQLite
         run: |
