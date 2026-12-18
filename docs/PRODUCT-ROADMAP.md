@@ -2,7 +2,7 @@
 
 ## Current implementation status
 
-The repository contains a responsive website, a browser-based messenger client in `app.html`, a Cloudflare Worker API in `worker/src/index.js`, six D1 migrations, and a Capacitor Android wrapper.
+The repository contains a responsive website, a browser-based messenger client in `app.html`, a Cloudflare Worker API in `worker/src/index.js`, seven D1 migrations, and a Capacitor Android wrapper.
 
 The GitHub Actions workflow has successfully built an installable **debug APK**. This confirms the Android packaging pipeline, not production readiness. The API and D1 database have not been deployed to a live Cloudflare environment in this repository, and the client still requires a deployed Worker URL.
 
@@ -22,7 +22,7 @@ The GitHub Actions workflow has successfully built an installable **debug APK**.
 ### 1. Live service deployment
 - Create Cloudflare D1 and replace the database ID placeholder.
 - Configure strong Worker secrets and the production origin allow-list.
-- Apply all six migrations to the remote database.
+- Apply all seven migrations to the remote database.
 - Deploy the Worker and configure its HTTPS URL in the app.
 - Run live API integration tests using test accounts only.
 
