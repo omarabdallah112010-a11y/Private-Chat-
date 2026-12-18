@@ -384,7 +384,12 @@
       const strong = document.createElement("strong");
       strong.textContent = title;
       const small = document.createElement("small");
-      small.textContent = item.type === "group" ? "مجموعة · " + item.memberCount + " أعضاء" : "محادثة فردية";
+      const description = item.type === "group"
+        ? "مجموعة · " + item.memberCount + " أعضاء"
+        : "محادثة فردية";
+      small.textContent = item.lastMessageAt
+        ? description + " · " + parseServerDate(item.lastMessageAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })
+        : description;
       copy.append(strong, small);
       button.append(avatar, copy);
       button.addEventListener("click", () => openConversation(item));
