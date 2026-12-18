@@ -4,5 +4,16 @@
   "webDir": "www",
   "android": {
     "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorUpdater": {
+      "appId": "com.privatechat.app",
+      "defaultChannel": "production",
+      "autoUpdate": "atBackground",
+      "appReadyTimeout": 20000,
+      "autoDeleteFailed": true,
+      "autoDeletePrevious": false,
+      "periodCheckDelay": 600
+    }
   }
 }
