@@ -963,7 +963,7 @@
     $("#active-chat").hidden = true;
     $("#chat-empty").hidden = false;
     $("#setup-panel").hidden = false;
-    showAuthView("login");
+    showAuthView("register");
     $("#logout-button").hidden = true;
     $("#account-label").textContent = "";
     status("تم تسجيل الخروج.");
