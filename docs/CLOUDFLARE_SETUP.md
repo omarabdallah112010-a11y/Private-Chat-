@@ -51,3 +51,23 @@ The workflow validates the IDs and secret, applies D1 migrations, deploys `priva
 ## Important
 
 A successful deployment run only means the Worker and migrations deployed. It does not by itself prove that the messaging service is production-ready or independently security-reviewed. Test the deployed API and app before inviting users.
+
+
+## Optional: direct ChatGPT connection through Cloudflare MCP
+
+Cloudflare operates an official remote MCP server at:
+
+`https://mcp.cloudflare.com/mcp`
+
+This is Cloudflare's hosted integration; you do **not** need to build or host a separate MCP server for Cloudflare.
+
+**ChatGPT availability limitation:** OpenAI's current Help Center says custom MCP server connections in ChatGPT are available on Business and Enterprise/Edu workspaces, through ChatGPT on the web. They are not available on a Free account or from the ChatGPT mobile app. Therefore this option cannot currently connect this project's Cloudflare account to the user's present ChatGPT Free account.
+
+If an eligible, authorized workspace is available in the future:
+1. Open ChatGPT on the web and go to **Plugins**.
+2. Choose **Add custom MCP server**.
+3. Use the server URL above.
+4. Complete Cloudflare's OAuth authorization and grant only the account/product permissions needed for this project.
+5. Review the available tools and permissions before enabling or using write actions.
+
+Do not paste Cloudflare passwords, API tokens, or OAuth secrets into a ChatGPT message. For the current account, use the GitHub Actions deployment workflow in sections 1–5 instead.
