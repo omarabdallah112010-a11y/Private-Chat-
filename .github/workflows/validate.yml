@@ -1,0 +1,90 @@
+name: Validate Private Chat
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app.html'
+      - 'index.html'
+      - 'css/**'
+      - 'js/**'
+      - 'worker/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'capacitor.config.json'
+      - '.github/workflows/validate.yml'
+  pull_request:
+    paths:
+      - 'app.html'
+      - 'index.html'
+      - 'css/**'
+      - 'js/**'
+      - 'worker/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'capacitor.config.json'
+      - '.github/workflows/validate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Syntax, web build, and D1 migration smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check js/app.js
+          node --check js/theme.js
+          node --check worker/src/index.js
+          node --check scripts/prepare-web.mjs
+
+      - name: Build web assets
+        run: npm run build:web
+
+      - name: Smoke-test all D1 migrations against SQLite
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          database = sqlite3.connect(':memory:')
+          database.execute('PRAGMA foreign_keys = ON')
+          migrations = sorted(Path('worker/migrations').glob('*.sql'))
+          if len(migrations) != 7:
+              raise SystemExit(f'Expected 7 migrations, found {len(migrations)}')
+          for migration in migrations:
+              database.executescript(migration.read_text(encoding='utf-8'))
+              print(f'Applied {migration.name}')
+          tables = {
+              row[0] for row in database.execute(
+                  "SELECT name FROM sqlite_master WHERE type='table'"
+              )
+          }
+          required = {
+              'users', 'user_sessions', 'conversations', 'conversation_members',
+              'encrypted_messages', 'email_verifications', 'api_rate_limits',
+              'ai_daily_usage', 'user_identity_keys', 'conversation_key_envelopes',
+              'user_roles', 'admin_audit_logs'
+          }
+          missing = sorted(required - tables)
+          if missing:
+              raise SystemExit('Missing tables: ' + ', '.join(missing))
+          print('All migrations passed; required tables are present.')
+          PY
+
+      - name: Confirm native web bundle exists
+        run: test -s www/index.html && test -s www/js/live-updates.bundle.js
