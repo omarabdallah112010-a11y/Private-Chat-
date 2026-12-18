@@ -127,3 +127,15 @@
 .dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:18px}
 .dialog-actions .primary-button{border:0}
 @media(max-width:760px){.app-dialog{border-radius:18px}.dialog-card{padding:18px}}
+
+
+/* Accessible single-panel authentication flow */
+.auth-tabs{display:flex;gap:8px;max-width:560px;margin:0 auto 18px;padding:5px;border:1px solid var(--border);border-radius:14px;background:var(--surface-alt)}
+.auth-tab{flex:1;min-height:44px;padding:9px 12px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-weight:800;cursor:pointer}
+.auth-tab.active{background:var(--surface);color:var(--primary);box-shadow:0 2px 9px rgba(0,0,0,.06)}
+.auth-grid{grid-template-columns:minmax(0,1fr);max-width:560px;margin-inline:auto}
+.auth-card[hidden],.auth-tabs[hidden],.auth-tab[hidden]{display:none!important}
+.auth-card{min-width:0}
+.auth-switch-note{margin-top:14px;text-align:center;color:var(--muted);font-size:13px}
+.text-button{border:0;background:transparent;color:var(--primary);font:inherit;font-weight:800;cursor:pointer}
+@media(max-width:560px){.auth-tabs{margin-bottom:14px}.auth-card{padding:17px}.setup-panel{padding:18px}}
