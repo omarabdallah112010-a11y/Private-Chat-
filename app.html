@@ -84,13 +84,13 @@
 
       <details class="connection-settings">
         <summary>إعداد الاتصال بالخادم</summary>
-        <p>يُطلب إعداد عنوان الخادم عند استخدام التطبيق لأول مرة فقط.</p>
+        <p>عنوان الخادم مضبوط تلقائيًا. لا تحتاج إلى كتابة أي عنوان أو تغييره.</p>
         <label for="api-url">عنوان الخادم (Worker URL)</label>
         <div class="api-row">
-          <input id="api-url" type="url" inputmode="url" placeholder="https://your-worker.workers.dev" autocomplete="url">
+          <input id="api-url" type="url" inputmode="url" placeholder="يتم ضبطه تلقائيًا" autocomplete="url" readonly>
           <button id="save-api" class="primary-button" type="button">حفظ الاتصال</button>
         </div>
-        <p id="connection-status" class="status-line" role="status">لم يتم إعداد الخادم بعد.</p>
+        <p id="connection-status" class="status-line" role="status">عنوان الخادم مضبوط تلقائيًا بواسطة التطبيق.</p>
       </details>
 
       <p class="security-note">مفتاح التشفير الخاص يُحفظ على هذا الجهاز داخل تخزين محلي مشفّر بكلمة مرور حسابك. لا تحذف بيانات المتصفح قبل إعداد وسيلة استرداد للمفتاح. النسخ الاحتياطي ونقل المفاتيح بين الأجهزة غير متاحين بعد.</p>
