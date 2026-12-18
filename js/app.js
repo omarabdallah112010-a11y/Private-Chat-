@@ -845,5 +845,9 @@
     }
   }
 
-  document.addEventListener("DOMContentLoaded", initialize);
+  document.addEventListener("DOMContentLoaded", () => {
+    initialize()
+      .then(() => window.dispatchEvent(new Event("privatechat:ready")))
+      .catch((error) => console.error("Private Chat initialization failed:", error));
+  });
 })();
