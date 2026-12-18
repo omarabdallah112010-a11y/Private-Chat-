@@ -1101,10 +1101,18 @@ export default {
           databaseReachable = false;
         }
       }
-      const ready = databaseConfigured && databaseReachable && authenticationConfigured && emailConfigured;
+      // Core API readiness must not depend on the optional email provider.
+      // Existing-account login and messaging can work without email verification.
+      const ready = databaseConfigured && databaseReachable && authenticationConfigured;
       return json({
         ok: ready,
-        checks: { databaseConfigured, databaseReachable, authenticationConfigured, emailConfigured }
+        checks: {
+          databaseConfigured,
+          databaseReachable,
+          authenticationConfigured,
+          emailConfigured,
+          emailVerificationAvailable: emailConfigured
+        }
       }, ready ? 200 : 503, headers);
     }
     if (request.headers.get("Origin") && !headers["access-control-allow-origin"]) {
