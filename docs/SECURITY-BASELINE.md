@@ -23,13 +23,13 @@ This is an initial implementation, not an independently reviewed end-to-end encr
 
 ## Deployment requirements
 
-- Create the Cloudflare D1 database and replace the placeholder ID in `worker/wrangler.toml`.
+- Verify the configured Cloudflare D1 database ID and ensure the database is reachable.
 - Apply migrations `0001` through `0007` in order.
 - Set `AUTH_JWT_SECRET` as a high-entropy Worker secret (at least 32 characters).
 - Set `ADMIN_USER_ID` only after creating the intended administrator account; it must be that account's database UUID.
 - Store optional AI provider keys only as Worker secrets.
 - Set `ALLOWED_ORIGINS` to exact production origins.
-- Deploy the Worker and configure the HTTPS API URL in the client.
+- Deploy the Worker API to the fixed HTTPS URL already configured in the client.
 
 Never commit secrets, account UUIDs, keystores, or passwords. Do not send them in chat.
 
