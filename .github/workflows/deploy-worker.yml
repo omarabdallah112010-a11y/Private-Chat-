@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || '2f30fec208458accbe7ddd0224259e5d' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          token="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          token="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]' | sed -E 's/^[Bb][Ee][Aa][Rr][Ee][Rr]//')"
           if [ -z "$token" ]; then
             echo "CLOUDFLARE_API_TOKEN is missing."
             exit 1
@@ -42,7 +42,7 @@ jobs:
 
       - name: Validate deployment settings and configure D1 ID
         env:
-          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID || '50ee09b6-9e8e-4836-9396-38e174ed0ac7' }}
           AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
         run: |
           python3 - <<'PY'
