@@ -16,7 +16,7 @@
     pollTimer: null,
     pollTick: 0,
     pollBusy: false,
-    lastMessagesSignature: ""
+    lastMessagesSignature: null
   };
   let pendingRegistration = null;
 
@@ -352,10 +352,10 @@
   async function renderMessages() {
     if (!state.active) return;
     const host = $("#message-list");
-    host.replaceChildren();
     let key;
     try { key = await getConversationKey(state.active); }
     catch (error) {
+      host.replaceChildren();
       const note = document.createElement("p");
       note.className = "empty-state";
       note.textContent = error.message;
@@ -416,7 +416,8 @@
   async function openConversation(conversation) {
     state.active = conversation;
     state.conversationKey = null;
-    state.lastMessagesSignature = "";
+    state.lastMessagesSignature = null;
+    $("#message-list").replaceChildren();
     $("#messenger").classList.add("mobile-chat-open");
     $("#chat-empty").hidden = true;
     $("#active-chat").hidden = false;
@@ -723,7 +724,7 @@
   function backToConversationList() {
     state.active = null;
     state.conversationKey = null;
-    state.lastMessagesSignature = "";
+    state.lastMessagesSignature = null;
     $("#messenger").classList.remove("mobile-chat-open");
     $("#active-chat").hidden = true;
     $("#chat-empty").hidden = false;
