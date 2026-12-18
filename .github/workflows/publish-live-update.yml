@@ -1,0 +1,53 @@
+name: Publish Private Chat Live Update
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'app.html'
+      - 'css/**'
+      - 'js/**'
+      - 'pages/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'capacitor.config.json'
+      - '.github/workflows/publish-live-update.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-chat-live-update-production
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: Build and publish OTA bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build native web bundle
+        run: npm run build:web
+
+      - name: Publish to Capgo production
+        if: ${{ secrets.CAPGO_TOKEN != '' }}
+        env:
+          CAPGO_TOKEN: ${{ secrets.CAPGO_TOKEN }}
+        run: npx @capgo/cli@latest bundle upload --channel production -a "$CAPGO_TOKEN"
+
+      - name: Explain missing Capgo setup
+        if: ${{ secrets.CAPGO_TOKEN == '' }}
+        run: |
+          echo "::warning::OTA bundle was built but not published. Add the CAPGO_TOKEN repository secret after creating the Private Chat app and production channel in Capgo."
