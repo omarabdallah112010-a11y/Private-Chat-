@@ -750,7 +750,7 @@ async function handleListMessages(request, env, conversationId) {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
-      "ORDER BY created_at DESC LIMIT ?"
+      "ORDER BY created_at DESC, id DESC LIMIT ?"
     ).bind(conversationId, limit).all();
   }
   const messages = (result.results || []).reverse();
