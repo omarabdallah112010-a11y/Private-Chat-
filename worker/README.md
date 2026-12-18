@@ -37,7 +37,7 @@ The message table stores ciphertext, nonce, and crypto version only. The server 
    - Optional provider secrets: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
 5. Set ALLOWED_ORIGINS to the exact production website origin. The checked-in configuration allows the GitHub Pages origin and Capacitor Android's `https://localhost` origin.
 6. Deploy with npm run deploy:worker.
-7. Open app.html, enter the deployed HTTPS Worker URL, and save the connection.
+7. Open app.html. The production Worker URL is built into the app; users do not need to enter a server address.
 
 Never commit API keys, JWT secrets, or the admin account UUID to public source files. Do not send secrets in chat.
 
