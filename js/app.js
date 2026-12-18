@@ -993,7 +993,7 @@
     $("#auth-register-tab").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-register").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
-    showAuthView("login");
+    showAuthView("register");
     $("#logout-button").addEventListener("click", () => logout());
     $("#chat-back").addEventListener("click", backToConversationList);
     $("#new-direct").addEventListener("click", () => {
