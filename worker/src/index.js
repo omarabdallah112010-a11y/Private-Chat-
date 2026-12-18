@@ -216,7 +216,8 @@ async function handleRegister(request, env) {
   )));
   const passwordDigest = await passwordHash(password, passwordSalt);
   try {
-    await sendEmailVerification(env, email, code);
+    // Persist the pending code before sending it so a delivered code can never
+    // arrive without a matching verification record in D1.
     await env.DB.prepare(
       "INSERT INTO email_verifications (email, username, password_hash, password_salt, code_hash, code_salt, expires_at, attempts) " +
       "VALUES (?, ?, ?, ?, ?, ?, datetime('now', '+10 minutes'), 0) " +
@@ -224,10 +225,16 @@ async function handleRegister(request, env) {
       "password_salt = excluded.password_salt, code_hash = excluded.code_hash, code_salt = excluded.code_salt, " +
       "expires_at = excluded.expires_at, attempts = 0, created_at = CURRENT_TIMESTAMP"
     ).bind(email, username, passwordDigest, base64UrlEncode(passwordSalt), codeHash, codeSalt).run();
-    return json({ ok: true, verificationRequired: true, email, message: "تم إرسال كود التحقق إلى بريدك الإلكتروني." }, 200);
-  } catch (error) {
-    return json({ error: error.message === "EMAIL_NOT_CONFIGURED" ? "EMAIL_NOT_CONFIGURED" : "EMAIL_DELIVERY_FAILED" }, 503);
+  } catch {
+    return json({ error: "REGISTRATION_FAILED" }, 503);
   }
+  try {
+    await sendEmailVerification(env, email, code);
+  } catch {
+    // Keep the pending record briefly; the user can request a fresh code.
+    return json({ error: "EMAIL_DELIVERY_FAILED" }, 503);
+  }
+  return json({ ok: true, verificationRequired: true, email, message: "تم إرسال كود التحقق إلى بريدك الإلكتروني." }, 200);
 }
 
 async function handleVerifyEmail(request, env) {
@@ -611,13 +618,22 @@ async function handleCreateDirect(request, env) {
     "AND (SELECT COUNT(*) FROM conversation_members m WHERE m.conversation_id = c.id AND m.left_at IS NULL) = 2 LIMIT 1"
   ).bind(identity.userId, target.id).first();
   if (existing) return json({ ok: true, conversationId: existing.id, existing: true });
-  const conversationId = crypto.randomUUID();
-  await env.DB.prepare(
-    "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'direct', ?, NULL)"
-  ).bind(conversationId, identity.userId).run();
-  await env.DB.prepare(
-    "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner'), (?, ?, 'member')"
-  ).bind(conversationId, identity.userId, conversationId, target.id).run();
+  // Deterministic pair ID prevents duplicate direct chats during concurrent requests.
+  const pair = [identity.userId, target.id].sort().join(":");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("PrivateChat direct v1:" + pair)));
+  const hex = Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
+  const conversationId = hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'direct', ?, NULL)"
+    ).bind(conversationId, identity.userId),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
+    ).bind(conversationId, identity.userId),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
+    ).bind(conversationId, target.id)
+  ]);
   await writeSecurityEvent(env, identity.userId, "direct_conversation_created");
   return json({ ok: true, conversationId, existing: false, peer: { privateId: target.private_id, username: target.username } }, 201);
 }
@@ -639,18 +655,22 @@ async function handleCreateGroup(request, env) {
   ).bind(...privateIds).all();
   if ((found.results || []).length !== privateIds.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
   const conversationId = crypto.randomUUID();
-  await env.DB.prepare(
-    "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'group', ?, ?)"
-  ).bind(conversationId, identity.userId, title).run();
-  await env.DB.prepare(
-    "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner')"
-  ).bind(conversationId, identity.userId).run();
+  const groupStatements = [
+    env.DB.prepare(
+      "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'group', ?, ?)"
+    ).bind(conversationId, identity.userId, title),
+    env.DB.prepare(
+      "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'owner')"
+    ).bind(conversationId, identity.userId)
+  ];
   for (const member of found.results) {
     if (member.id === identity.userId) continue;
-    await env.DB.prepare(
+    groupStatements.push(env.DB.prepare(
       "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
-    ).bind(conversationId, member.id).run();
+    ).bind(conversationId, member.id));
   }
+  // Create the group and all memberships atomically; no half-created groups.
+  await env.DB.batch(groupStatements);
   const count = await env.DB.prepare(
     "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
   ).bind(conversationId).first();
@@ -716,14 +736,15 @@ async function handleListMessages(request, env, conversationId) {
   if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
   const url = new URL(request.url);
-  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
+  const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "50", 10);
+  const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 50;
   const before = url.searchParams.get("before");
   let result;
   if (before && before.length <= 40) {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
-      "ORDER BY created_at DESC LIMIT ?"
+      "ORDER BY created_at DESC, id DESC LIMIT ?"
     ).bind(conversationId, before, limit).all();
   } else {
     result = await env.DB.prepare(
