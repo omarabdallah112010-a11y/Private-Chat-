@@ -79,7 +79,12 @@ jobs:
               raise SystemExit("AUTH_JWT_SECRET must contain at least 32 characters.")
           config = Path("worker/wrangler.toml")
           source = config.read_text(encoding="utf-8")
-          updated, count = re.subn(r'(?m)^database_id\s*=\s*"[^"]+", f'database_id = "{database_id}"', source, count=1)
+          lines = source.splitlines()
+          matches = [i for i, line in enumerate(lines) if line.strip().startswith("database_id =")]
+          if len(matches) != 1:
+              raise SystemExit("Could not find exactly one D1 database_id setting in worker/wrangler.toml.")
+          lines[matches[0]] = f'database_id = "{database_id}"'
+          config.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
           if count != 1:
               raise SystemExit("Could not find exactly one D1 database_id in worker/wrangler.toml.")
           config.write_text(updated, encoding="utf-8")
