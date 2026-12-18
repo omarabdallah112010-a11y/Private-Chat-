@@ -75,7 +75,7 @@ jobs:
           if duplicates:
               raise SystemExit(f"Duplicate app element IDs: {duplicates}")
           known = set(ids)
-          selectors = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\\)', js))
+          selectors = set(re.findall(r'\$\("#([A-Za-z0-9_-]+)"\)', js))
           missing = sorted(selectors - known)
           if missing:
               raise SystemExit(f"Missing app DOM elements: {missing}")
