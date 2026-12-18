@@ -25,7 +25,7 @@
 
   <main class="app-container">
     <section id="setup-panel" class="setup-panel auth-shell">
-      <div class="setup-heading">
+      <div class="setup-heading auth-brand-heading">
         <span class="tag">Private Chat</span>
         <h1 id="auth-title">مرحبًا بعودتك</h1>
         <p id="auth-subtitle">سجّل الدخول للمتابعة إلى محادثاتك.</p>
@@ -48,21 +48,30 @@
         </form>
 
         <form id="register-form" class="auth-card" aria-labelledby="auth-register-tab" hidden>
-          <h2>إنشاء حساب جديد</h2>
+          <div class="auth-card-heading">
+            <span class="auth-step">الخطوة 1 من 2</span>
+            <h2>بيانات الحساب</h2>
+            <p>أدخل بياناتك الأساسية لإنشاء حسابك.</p>
+          </div>
           <label for="register-username">اسم المستخدم</label>
           <input id="register-username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_ء-ي]+" autocomplete="username" placeholder="مثال: Omar123">
+          <p class="field-hint">سيظهر هذا الاسم للآخرين داخل المحادثات.</p>
           <label for="register-email">البريد الإلكتروني</label>
           <input id="register-email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com">
-          <p class="field-hint">هنرسل كود تحقق على البريد ده. استخدم بريدًا تقدر تفتحه.</p>
-          <label for="register-password">كلمة المرور (12 حرفًا على الأقل)</label>
-          <input id="register-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="أنشئ كلمة مرور قوية">
-          <button class="primary-button" type="submit">إرسال كود التحقق</button>
+          <p class="field-hint">سنرسل كود تحقق إلى هذا البريد للتأكد من ملكيته.</p>
+          <label for="register-password">كلمة المرور</label>
+          <input id="register-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="اختر كلمة مرور قوية">
+          <p class="field-hint">12 حرفًا على الأقل. استخدم كلمة مرور لا تشاركها مع أحد.</p>
+          <button class="primary-button" type="submit">متابعة وإرسال كود التحقق</button>
           <p class="auth-switch-note">لديك حساب بالفعل؟ <button id="switch-to-login" type="button" class="text-button">تسجيل الدخول</button></p>
         </form>
 
         <form id="email-verify-form" class="auth-card" hidden>
-          <h2>تأكيد البريد الإلكتروني</h2>
-          <p id="verify-email-caption" class="field-hint">أرسلنا كود تحقق إلى بريدك الإلكتروني.</p>
+          <div class="auth-card-heading">
+            <span class="auth-step">الخطوة 2 من 2</span>
+            <h2>تأكيد البريد الإلكتروني</h2>
+            <p id="verify-email-caption" class="field-hint">أرسلنا كود تحقق إلى بريدك الإلكتروني.</p>
+          </div>
           <label for="email-verification-code">كود التحقق</label>
           <input id="email-verification-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="اكتب الكود المكوّن من 6 أرقام">
           <button class="primary-button" type="submit">تأكيد البريد وإنشاء الحساب</button>
