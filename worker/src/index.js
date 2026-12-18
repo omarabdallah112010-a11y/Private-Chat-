@@ -576,24 +576,28 @@ async function handleListConversations(request, env) {
     "SELECT c.id, c.conversation_type AS type, c.title, c.created_at AS createdAt, " +
     "c.updated_at AS updatedAt, " +
     "(SELECT COUNT(*) FROM conversation_members m WHERE m.conversation_id = c.id AND m.left_at IS NULL) AS memberCount, " +
-    "(SELECT MAX(msg.created_at) FROM encrypted_messages msg WHERE msg.conversation_id = c.id AND msg.deleted_at IS NULL) AS lastMessageAt " +
+    "(SELECT MAX(msg.created_at) FROM encrypted_messages msg WHERE msg.conversation_id = c.id AND msg.deleted_at IS NULL) AS lastMessageAt, " +
+    "(SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END FROM conversation_members pm " +
+    "JOIN users u ON u.id = pm.user_id WHERE pm.conversation_id = c.id AND pm.user_id <> ? " +
+    "AND pm.left_at IS NULL LIMIT 1) AS peerPrivateId, " +
+    "(SELECT u.username FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
+    "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerUsername " +
     "FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id " +
     "WHERE mine.user_id = ? AND mine.left_at IS NULL " +
     "ORDER BY COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
-  ).bind(identity.userId).all();
-  const items = [];
-  for (const row of result.results || []) {
-    if (row.type === "direct") {
-      const peer = await env.DB.prepare(
-        "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username FROM conversation_members m " +
-        "JOIN users u ON u.id = m.user_id WHERE m.conversation_id = ? AND m.user_id <> ? " +
-        "AND m.left_at IS NULL LIMIT 1"
-      ).bind(env.ADMIN_USER_ID || "", row.id, identity.userId).first();
-      row.peer = peer || null;
+  ).bind(env.ADMIN_USER_ID || "", identity.userId, identity.userId, identity.userId).all();
+  const conversations = (result.results || []).map(row => {
+    const item = { ...row };
+    if (item.type === "direct") {
+      item.peer = item.peerPrivateId
+        ? { privateId: item.peerPrivateId, username: item.peerUsername }
+        : null;
     }
-    items.push(row);
-  }
-  return json({ ok: true, conversations: items });
+    delete item.peerPrivateId;
+    delete item.peerUsername;
+    return item;
+  });
+  return json({ ok: true, conversations });
 }
 
 async function handleSendMessage(request, env, conversationId) {
