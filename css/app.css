@@ -99,3 +99,17 @@
  .auth-tabs{margin-top:20px}
  .auth-card{border-radius:16px}
 }
+
+
+/* Mobile navigation follows a conversation-list -> full-screen chat flow. */
+.chat-back{display:none;flex:0 0 auto;font-size:24px;line-height:1;padding:6px 12px}
+@media(max-width:760px){
+  .messenger{display:block;height:calc(100dvh - 66px);min-height:0;overflow:hidden}
+  .conversation-sidebar{height:100%;width:100%;border-left:0}
+  .chat-panel{display:none;height:100%;min-height:0}
+  .messenger.mobile-chat-open .conversation-sidebar{display:none}
+  .messenger.mobile-chat-open .chat-panel{display:flex}
+  .chat-back{display:inline-flex;align-items:center;justify-content:center}
+  .chat-header>div{flex:1;min-width:0}
+  .chat-header h2,.chat-header small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
