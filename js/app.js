@@ -3,7 +3,7 @@
 
   const $ = (selector) => document.querySelector(selector);
   const state = {
-    api: localStorage.getItem("pc_api_url") || "https://private-chat-api.omar-abdallah112010.workers.dev",
+    api: "https://private-chat-api.omar-abdallah112010.workers.dev",
     token: sessionStorage.getItem("pc_access_token") || "",
     user: null,
     sessionLocked: false,
@@ -977,6 +977,9 @@
 
   async function initialize() {
     $("#api-url").value = state.api;
+    $("#api-url").readOnly = true;
+    $("#save-api").hidden = true;
+    $("#connection-status").textContent = "عنوان الخادم مضبوط تلقائيًا بواسطة التطبيق.";
     $("#save-api").addEventListener("click", async () => {
       const value = $("#api-url").value.trim().replace(/\/+$/, "");
       if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(value)) {
