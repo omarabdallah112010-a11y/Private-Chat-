@@ -431,60 +431,93 @@
     catch (error) { status(error.message, true); }
   }
 
-  async function createDirect() {
-    const privateId = prompt("اكتب Private ID المكوّن من 10 أرقام، أو 0 للتواصل مع الأدمن:");
-    if (!privateId) return;
-    const data = await api("/v1/conversations/direct", {
-      method: "POST", body: JSON.stringify({ privateId: privateId.trim() })
-    });
-    await refreshConversations();
-    const item = state.conversations.find((conversation) => conversation.id === data.conversationId);
-    if (item) await openConversation(item);
-    status(data.existing ? "المحادثة موجودة بالفعل." : "تم إنشاء المحادثة.");
+  function openDialog(id) {
+    const dialog = $(id);
+    if (dialog?.showModal) dialog.showModal();
   }
 
-  async function createGroup() {
-    const title = prompt("اسم المجموعة (حتى 60 حرفًا):");
-    if (!title?.trim()) return;
-    const rawIds = prompt("اكتب Private IDs للأعضاء مفصولة بفواصل، بحد أقصى 49 عضوًا:");
-    if (!rawIds) return;
-    const memberPrivateIds = [...new Set(rawIds.split(",").map((id) => id.trim()).filter(Boolean))];
-    if (!memberPrivateIds.length || memberPrivateIds.some((id) => !/^\d{10}$/.test(id))) {
-      throw new Error("تأكد من كتابة Private IDs صحيحة من 10 أرقام.");
-    }
-    const created = await api("/v1/conversations/group", {
-      method: "POST", body: JSON.stringify({ title: title.trim(), memberPrivateIds })
-    });
-    const rawGroupKey = crypto.getRandomValues(new Uint8Array(32));
-    const groupKey = await crypto.subtle.importKey("raw", rawGroupKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-    await vaultPut("conversationKeys", created.conversationId, groupKey);
+  function closeDialog(id) {
+    const dialog = $(id);
+    if (dialog?.open) dialog.close();
+  }
 
-    for (const recipientPrivateId of memberPrivateIds) {
-      const recipient = await api("/v1/users/" + encodeURIComponent(recipientPrivateId) + "/key");
-      const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
-      const wrappingKey = await deriveAesKey(
-        ephemeral.privateKey,
-        recipient.publicKey,
-        created.conversationId + ":" + recipientPrivateId,
-        "PrivateChat group envelope v1"
-      );
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, rawGroupKey);
-      const ephemeralPublicKey = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
-      const envelope = encodeJson({
-        ephemeralPublicKey,
-        iv: b64(iv),
-        ciphertext: b64(new Uint8Array(ciphertext))
+  async function createDirect(event) {
+    event.preventDefault();
+    const privateId = $("#new-chat-private-id").value.trim();
+    if (!/^(?:\d{10}|0)$/.test(privateId)) throw new Error("اكتب Private ID صحيحًا من 10 أرقام أو 0 للأدمن.");
+    const submit = $("#new-chat-form button[type=submit]");
+    submit.disabled = true;
+    try {
+      const data = await api("/v1/conversations/direct", {
+        method: "POST", body: JSON.stringify({ privateId })
       });
-      await api("/v1/conversations/" + encodeURIComponent(created.conversationId) + "/key-envelope", {
-        method: "POST",
-        body: JSON.stringify({ recipientPrivateId, envelope, keyVersion: 1 })
-      });
+      closeDialog("#new-chat-dialog");
+      $("#new-chat-form").reset();
+      await refreshConversations();
+      const item = state.conversations.find((conversation) => conversation.id === data.conversationId);
+      if (item) await openConversation(item);
+      status(data.existing ? "المحادثة موجودة بالفعل." : "تم إنشاء المحادثة.");
+    } finally {
+      submit.disabled = false;
     }
-    await refreshConversations();
-    const item = state.conversations.find((conversation) => conversation.id === created.conversationId);
-    if (item) await openConversation(item);
-    status("تم إنشاء المجموعة وتوزيع مفاتيحها المشفّرة.");
+  }
+
+  async function createGroup(event) {
+    event.preventDefault();
+    const title = $("#new-group-title").value.trim();
+    const rawIds = $("#new-group-members").value;
+    const memberPrivateIds = [...new Set(rawIds.split(/[،,\n]/).map((id) => id.trim()).filter(Boolean))]
+      .filter((id) => id !== state.user.privateId);
+    if (!title || title.length > 60 || !memberPrivateIds.length ||
+        memberPrivateIds.length > 49 || memberPrivateIds.some((id) => !/^\d{10}$/.test(id))) {
+      throw new Error("راجع اسم المجموعة ومعرّفات الأعضاء؛ أضف من 1 إلى 49 معرّفًا صحيحًا.");
+    }
+    const submit = $("#new-group-form button[type=submit]");
+    submit.disabled = true;
+    try {
+      // Validate every recipient key before creating the group, avoiding groups
+      // that cannot be opened because a member has not initialized encryption.
+      const recipients = await Promise.all(memberPrivateIds.map(async (privateId) => ({
+        privateId,
+        data: await api("/v1/users/" + encodeURIComponent(privateId) + "/key")
+      })));
+      const created = await api("/v1/conversations/group", {
+        method: "POST", body: JSON.stringify({ title, memberPrivateIds })
+      });
+      const rawGroupKey = crypto.getRandomValues(new Uint8Array(32));
+      const groupKey = await crypto.subtle.importKey("raw", rawGroupKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+      await vaultPut("conversationKeys", created.conversationId, groupKey);
+
+      for (const { privateId, data: recipient } of recipients) {
+        const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+        const wrappingKey = await deriveAesKey(
+          ephemeral.privateKey,
+          recipient.publicKey,
+          created.conversationId + ":" + privateId,
+          "PrivateChat group envelope v1"
+        );
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, rawGroupKey);
+        const ephemeralPublicKey = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
+        const envelope = encodeJson({
+          ephemeralPublicKey,
+          iv: b64(iv),
+          ciphertext: b64(new Uint8Array(ciphertext))
+        });
+        await api("/v1/conversations/" + encodeURIComponent(created.conversationId) + "/key-envelope", {
+          method: "POST",
+          body: JSON.stringify({ recipientPrivateId: privateId, envelope, keyVersion: 1 })
+        });
+      }
+      closeDialog("#new-group-dialog");
+      $("#new-group-form").reset();
+      await refreshConversations();
+      const item = state.conversations.find((conversation) => conversation.id === created.conversationId);
+      if (item) await openConversation(item);
+      status("تم إنشاء المجموعة وتوزيع مفاتيحها المشفّرة.");
+    } finally {
+      submit.disabled = false;
+    }
   }
 
   async function sendMessage(event) {
@@ -861,8 +894,24 @@
     showAuthView("login");
     $("#logout-button").addEventListener("click", () => logout());
     $("#chat-back").addEventListener("click", backToConversationList);
-    $("#new-direct").addEventListener("click", () => createDirect().catch((error) => status(error.message, true)));
-    $("#new-group").addEventListener("click", () => createGroup().catch((error) => status(error.message, true)));
+    $("#new-direct").addEventListener("click", () => {
+      $("#new-chat-private-id").value = "";
+      openDialog("#new-chat-dialog");
+      $("#new-chat-private-id").focus();
+    });
+    $("#new-group").addEventListener("click", () => {
+      $("#new-group-form").reset();
+      openDialog("#new-group-dialog");
+      $("#new-group-title").focus();
+    });
+    $("#new-chat-form").addEventListener("submit", (event) => createDirect(event).catch((error) => status(error.message, true)));
+    $("#new-group-form").addEventListener("submit", (event) => createGroup(event).catch((error) => status(error.message, true)));
+    for (const id of ["#close-new-chat", "#cancel-new-chat"]) {
+      $(id).addEventListener("click", () => closeDialog("#new-chat-dialog"));
+    }
+    for (const id of ["#close-new-group", "#cancel-new-group"]) {
+      $(id).addEventListener("click", () => closeDialog("#new-group-dialog"));
+    }
     $("#conversation-search").addEventListener("input", renderConversations);
     $("#send-form").addEventListener("submit", (event) => sendMessage(event).catch((error) => status(error.message, true)));
     $("#refresh-messages").addEventListener("click", () => renderMessages().catch((error) => status(error.message, true)));
