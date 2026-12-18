@@ -641,12 +641,14 @@ async function handleCreateDirect(request, env) {
 async function handleCreateGroup(request, env) {
   const identity = await requireIdentity(request, env);
   let body;
-  try { body = await readJsonBody(request, 12000); }
+  try { body = await readJsonBody(request, 64000); }
   catch (error) { return json({ error: error.message }, 400); }
   const title = typeof body.title === "string" ? body.title.trim() : "";
   const privateIds = Array.isArray(body.memberPrivateIds) ? [...new Set(body.memberPrivateIds)] : [];
+  const suppliedId = typeof body.conversationId === "string" ? body.conversationId : "";
   if (!title || title.length > 60 || privateIds.length < 1 || privateIds.length > 49 ||
-      privateIds.some(id => typeof id !== "string" || !/^\d{10}$/.test(id))) {
+      privateIds.some(id => typeof id !== "string" || !/^\d{10}$/.test(id)) ||
+      (suppliedId && !/^[0-9a-f-]{36}$/i.test(suppliedId))) {
     return json({ error: "INVALID_GROUP_DATA" }, 400);
   }
   const placeholders = privateIds.map(() => "?").join(",");
@@ -654,7 +656,29 @@ async function handleCreateGroup(request, env) {
     "SELECT id, private_id FROM users WHERE disabled_at IS NULL AND private_id IN (" + placeholders + ")"
   ).bind(...privateIds).all();
   if ((found.results || []).length !== privateIds.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
-  const conversationId = crypto.randomUUID();
+
+  const conversationId = suppliedId || crypto.randomUUID();
+  const memberIdByPrivateId = new Map((found.results || []).map(member => [member.private_id, member.id]));
+  const envelopes = body.envelopes === undefined ? null : body.envelopes;
+  const envelopeByPrivateId = new Map();
+  if (envelopes !== null) {
+    if (!Array.isArray(envelopes) || envelopes.length !== privateIds.length) {
+      return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+    }
+    for (const item of envelopes) {
+      if (!item || typeof item.recipientPrivateId !== "string" ||
+          !memberIdByPrivateId.has(item.recipientPrivateId) ||
+          envelopeByPrivateId.has(item.recipientPrivateId) ||
+          typeof item.envelope !== "string" ||
+          !/^[A-Za-z0-9_-]{40,4096}$/.test(item.envelope) ||
+          Number(item.keyVersion || 1) !== 1) {
+        return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+      }
+      envelopeByPrivateId.set(item.recipientPrivateId, item.envelope);
+    }
+    if (envelopeByPrivateId.size !== privateIds.length) return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+  }
+
   const groupStatements = [
     env.DB.prepare(
       "INSERT INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'group', ?, ?)"
@@ -669,7 +693,15 @@ async function handleCreateGroup(request, env) {
       "INSERT INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
     ).bind(conversationId, member.id));
   }
-  // Create the group and all memberships atomically; no half-created groups.
+  if (envelopes) {
+    for (const [privateId, envelope] of envelopeByPrivateId) {
+      groupStatements.push(env.DB.prepare(
+        "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
+        "VALUES (?, ?, ?, ?, 1)"
+      ).bind(conversationId, memberIdByPrivateId.get(privateId), identity.userId, envelope));
+    }
+  }
+  // The group, memberships, and all member key envelopes commit together.
   await env.DB.batch(groupStatements);
   const count = await env.DB.prepare(
     "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
