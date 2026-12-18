@@ -12,7 +12,11 @@
     active: null,
     conversationKey: null,
     statusTimer: null,
-    adminRole: null
+    adminRole: null,
+    pollTimer: null,
+    pollTick: 0,
+    pollBusy: false,
+    lastMessagesSignature: ""
   };
   let pendingRegistration = null;
 
@@ -272,11 +276,39 @@
   async function refreshConversations() {
     const data = await api("/v1/conversations");
     state.conversations = data.conversations || [];
-    renderConversations();
     if (state.active) {
       const latest = state.conversations.find((item) => item.id === state.active.id);
       if (latest) state.active = latest;
     }
+    renderConversations();
+  }
+
+  function startMessagePolling() {
+    stopMessagePolling();
+    state.pollTick = 0;
+    state.pollTimer = setInterval(async () => {
+      if (!state.token || !state.user || document.visibilityState !== "visible" ||
+          $("#messenger").hidden || state.pollBusy) return;
+      state.pollBusy = true;
+      try {
+        state.pollTick += 1;
+        if (state.active) await renderMessages();
+        if (state.pollTick % 4 === 0) await refreshConversations();
+      } catch (error) {
+        if (error.message === "انتهت الجلسة. سجّل الدخول من جديد.") {
+          status(error.message, true);
+          stopMessagePolling();
+        }
+      } finally {
+        state.pollBusy = false;
+      }
+    }, 15000);
+  }
+
+  function stopMessagePolling() {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = null;
+    state.pollBusy = false;
   }
 
   function renderConversations() {
@@ -331,7 +363,21 @@
       return;
     }
     const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
-    const decodedMessages = await Promise.all((data.messages || []).map(async (message) => {
+    const messages = data.messages || [];
+    const signature = messages.map((message) => message.id + ":" + message.createdAt).join("|");
+    if (signature === state.lastMessagesSignature) return;
+    const shouldScroll = !state.lastMessagesSignature ||
+      host.scrollHeight - host.scrollTop - host.clientHeight < 100;
+    host.replaceChildren();
+    if (!messages.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد رسائل بعد. ابدأ المحادثة برسالة.";
+      host.append(empty);
+      state.lastMessagesSignature = signature;
+      return;
+    }
+    const decodedMessages = await Promise.all(messages.map(async (message) => {
       let text;
       try { text = await decryptMessage(message, key); }
       catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
@@ -363,12 +409,15 @@
       }
       host.append(bubble);
     }
-    host.scrollTop = host.scrollHeight;
+    state.lastMessagesSignature = signature;
+    if (shouldScroll) host.scrollTop = host.scrollHeight;
   }
 
   async function openConversation(conversation) {
     state.active = conversation;
     state.conversationKey = null;
+    state.lastMessagesSignature = "";
+    $("#messenger").classList.add("mobile-chat-open");
     $("#chat-empty").hidden = true;
     $("#active-chat").hidden = false;
     $("#chat-title").textContent = conversation.type === "direct"
@@ -460,6 +509,7 @@
 
   async function showBlocks() {
     const data = await api("/v1/blocks");
+    $("#messenger").classList.remove("mobile-chat-open");
     renderBlockList($("#blocked-by-me"), data.blockedByMe || [], true);
     renderBlockList($("#blocked-me"), data.blockedMe || [], false);
     $("#messenger").hidden = true;
@@ -524,6 +574,7 @@
 
   async function openAdminPanel() {
     if (!state.adminRole) return;
+    $("#messenger").classList.remove("mobile-chat-open");
     $("#messenger").hidden = true;
     $("#blocks-panel").hidden = true;
     $("#admin-panel").hidden = false;
@@ -666,6 +717,17 @@
     $("#blocks-panel").hidden = true;
     $("#logout-button").hidden = false;
     $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
+    startMessagePolling();
+  }
+
+  function backToConversationList() {
+    state.active = null;
+    state.conversationKey = null;
+    state.lastMessagesSignature = "";
+    $("#messenger").classList.remove("mobile-chat-open");
+    $("#active-chat").hidden = true;
+    $("#chat-empty").hidden = false;
+    renderConversations();
   }
 
   async function finishAuthentication(data, password) {
@@ -739,6 +801,7 @@
 
   async function logout() {
     try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
+    stopMessagePolling();
     state.token = "";
     state.user = null;
     state.identityPrivateKey = null;
@@ -796,6 +859,7 @@
     $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
     showAuthView("login");
     $("#logout-button").addEventListener("click", () => logout());
+    $("#chat-back").addEventListener("click", backToConversationList);
     $("#new-direct").addEventListener("click", () => createDirect().catch((error) => status(error.message, true)));
     $("#new-group").addEventListener("click", () => createGroup().catch((error) => status(error.message, true)));
     $("#conversation-search").addEventListener("input", renderConversations);
