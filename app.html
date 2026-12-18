@@ -140,7 +140,7 @@
       <form id="new-chat-form" class="dialog-card">
         <div class="dialog-heading"><h2>محادثة جديدة</h2><button id="close-new-chat" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
         <label for="new-chat-private-id">Private ID</label>
-        <input id="new-chat-private-id" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" required placeholder="اكتب معرّف الحساب المكوّن من 10 أرقام">
+        <input id="new-chat-private-id" inputmode="numeric" maxlength="10" pattern="(?:[0-9]{10}|0)" required placeholder="اكتب معرّف الحساب أو 0 للأدمن">
         <p class="field-hint">اكتب معرّف الشخص لفتح محادثة مباشرة معه.</p>
         <div class="dialog-actions"><button id="cancel-new-chat" class="quiet-button" type="button">إلغاء</button><button class="primary-button" type="submit">فتح المحادثة</button></div>
       </form>
