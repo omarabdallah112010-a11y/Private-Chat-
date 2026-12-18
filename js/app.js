@@ -91,6 +91,7 @@
         GROUP_KEY_NOT_AVAILABLE: "مفتاح تشفير المجموعة غير متاح لهذا الحساب.",
         GROUP_KEY_PERMISSION_DENIED: "ليس لديك صلاحية توزيع مفتاح هذه المجموعة.",
         GROUP_MEMBER_NOT_FOUND: "أحد أعضاء المجموعة غير موجود أو ليس عضوًا فيها.",
+        GROUP_MEMBER_KEY_NOT_SET: "أحد الأعضاء لم يفتح التطبيق بعد لإعداد مفتاح التشفير الخاص به.",
         INVALID_GROUP_DATA: "بيانات المجموعة غير صحيحة.",
         INVALID_PRIVATE_ID: "معرّف Private ID غير صحيح.",
         CANNOT_MESSAGE_SELF: "لا يمكنك بدء محادثة مع حسابك.",
@@ -495,10 +496,11 @@
     try {
       // Validate every recipient key before creating the group, avoiding groups
       // that cannot be opened because a member has not initialized encryption.
-      const recipients = await Promise.all(memberPrivateIds.map(async (privateId) => ({
-        privateId,
-        data: await api("/v1/users/" + encodeURIComponent(privateId) + "/key")
-      })));
+      const keyResponse = await api("/v1/users/keys?ids=" + encodeURIComponent(memberPrivateIds.join(",")));
+      const recipients = keyResponse.keys || [];
+      if (recipients.length !== memberPrivateIds.length) {
+        throw new Error("تعذر تجهيز مفاتيح جميع أعضاء المجموعة.");
+      }
       const created = await api("/v1/conversations/group", {
         method: "POST", body: JSON.stringify({ title, memberPrivateIds })
       });
@@ -506,7 +508,9 @@
       const groupKey = await crypto.subtle.importKey("raw", rawGroupKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
       await vaultPut("conversationKeys", created.conversationId, groupKey);
 
-      for (const { privateId, data: recipient } of recipients) {
+      const envelopes = [];
+      for (const recipient of recipients) {
+        const privateId = recipient.privateId;
         const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
         const wrappingKey = await deriveAesKey(
           ephemeral.privateKey,
@@ -517,16 +521,20 @@
         const iv = crypto.getRandomValues(new Uint8Array(12));
         const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, rawGroupKey);
         const ephemeralPublicKey = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
-        const envelope = encodeJson({
-          ephemeralPublicKey,
-          iv: b64(iv),
-          ciphertext: b64(new Uint8Array(ciphertext))
-        });
-        await api("/v1/conversations/" + encodeURIComponent(created.conversationId) + "/key-envelope", {
-          method: "POST",
-          body: JSON.stringify({ recipientPrivateId: privateId, envelope, keyVersion: 1 })
+        envelopes.push({
+          recipientPrivateId: privateId,
+          envelope: encodeJson({
+            ephemeralPublicKey,
+            iv: b64(iv),
+            ciphertext: b64(new Uint8Array(ciphertext))
+          }),
+          keyVersion: 1
         });
       }
+      await api("/v1/conversations/" + encodeURIComponent(created.conversationId) + "/key-envelopes", {
+        method: "POST",
+        body: JSON.stringify({ envelopes })
+      });
       closeDialog("#new-group-dialog");
       $("#new-group-form").reset();
       await refreshConversations();
