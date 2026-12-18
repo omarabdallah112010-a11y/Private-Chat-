@@ -50,11 +50,26 @@
         <form id="register-form" class="auth-card" aria-labelledby="auth-register-tab" hidden>
           <h2>إنشاء حساب جديد</h2>
           <label for="register-username">اسم المستخدم</label>
-          <input id="register-username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_ء-ي]+" autocomplete="username" placeholder="اختر اسم مستخدم">
+          <input id="register-username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_ء-ي]+" autocomplete="username" placeholder="مثال: Omar123">
+          <label for="register-email">البريد الإلكتروني</label>
+          <input id="register-email" type="email" required maxlength="254" autocomplete="email" placeholder="name@example.com">
+          <p class="field-hint">هنرسل كود تحقق على البريد ده. استخدم بريدًا تقدر تفتحه.</p>
           <label for="register-password">كلمة المرور (12 حرفًا على الأقل)</label>
           <input id="register-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="أنشئ كلمة مرور قوية">
-          <button class="primary-button" type="submit">إنشاء الحساب</button>
+          <button class="primary-button" type="submit">إرسال كود التحقق</button>
           <p class="auth-switch-note">لديك حساب بالفعل؟ <button id="switch-to-login" type="button" class="text-button">تسجيل الدخول</button></p>
+        </form>
+
+        <form id="email-verify-form" class="auth-card" hidden>
+          <h2>تأكيد البريد الإلكتروني</h2>
+          <p id="verify-email-caption" class="field-hint">أرسلنا كود تحقق إلى بريدك الإلكتروني.</p>
+          <label for="email-verification-code">كود التحقق</label>
+          <input id="email-verification-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="اكتب الكود المكوّن من 6 أرقام">
+          <button class="primary-button" type="submit">تأكيد البريد وإنشاء الحساب</button>
+          <div class="verify-actions">
+            <button id="resend-verification" type="button" class="text-button">إعادة إرسال الكود</button>
+            <button id="edit-registration" type="button" class="text-button">تعديل البيانات</button>
+          </div>
         </form>
       </div>
 
