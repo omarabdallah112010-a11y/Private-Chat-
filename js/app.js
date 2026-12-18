@@ -533,7 +533,11 @@
       const rawGroupKey = crypto.getRandomValues(new Uint8Array(32));
       const groupKey = await crypto.subtle.importKey("raw", rawGroupKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
       const envelopes = [];
-      for (const recipient of recipients) {
+      const envelopeRecipients = [
+        ...recipients,
+        { privateId: state.user.privateId, publicKey: state.identityPublicJwk }
+      ];
+      for (const recipient of envelopeRecipients) {
         const privateId = recipient.privateId;
         const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
         const wrappingKey = await deriveAesKey(
