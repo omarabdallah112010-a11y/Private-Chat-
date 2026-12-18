@@ -26,84 +26,74 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check deployment secrets
-        id: preflight
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
-        run: |
-          if [ -n "$CF_TOKEN" ] && [ ${#JWT_SECRET} -ge 32 ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-            echo "Required deployment secrets are present."
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Worker deployment skipped: add CLOUDFLARE_API_TOKEN and AUTH_JWT_SECRET (32+ characters) as repository Actions secrets."
-          fi
-
       - name: Set up Node.js
-        if: steps.preflight.outputs.configured == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Normalize Cloudflare API token
-        if: steps.preflight.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           token="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]' | sed -E 's/^[Bb][Ee][Aa][Rr][Ee][Rr]//')"
-          test -n "$token" || { echo "CLOUDFLARE_API_TOKEN is empty."; exit 1; }
+          if [ -z "$token" ]; then
+            echo "CLOUDFLARE_API_TOKEN is missing."
+            exit 1
+          fi
           echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
 
       - name: Install dependencies
-        if: steps.preflight.outputs.configured == 'true'
         run: npm install --no-audit --no-fund
 
       - name: Validate deployment settings and configure D1 ID
-        if: steps.preflight.outputs.configured == 'true'
         env:
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID || '50ee09b6-9e8e-4836-9396-38e174ed0ac7' }}
           AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
         run: |
           python3 - <<'PY'
-          import os, re
+          import os
+          import re
           from pathlib import Path
+
           account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
           database_id = os.environ.get("CLOUDFLARE_D1_DATABASE_ID", "").strip()
           jwt_secret = os.environ.get("AUTH_JWT_SECRET", "")
+
           if not re.fullmatch(r"[a-fA-F0-9]{32}", account_id):
-              raise SystemExit("CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal ID.")
+              raise SystemExit("CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal Cloudflare Account ID.")
           if not re.fullmatch(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}", database_id):
-              raise SystemExit("CLOUDFLARE_D1_DATABASE_ID must be a valid D1 UUID.")
+              raise SystemExit("CLOUDFLARE_D1_DATABASE_ID must be the real D1 database UUID.")
           if len(jwt_secret) < 32:
-              raise SystemExit("AUTH_JWT_SECRET must contain at least 32 characters.")
+              raise SystemExit("AUTH_JWT_SECRET must be configured as a GitHub Actions secret with at least 32 characters.")
+          if not os.environ.get("CLOUDFLARE_API_TOKEN"):
+              raise SystemExit("CLOUDFLARE_API_TOKEN must be configured as a GitHub Actions secret.")
+
           config = Path("worker/wrangler.toml")
           source = config.read_text(encoding="utf-8")
-          lines = source.splitlines()
-          matches = [i for i, line in enumerate(lines) if line.strip().startswith("database_id =")]
-          if len(matches) != 1:
+          updated, count = re.subn(
+              r'(?m)^database_id\s*=\s*"[^"]+"$',
+              f'database_id = "{database_id}"',
+              source,
+              count=1,
+          )
+          if count != 1:
               raise SystemExit("Could not find exactly one D1 database_id setting in worker/wrangler.toml.")
-          lines[matches[0]] = f'database_id = "{database_id}"'
-          config.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          print("Deployment settings validated.")
+          config.write_text(updated, encoding="utf-8")
+          print("Deployment settings validated; D1 ID configured for this workflow run.")
           PY
 
       - name: Apply remote D1 migrations
-        if: steps.preflight.outputs.configured == 'true'
         run: npm run db:migrate:remote
 
       - name: Deploy Worker
-        if: steps.preflight.outputs.configured == 'true'
         run: npm run deploy:worker
 
       - name: Configure authentication secret
-        if: steps.preflight.outputs.configured == 'true'
         env:
           AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
         run: printf '%s' "$AUTH_JWT_SECRET" | npx wrangler secret put AUTH_JWT_SECRET --config worker/wrangler.toml
 
       - name: Configure email verification (when provided)
-        if: steps.preflight.outputs.configured == 'true'
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_FROM: ${{ vars.EMAIL_FROM }}
@@ -111,9 +101,23 @@ jobs:
           if [ -n "$RESEND_API_KEY" ] && [ -n "$EMAIL_FROM" ]; then
             printf '%s' "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY --config worker/wrangler.toml
             printf '%s' "$EMAIL_FROM" | npx wrangler secret put EMAIL_FROM --config worker/wrangler.toml
-            echo "Email verification configured."
+            echo "Email verification provider configured."
           else
-            echo "::warning::Email verification is unavailable. Add RESEND_API_KEY as a secret and EMAIL_FROM as a repository variable."
+            echo "Email verification is not configured; registration will remain unavailable until RESEND_API_KEY and EMAIL_FROM are added."
+          fi
+
+      - name: Configure primary administrator (when provided)
+        env:
+          ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
+        run: |
+          if [ -n "$ADMIN_USER_ID" ]; then
+            if ! printf '%s' "$ADMIN_USER_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+              echo "ADMIN_USER_ID must be the database users.id UUID of the intended admin account."
+              exit 1
+            fi
+            printf '%s' "$ADMIN_USER_ID" | npx wrangler secret put ADMIN_USER_ID --config worker/wrangler.toml
+          else
+            echo "ADMIN_USER_ID is not set yet; deploy will have no primary admin until this secret is added and the workflow is run again."
           fi
 
 
@@ -138,119 +142,3 @@ jobs:
           if not checks.get("emailVerificationAvailable"):
               print("WARNING: email verification is not configured; new registrations cannot complete.")
           PY
-
-      - name: Configure primary administrator (when provided)
-        if: steps.preflight.outputs.configured == 'true'
-        env:
-          ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
-        run: |
-          if [ -n "$ADMIN_USER_ID" ]; then
-            printf '%s' "$ADMIN_USER_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' || {
-              echo "ADMIN_USER_ID must be the intended admin users.id UUID."; exit 1;
-            }
-            printf '%s' "$ADMIN_USER_ID" | npx wrangler secret put ADMIN_USER_ID --config worker/wrangler.toml
-          else
-            echo "::warning::No primary admin is configured; admin-only features will remain unavailable."
-          fi
-
-      - name: Verify deployed Worker health and readiness
-        if: steps.preflight.outputs.configured == 'true'
-        run: |
-          set -e
-          BASE="https://private-chat-api.omar-abdallah112010.workers.dev"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/health" -o /tmp/health.json
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/ready" -o /tmp/ready.json
-          python3 - <<'PY'
-          import json
-          health = json.load(open("/tmp/health.json"))
-          ready = json.load(open("/tmp/ready.json"))
-          if health.get("ok") is not True or health.get("service") != "Private Chat API":
-              raise SystemExit("Worker health check failed.")
-          if ready.get("ok") is not True:
-              raise SystemExit("Worker is deployed but not ready; inspect database/authentication checks.")
-          checks = ready.get("checks", {})
-          print("Worker health: PASS")
-          print("Database: PASS" if checks.get("databaseReachable") else "Database: FAIL")
-          print("Authentication: PASS" if checks.get("authenticationConfigured") else "Authentication: FAIL")
-          if not checks.get("emailVerificationAvailable"):
-              print("WARNING: Email verification is not configured; new registrations cannot complete.")
-          PY
-
-      - name: Explain skipped deployment
-        if: steps.preflight.outputs.configured != 'true'
-        run: echo "No deployment was attempted. Existing Worker was left unchanged."
-, f'database_id = "{database_id}"', source, count=1)
-          if count != 1:
-              raise SystemExit("Could not find exactly one D1 database_id in worker/wrangler.toml.")
-          config.write_text(updated, encoding="utf-8")
-          print("Deployment settings validated.")
-          PY
-
-      - name: Apply remote D1 migrations
-        if: steps.preflight.outputs.configured == 'true'
-        run: npm run db:migrate:remote
-
-      - name: Deploy Worker
-        if: steps.preflight.outputs.configured == 'true'
-        run: npm run deploy:worker
-
-      - name: Configure authentication secret
-        if: steps.preflight.outputs.configured == 'true'
-        env:
-          AUTH_JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
-        run: printf '%s' "$AUTH_JWT_SECRET" | npx wrangler secret put AUTH_JWT_SECRET --config worker/wrangler.toml
-
-      - name: Configure email verification (when provided)
-        if: steps.preflight.outputs.configured == 'true'
-        env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
-        run: |
-          if [ -n "$RESEND_API_KEY" ] && [ -n "$EMAIL_FROM" ]; then
-            printf '%s' "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY --config worker/wrangler.toml
-            printf '%s' "$EMAIL_FROM" | npx wrangler secret put EMAIL_FROM --config worker/wrangler.toml
-            echo "Email verification configured."
-          else
-            echo "::warning::Email verification is unavailable. Add RESEND_API_KEY as a secret and EMAIL_FROM as a repository variable."
-          fi
-
-      - name: Configure primary administrator (when provided)
-        if: steps.preflight.outputs.configured == 'true'
-        env:
-          ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
-        run: |
-          if [ -n "$ADMIN_USER_ID" ]; then
-            printf '%s' "$ADMIN_USER_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' || {
-              echo "ADMIN_USER_ID must be the intended admin users.id UUID."; exit 1;
-            }
-            printf '%s' "$ADMIN_USER_ID" | npx wrangler secret put ADMIN_USER_ID --config worker/wrangler.toml
-          else
-            echo "::warning::No primary admin is configured; admin-only features will remain unavailable."
-          fi
-
-      - name: Verify deployed Worker health and readiness
-        if: steps.preflight.outputs.configured == 'true'
-        run: |
-          set -e
-          BASE="https://private-chat-api.omar-abdallah112010.workers.dev"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/health" -o /tmp/health.json
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/ready" -o /tmp/ready.json
-          python3 - <<'PY'
-          import json
-          health = json.load(open("/tmp/health.json"))
-          ready = json.load(open("/tmp/ready.json"))
-          if health.get("ok") is not True or health.get("service") != "Private Chat API":
-              raise SystemExit("Worker health check failed.")
-          if ready.get("ok") is not True:
-              raise SystemExit("Worker is deployed but not ready; inspect database/authentication checks.")
-          checks = ready.get("checks", {})
-          print("Worker health: PASS")
-          print("Database: PASS" if checks.get("databaseReachable") else "Database: FAIL")
-          print("Authentication: PASS" if checks.get("authenticationConfigured") else "Authentication: FAIL")
-          if not checks.get("emailVerificationAvailable"):
-              print("WARNING: Email verification is not configured; new registrations cannot complete.")
-          PY
-
-      - name: Explain skipped deployment
-        if: steps.preflight.outputs.configured != 'true'
-        run: echo "No deployment was attempted. Existing Worker was left unchanged."
