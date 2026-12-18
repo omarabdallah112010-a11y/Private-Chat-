@@ -1,10 +1,14 @@
 # Private Chat Android APK
 
-## Current build
+## Build architecture
 
-The project uses Capacitor 8 to package the messenger interface from `app.html` into an Android WebView. The preparation script copies the app assets into `www` and makes the messenger the Android launch page. The release workflow is configured to produce both a signed APK for direct installation and a signed AAB for Google Play, subject to a successful release run.
+The project uses Capacitor 8 to package the messenger interface from `app.html` into an Android WebView. The preparation script copies the app assets into `www` and makes the messenger the Android launch page.
 
-GitHub Actions has successfully completed the **Build installable debug APK** job. The output is a debug-signed APK for preview and testing. It is not a production-signed release.
+The Android package includes Capgo's Capacitor updater. Compatible web-layer changes are delivered as live updates; native Android changes still require a signed APK.
+
+## Automatic live updates
+
+See [AUTOMATIC-UPDATES.md](AUTOMATIC-UPDATES.md) for Capgo account setup, the required GitHub secret, deployment workflow, and update limitations.
 
 ## Download the latest debug APK
 
@@ -28,14 +32,8 @@ cd android
 ./gradlew assembleDebug
 ```
 
-## Before public release
+## Native release policy
 
-- Deploy and configure the Cloudflare Worker and D1 database.
-- Configure the production API URL and test account flows against the live service.
-- Test installation, app lifecycle, navigation, keyboard behavior, and supported Android versions.
-- Create a protected Android release signing key outside GitHub source files.
-- Configure signing through protected CI secrets or a secure release environment.
-- Build and verify a signed release APK and Android App Bundle (AAB), targeting API 36 or newer; do not distribute the debug APK as the public release.
-- Complete privacy, security, and cryptographic reviews.
+A signed APK is built only for an explicit tagged/manual release. Ordinary source pushes build a debug artifact and publish a Capgo live update when the Capgo token is configured; they do not publish a new signed APK each time.
 
-The app package ID is `com.privatechat.app`. A successful APK build proves packaging only; it does not prove that the backend is deployed or that the messaging system is ready for real private communications.
+The app package ID is `com.privatechat.app`. Keep the existing release signing key and application ID unchanged when producing future updates.
