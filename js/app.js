@@ -666,6 +666,20 @@
     status("تم تسجيل الدخول بنجاح. احتفظ بكلمة مرورك ومفتاح جهازك.");
   }
 
+  function showAuthView(view) {
+    const loginView = view !== "register";
+    $("#login-form").hidden = !loginView;
+    $("#register-form").hidden = loginView;
+    $("#auth-login-tab").classList.toggle("active", loginView);
+    $("#auth-register-tab").classList.toggle("active", !loginView);
+    $("#auth-login-tab").setAttribute("aria-selected", String(loginView));
+    $("#auth-register-tab").setAttribute("aria-selected", String(!loginView));
+    $("#auth-title").textContent = loginView ? "مرحبًا بعودتك" : "انضم إلى Private Chat";
+    $("#auth-subtitle").textContent = loginView
+      ? "سجّل الدخول للمتابعة إلى محادثاتك."
+      : "أنشئ حسابك باسم مستخدم وكلمة مرور، دون رقم هاتف.";
+  }
+
   async function register(event) {
     event.preventDefault();
     const username = $("#register-username").value.trim();
@@ -702,6 +716,7 @@
     $("#active-chat").hidden = true;
     $("#chat-empty").hidden = false;
     $("#setup-panel").hidden = false;
+    showAuthView("login");
     $("#logout-button").hidden = true;
     $("#account-label").textContent = "";
     status("تم تسجيل الخروج.");
@@ -727,6 +742,11 @@
 
     $("#login-form").addEventListener("submit", (event) => login(event).catch((error) => status(error.message, true)));
     $("#register-form").addEventListener("submit", (event) => register(event).catch((error) => status(error.message, true)));
+    $("#auth-login-tab").addEventListener("click", () => showAuthView("login"));
+    $("#auth-register-tab").addEventListener("click", () => showAuthView("register"));
+    $("#switch-to-register").addEventListener("click", () => showAuthView("register"));
+    $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
+    showAuthView("login");
     $("#logout-button").addEventListener("click", () => logout());
     $("#new-direct").addEventListener("click", () => createDirect().catch((error) => status(error.message, true)));
     $("#new-group").addEventListener("click", () => createGroup().catch((error) => status(error.message, true)));
