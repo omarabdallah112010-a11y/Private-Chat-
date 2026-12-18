@@ -20,7 +20,7 @@ Copy the database UUID returned by Wrangler into `worker/wrangler.toml`, replaci
 npm run db:migrate:remote
 ```
 
-The command applies the six SQL migrations in `worker/migrations/`. Confirm the command completes successfully before deploying.
+The command applies the seven SQL migrations in `worker/migrations/`. Confirm the command completes successfully before deploying.
 
 ## 3. Configure Worker secrets
 
@@ -67,7 +67,7 @@ Wrangler prints the deployed HTTPS Worker URL. Open these endpoints:
 
 ## 6. Connect the app
 
-Open the deployed GitHub Pages site, go to `app.html`, enter the Worker HTTPS URL, and save the connection. The Worker CORS allow-list includes the GitHub Pages origin and Capacitor's `https://localhost` origin for the Android WebView.
+Open the deployed GitHub Pages site and go to `app.html`. The Worker URL is configured in the app source; users do not enter it. The Worker CORS allow-list includes the GitHub Pages origin and Capacitor's `https://localhost` origin for the Android WebView.
 
 ## 7. Verify with test accounts
 
