@@ -14,9 +14,14 @@ function json(data, status = 200, headers = {}) {
 
 function allowedOrigin(request, env) {
   const origin = request.headers.get("Origin") || "";
-  const allowed = (env.ALLOWED_ORIGINS || "https://omarabdallah112010-a11y.github.io")
-    .split(",").map(value => value.trim()).filter(Boolean);
-  return allowed.includes(origin) ? origin : "";
+  // Always retain the official GitHub Pages origin even when deployment
+  // variables are overridden in the Cloudflare dashboard.
+  const configured = typeof env.ALLOWED_ORIGINS === "string" ? env.ALLOWED_ORIGINS : "";
+  const allowed = new Set([
+    "https://omarabdallah112010-a11y.github.io",
+    ...configured.split(",").map(value => value.trim()).filter(Boolean)
+  ]);
+  return allowed.has(origin) ? origin : "";
 }
 
 function corsHeaders(request, env) {
