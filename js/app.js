@@ -370,6 +370,56 @@
     return decoder.decode(plain);
   }
 
+  async function encryptForAdmin(plainText) {
+    const admin = await api("/v1/users/0/key");
+    const adminPublicKey = await crypto.subtle.importKey(
+      "jwk", admin.publicKey, { name: "ECDH", namedCurve: "P-256" }, false, []
+    );
+    const ephemeral = await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
+    );
+    const shared = await crypto.subtle.deriveBits(
+      { name: "ECDH", public: adminPublicKey }, ephemeral.privateKey, 256
+    );
+    const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("PrivateChat admin archive v1") },
+      material, { name: "AES-GCM", length: 256 }, false, ["encrypt"]
+    );
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: nonce }, key, encoder.encode(plainText)
+    );
+    return {
+      adminCiphertext: b64(new Uint8Array(ciphertext)),
+      adminNonce: b64(nonce),
+      adminSalt: b64(salt),
+      adminEphemeralPublicKey: await crypto.subtle.exportKey("jwk", ephemeral.publicKey)
+    };
+  }
+
+  async function decryptAdminMessage(message) {
+    if (!state.identityPrivateKey) throw new Error("مفتاح الإدارة غير متاح على هذا الجهاز.");
+    const ephemeralJwk = typeof message.adminEphemeralPublicKey === "string"
+      ? JSON.parse(message.adminEphemeralPublicKey) : message.adminEphemeralPublicKey;
+    const ephemeralPublicKey = await crypto.subtle.importKey(
+      "jwk", ephemeralJwk, { name: "ECDH", namedCurve: "P-256" }, false, []
+    );
+    const shared = await crypto.subtle.deriveBits(
+      { name: "ECDH", public: ephemeralPublicKey }, state.identityPrivateKey, 256
+    );
+    const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: unb64(message.adminSalt), info: encoder.encode("PrivateChat admin archive v1") },
+      material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
+    );
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(message.adminNonce) }, key, unb64(message.adminCiphertext)
+    );
+    return decoder.decode(plain);
+  }
+
   async function refreshConversations() {
     const data = await api("/v1/conversations");
     state.conversations = data.conversations || [];
@@ -684,8 +734,9 @@
     try {
       const key = await getConversationKey(state.active);
       const payload = await encryptMessage(text, key);
+      const adminCopy = await encryptForAdmin(text);
       await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
-        method: "POST", body: JSON.stringify(payload)
+        method: "POST", body: JSON.stringify({ ...payload, ...adminCopy })
       });
       input.value = "";
       await renderMessages();
@@ -771,6 +822,7 @@
     if (state.adminRole === "admin") {
       $("#admin-audit-section").hidden = false;
       await loadAdminAudit();
+      await loadAdminConversations();
     } else {
       $("#admin-audit-section").hidden = true;
     }
@@ -843,6 +895,69 @@
       empty.textContent = "لا توجد نتائج.";
       host.append(empty);
     }
+  }
+
+  async function loadAdminConversations() {
+    const data = await api("/v1/admin/conversations");
+    const host = $("#admin-conversations");
+    host.replaceChildren();
+    for (const conversation of data.conversations || []) {
+      const row = document.createElement("article");
+      row.className = "admin-user-row";
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = conversation.title || (conversation.type === "group" ? "مجموعة" : "محادثة فردية");
+      const meta = document.createElement("small");
+      meta.textContent = (conversation.participants || "مستخدمون") + " · " + conversation.messageCount + " رسالة متاحة";
+      info.append(title, meta);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "quiet-button";
+      button.textContent = "عرض الرسائل";
+      button.addEventListener("click", () => openAdminConversation(conversation.id).catch(error => status(error.message, true)));
+      row.append(info, button);
+      host.append(row);
+    }
+    if (!(data.conversations || []).length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد رسائل جديدة متاحة في الأرشيف بعد.";
+      host.append(empty);
+    }
+  }
+
+  async function openAdminConversation(conversationId) {
+    const reason = prompt("اكتب سبب الاطلاع الإداري على هذه المحادثة (سيُسجّل في سجل الإدارة):", "مراجعة أمنية");
+    if (!reason || reason.trim().length < 5) return;
+    const data = await api("/v1/admin/conversations/" + encodeURIComponent(conversationId) + "/messages", {
+      method: "POST", body: JSON.stringify({ reason: reason.trim() })
+    });
+    const host = $("#admin-conversation-messages");
+    host.replaceChildren();
+    host.hidden = false;
+    const heading = document.createElement("h3");
+    heading.textContent = "محتوى المحادثة";
+    host.append(heading);
+    for (const message of data.messages || []) {
+      const bubble = document.createElement("article");
+      bubble.className = "admin-archive-message";
+      const sender = document.createElement("strong");
+      sender.textContent = message.senderUsername + " · " + message.senderPrivateId;
+      const content = document.createElement("p");
+      try { content.textContent = await decryptAdminMessage(message); }
+      catch { content.textContent = "تعذر فك تشفير الرسالة بهذا المفتاح الإداري."; }
+      const meta = document.createElement("small");
+      meta.textContent = parseServerDate(message.createdAt).toLocaleString("ar-EG");
+      bubble.append(sender, content, meta);
+      host.append(bubble);
+    }
+    if (!(data.messages || []).length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد رسائل قابلة للعرض في هذه المحادثة.";
+      host.append(empty);
+    }
+    status("تم تسجيل عملية الاطلاع في سجل الإدارة.");
   }
 
   async function loadAdminReports() {
