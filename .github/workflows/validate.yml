@@ -64,8 +64,8 @@ jobs:
           database = sqlite3.connect(':memory:')
           database.execute('PRAGMA foreign_keys = ON')
           migrations = sorted(Path('worker/migrations').glob('*.sql'))
-          if len(migrations) != 7:
-              raise SystemExit(f'Expected 7 migrations, found {len(migrations)}')
+          if len(migrations) != 8:
+              raise SystemExit(f'Expected 8 migrations, found {len(migrations)}')
           for migration in migrations:
               database.executescript(migration.read_text(encoding='utf-8'))
               print(f'Applied {migration.name}')
