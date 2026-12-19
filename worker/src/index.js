@@ -1316,7 +1316,11 @@ export default {
       const httpStatus = code === "UNAUTHORIZED" ? 401 :
         code === "RATE_LIMITED" ? 429 :
         code === "RATE_LIMIT_STORE_UNAVAILABLE" ? 503 : 500;
-      response = json({ error: code, diagnosticId }, httpStatus);
+      const diagnosticMessage = String(error?.message || "unknown")
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+        .replace(/\b\d{6}\b/g, "[code]")
+        .slice(0, 180);
+      response = json({ error: code, diagnosticId, diagnosticName: error?.name || "Error", diagnosticMessage }, httpStatus);
     }
     if (response) {
       const merged = new Headers(response.headers);
