@@ -979,7 +979,7 @@
       list.append(empty);
     }
     context.before = data.nextCursor;
-    $("#admin-archive-load-older")?.remove();
+    document.querySelector("#admin-archive-load-older")?.remove();
     if (data.hasMore) {
       const button = document.createElement("button");
       button.id = "admin-archive-load-older";
