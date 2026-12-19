@@ -269,22 +269,27 @@
     catch (error) {
       if (!String(error.message).includes("مفتاح تشفير")) throw error;
     }
-    if (existing?.publicKey) {
-      throw new Error("هذا الحساب لديه مفتاح تشفير سابق غير موجود على هذا الجهاز. لا يمكن استعادته تلقائيًا؛ لا تنشئ مفتاحًا جديدًا حتى لا تفقد الوصول إلى المحادثات القديمة.");
-    }
-
     const pair = await crypto.subtle.generateKey(
       { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
     );
     const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
     const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    if (existing?.publicKey) {
+      // A replacement is permitted only when the server confirms this account has no message history.
+      await api("/v1/me/key/reset", {
+        method: "POST",
+        body: JSON.stringify({ publicKey: publicJwk })
+      });
+    }
     state.identityPrivateKey = pair.privateKey;
     state.identityPublicJwk = publicJwk;
     await saveIdentity(privateJwk, publicJwk, password);
-    await api("/v1/me/key", {
-      method: "POST",
-      body: JSON.stringify({ publicKey: publicJwk })
-    });
+    if (!existing?.publicKey) {
+      await api("/v1/me/key", {
+        method: "POST",
+        body: JSON.stringify({ publicKey: publicJwk })
+      });
+    }
   }
 
   async function deriveAesKey(privateKey, publicJwk, saltText, infoText) {
