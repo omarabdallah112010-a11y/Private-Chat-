@@ -119,6 +119,7 @@
         EMAIL_REQUIRED: "هذا الإصدار يتطلب إدخال البريد الإلكتروني لإنشاء حساب.",
         INVALID_EMAIL: "اكتب بريدًا إلكترونيًا صحيحًا.",
         INVALID_USERNAME: "اسم المستخدم يجب أن يكون من 3 إلى 24 حرفًا أو رقمًا.",
+        REQUEST_FAILED: "فشل طلب التسجيل داخل الخادم. رمز التشخيص: " + (data.diagnosticId || "غير متاح"),
         REGISTRATION_FAILED: "تعذر إنشاء الحساب. حاول مرة أخرى.",
         REGISTRATION_CHECK_FAILED: "فشل فحص بيانات التسجيل على الخادم. رمز التشخيص: " + (data.diagnosticId || "غير متاح"),
         EMAIL_DELIVERY_FAILED: "تعذر إرسال كود التحقق. حاول لاحقًا.",
