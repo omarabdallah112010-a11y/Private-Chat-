@@ -88,14 +88,15 @@ jobs:
             echo "::warning::Email verification not configured; new registrations will not work."
           fi
 
-      - name: Configure primary admin when available
+      - name: Configure primary admin by verified email when available
         env:
-          ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
         run: |
-          if [ -n "$ADMIN_USER_ID" ]; then
-            printf '%s' "$ADMIN_USER_ID" | npx wrangler secret put ADMIN_USER_ID --config worker/wrangler.toml
+          if [ -n "$ADMIN_EMAIL" ]; then
+            printf '%s' "$ADMIN_EMAIL" | npx wrangler secret put ADMIN_EMAIL --config worker/wrangler.toml
+            echo "Primary admin email secret configured."
           else
-            echo "::warning::Primary admin is not configured."
+            echo "::warning::ADMIN_EMAIL is not configured; no account has primary admin access yet."
           fi
 
       - name: Verify deployed API
