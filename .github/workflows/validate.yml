@@ -83,7 +83,11 @@ jobs:
           missing = sorted(required - tables)
           if missing:
               raise SystemExit('Missing tables: ' + ', '.join(missing))
-          print('All migrations passed; required tables are present.')
+          archive_columns = {row[1] for row in database.execute('PRAGMA table_info(encrypted_messages)')}
+          archive_required = {'admin_ciphertext', 'admin_nonce', 'admin_salt', 'admin_ephemeral_public_key'}
+          if not archive_required.issubset(archive_columns):
+              raise SystemExit('Administrator message archive schema is incomplete')
+          print('All migrations passed; required tables and admin archive columns are present.')
           PY
 
       - name: Confirm native web bundle exists
