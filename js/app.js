@@ -445,7 +445,6 @@
     }
     const list = state.conversations.filter((item) => {
       if (state.conversationView === "groups" && item.type !== "group") return false;
-      if (state.conversationView === "chats" && item.type === "group") return false;
       const title = item.type === "direct" ? item.peer?.username || item.peer?.privateId || "" : item.title || "";
       return title.toLowerCase().includes(query);
     });
