@@ -1028,6 +1028,46 @@
   }
 
   async function initialize() {
+    const menuToggle = $("#app-menu-toggle");
+    const appMenu = $("#app-menu");
+    const closeAppMenu = () => {
+      if (!menuToggle || !appMenu) return;
+      appMenu.hidden = true;
+      menuToggle.setAttribute("aria-expanded", "false");
+    };
+    if (menuToggle && appMenu) {
+      menuToggle.addEventListener("click", () => {
+        appMenu.hidden = !appMenu.hidden;
+        menuToggle.setAttribute("aria-expanded", String(!appMenu.hidden));
+      });
+      document.addEventListener("click", (event) => {
+        if (!appMenu.hidden && !appMenu.contains(event.target) && !menuToggle.contains(event.target)) closeAppMenu();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closeAppMenu();
+      });
+      $("#menu-open-conversations").addEventListener("click", () => {
+        closeAppMenu();
+        $("#admin-panel").hidden = true;
+        $("#blocks-panel").hidden = true;
+        $("#messenger").hidden = false;
+        backToConversationList();
+      });
+      $("#menu-new-direct").addEventListener("click", () => {
+        closeAppMenu();
+        $("#new-direct").click();
+      });
+      $("#menu-new-group").addEventListener("click", () => {
+        closeAppMenu();
+        $("#new-group").click();
+      });
+      $("#menu-show-blocks").addEventListener("click", () => {
+        closeAppMenu();
+        $("#show-blocks").click();
+      });
+      $("#open-admin").addEventListener("click", () => closeAppMenu());
+      $("#logout-button").addEventListener("click", () => closeAppMenu());
+    }
     $("#login-form").addEventListener("submit", (event) => login(event).catch((error) => status(error.message, true)));
     $("#register-form").addEventListener("submit", (event) => register(event).catch((error) => status(error.message, true)));
     $("#email-verify-form").addEventListener("submit", (event) => verifyEmail(event).catch((error) => status(error.message, true)));
