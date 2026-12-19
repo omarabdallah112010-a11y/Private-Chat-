@@ -11,6 +11,7 @@
     identityPublicJwk: null,
     conversations: [],
     conversationView: "chats",
+    localProfile: { displayName: "", bio: "", avatar: "" },
     active: null,
     conversationKey: null,
     statusTimer: null,
@@ -903,6 +904,132 @@
     }
   }
 
+
+  function profileStorageKey() {
+    return "pc_local_profile_" + String(state.user?.privateId || "unknown");
+  }
+
+  function loadLocalProfile() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(profileStorageKey()) || "{}");
+      state.localProfile = {
+        displayName: typeof saved.displayName === "string" ? saved.displayName : (state.user?.username || ""),
+        bio: typeof saved.bio === "string" ? saved.bio : "",
+        avatar: typeof saved.avatar === "string" ? saved.avatar : ""
+      };
+    } catch {
+      state.localProfile = { displayName: state.user?.username || "", bio: "", avatar: "" };
+    }
+  }
+
+  function renderProfileSettings() {
+    loadLocalProfile();
+    $("#profile-display-name").value = state.localProfile.displayName || state.user?.username || "";
+    $("#profile-bio").value = state.localProfile.bio || "";
+    $("#settings-private-id").value = String(state.user?.privateId || "");
+    const avatar = $("#profile-avatar-preview");
+    const placeholder = $("#profile-avatar-placeholder");
+    if (state.localProfile.avatar) {
+      avatar.src = state.localProfile.avatar;
+      avatar.hidden = false;
+      placeholder.hidden = true;
+    } else {
+      avatar.removeAttribute("src");
+      avatar.hidden = true;
+      placeholder.hidden = false;
+    }
+    const qr = $("#profile-qr-code");
+    qr.replaceChildren();
+    $("#qr-fallback").hidden = true;
+    if (state.user?.privateId && window.QRCode) {
+      new window.QRCode(qr, {
+        text: String(state.user.privateId),
+        width: 184,
+        height: 184,
+        correctLevel: window.QRCode.CorrectLevel.M
+      });
+    } else {
+      $("#qr-fallback").hidden = false;
+    }
+  }
+
+  function openSettings() {
+    $("#app-menu").hidden = true;
+    $("#app-menu-toggle").setAttribute("aria-expanded", "false");
+    $("#messenger").hidden = true;
+    $("#blocks-panel").hidden = true;
+    $("#admin-panel").hidden = true;
+    $("#settings-panel").hidden = false;
+    renderProfileSettings();
+  }
+
+  function closeSettings() {
+    $("#settings-panel").hidden = true;
+    $("#messenger").hidden = false;
+    backToConversationList();
+  }
+
+  function saveLocalProfile() {
+    const displayName = $("#profile-display-name").value.trim();
+    const bio = $("#profile-bio").value.trim();
+    if (!displayName || displayName.length > 24) {
+      status("اكتب اسم عرض من حرف إلى 24 حرفًا.", true);
+      return;
+    }
+    state.localProfile.displayName = displayName;
+    state.localProfile.bio = bio;
+    try {
+      localStorage.setItem(profileStorageKey(), JSON.stringify(state.localProfile));
+      status("تم حفظ إعدادات الملف الشخصي على هذا الجهاز.");
+    } catch {
+      status("مساحة التخزين غير كافية. اختر صورة أصغر ثم حاول مجددًا.", true);
+    }
+  }
+
+  async function setProfileAvatar(file) {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      status("اختر صورة بصيغة JPG أو PNG أو WebP.", true);
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      status("حجم الصورة أكبر من 2 ميجابايت.", true);
+      return;
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("تعذرت قراءة الصورة."));
+      reader.readAsDataURL(file);
+    });
+    const image = new Image();
+    image.src = dataUrl;
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("ملف الصورة غير صالح."));
+    });
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 512 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    state.localProfile.avatar = canvas.toDataURL("image/jpeg", 0.82);
+    renderProfileSettings();
+    status("تم تجهيز صورة البروفايل. اضغط حفظ التغييرات لحفظها.");
+  }
+
+  async function copyPrivateId() {
+    const privateId = String(state.user?.privateId || "");
+    if (!privateId) return status("معرّف الحساب غير متاح.", true);
+    try {
+      await navigator.clipboard.writeText(privateId);
+      status("تم نسخ Private ID.");
+    } catch {
+      $("#settings-private-id").select();
+      status("حدد المعرّف واضغط نسخ من لوحة المفاتيح.");
+    }
+  }
+
   function enterMessenger() {
     state.sessionLocked = false;
     $("#messenger").classList.remove("mobile-chat-open");
@@ -911,6 +1038,7 @@
     $("#blocks-panel").hidden = true;
     $("#logout-button").hidden = false;
     $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
+    loadLocalProfile();
     startMessagePolling();
   }
 
@@ -1095,6 +1223,7 @@
         closeAppMenu();
         $("#new-group").click();
       });
+      $("#menu-show-settings").addEventListener("click", openSettings);
       $("#menu-show-blocks").addEventListener("click", () => {
         closeAppMenu();
         $("#show-blocks").click();
@@ -1121,6 +1250,15 @@
     $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
     showAuthView("register");
     $("#logout-button").addEventListener("click", () => logout());
+    $("#close-settings").addEventListener("click", closeSettings);
+    $("#save-local-profile").addEventListener("click", saveLocalProfile);
+    $("#copy-private-id").addEventListener("click", () => copyPrivateId().catch((error) => status(error.message, true)));
+    $("#profile-avatar-input").addEventListener("change", (event) => setProfileAvatar(event.target.files?.[0]).catch((error) => status(error.message, true)));
+    $("#remove-profile-avatar").addEventListener("click", () => {
+      state.localProfile.avatar = "";
+      renderProfileSettings();
+      status("تمت إزالة الصورة. اضغط حفظ التغييرات لتأكيد ذلك.");
+    });
     await checkServiceReadiness();
     $("#chat-back").addEventListener("click", backToConversationList);
     $("#new-direct").addEventListener("click", () => {
