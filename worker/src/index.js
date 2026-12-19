@@ -937,10 +937,38 @@ async function handleResetIdentityKey(request, env) {
     return json({ error: "IDENTITY_KEY_RESET_BLOCKED_HISTORY_EXISTS" }, 409);
   }
   const serializedKey = JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] });
+
+  // Rotate the key only if the account has no encrypted-message history.
+  // INSERT handles accounts whose key row is missing; UPSERT rotates an existing key.
+  // The history predicate is part of the same SQL statement to avoid a check/write race.
   const result = await env.DB.prepare(
-    "UPDATE user_identity_keys SET public_key_jwk = ?, key_version = key_version + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?"
-  ).bind(serializedKey, identity.userId).run();
-  if (!result.meta?.changes) return json({ error: "IDENTITY_KEY_NOT_SET" }, 404);
+    "INSERT INTO user_identity_keys (user_id, public_key_jwk, key_version, updated_at) " +
+    "SELECT ?, ?, 1, CURRENT_TIMESTAMP WHERE NOT EXISTS (" +
+      "SELECT 1 FROM conversation_members cm " +
+      "JOIN encrypted_messages m ON m.conversation_id = cm.conversation_id " +
+      "WHERE cm.user_id = ?" +
+    ") ON CONFLICT(user_id) DO UPDATE SET " +
+    "public_key_jwk = excluded.public_key_jwk, " +
+    "key_version = user_identity_keys.key_version + 1, " +
+    "updated_at = CURRENT_TIMESTAMP " +
+    "WHERE NOT EXISTS (" +
+      "SELECT 1 FROM conversation_members cm " +
+      "JOIN encrypted_messages m ON m.conversation_id = cm.conversation_id " +
+      "WHERE cm.user_id = excluded.user_id" +
+    ")"
+  ).bind(identity.userId, serializedKey, identity.userId).run();
+
+  if (!result.meta?.changes) {
+    const history = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM conversation_members cm " +
+      "JOIN encrypted_messages m ON m.conversation_id = cm.conversation_id " +
+      "WHERE cm.user_id = ?"
+    ).bind(identity.userId).first();
+    if (Number(history?.total || 0) > 0) {
+      return json({ error: "IDENTITY_KEY_RESET_BLOCKED_HISTORY_EXISTS" }, 409);
+    }
+    return json({ error: "IDENTITY_KEY_RESET_FAILED" }, 500);
+  }
   return json({ ok: true, reset: true });
 }
 
