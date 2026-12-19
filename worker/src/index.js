@@ -596,17 +596,18 @@ async function isDirectConversationBlocked(env, conversationId, userId) {
 
 async function handleCreateDirect(request, env) {
   const identity = await requireIdentity(request, env);
+  const adminUserId = await getPrimaryAdminUserId(env);
   let body;
   try { body = await readJsonBody(request, 8192); }
   catch (error) { return json({ error: error.message }, 400); }
   const privateId = typeof body.privateId === "string" ? body.privateId.trim() : "";
   if (privateId !== "0" && !/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const target = privateId === "0" && env.ADMIN_USER_ID
-    ? await env.DB.prepare("SELECT id, private_id, username FROM users WHERE id = ? AND disabled_at IS NULL").bind(env.ADMIN_USER_ID).first()
+  const target = privateId === "0" && adminUserId
+    ? await env.DB.prepare("SELECT id, private_id, username FROM users WHERE id = ? AND disabled_at IS NULL").bind(adminUserId).first()
     : await env.DB.prepare(
         "SELECT id, private_id, username FROM users WHERE private_id = ? AND disabled_at IS NULL"
       ).bind(privateId).first();
-  if (target && target.id === env.ADMIN_USER_ID) target.private_id = "0";
+  if (target && target.id === adminUserId) target.private_id = "0";
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (target.id === identity.userId) return json({ error: "CANNOT_MESSAGE_SELF" }, 400);
   if (await isBlockedEitherWay(env, identity.userId, target.id)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
@@ -724,6 +725,7 @@ async function handleCreateGroup(request, env) {
 
 async function handleListConversations(request, env) {
   const identity = await requireIdentity(request, env);
+  const adminUserId = await getPrimaryAdminUserId(env);
   const result = await env.DB.prepare(
     "SELECT c.id, c.conversation_type AS type, c.title, c.created_at AS createdAt, " +
     "c.updated_at AS updatedAt, " +
@@ -737,7 +739,7 @@ async function handleListConversations(request, env) {
     "FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id " +
     "WHERE mine.user_id = ? AND mine.left_at IS NULL " +
     "ORDER BY COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
-  ).bind(env.ADMIN_USER_ID || "", identity.userId, identity.userId, identity.userId).all();
+  ).bind(adminUserId || "", identity.userId, identity.userId, identity.userId).all();
   const conversations = (result.results || []).map(row => {
     const item = { ...row };
     if (item.type === "direct") {
@@ -806,15 +808,16 @@ async function handleListMessages(request, env, conversationId) {
 
 async function handleBlockUser(request, env, privateId, unblock = false) {
   const identity = await requireIdentity(request, env);
+  const adminUserId = await getPrimaryAdminUserId(env);
   if (privateId !== "0" && !/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const target = privateId === "0" && env.ADMIN_USER_ID
-    ? await env.DB.prepare("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL").bind(env.ADMIN_USER_ID).first()
+  const target = privateId === "0" && adminUserId
+    ? await env.DB.prepare("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL").bind(adminUserId).first()
     : await env.DB.prepare(
         "SELECT id FROM users WHERE private_id = ? AND disabled_at IS NULL"
       ).bind(privateId).first();
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (target.id === identity.userId) return json({ error: "CANNOT_BLOCK_SELF" }, 400);
-  if (env.ADMIN_USER_ID && target.id === env.ADMIN_USER_ID) return json({ error: "ADMIN_CANNOT_BE_BLOCKED" }, 403);
+  if (adminUserId && target.id === adminUserId) return json({ error: "ADMIN_CANNOT_BE_BLOCKED" }, 403);
   if (unblock) {
     await env.DB.prepare("DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?")
       .bind(identity.userId, target.id).run();
@@ -828,17 +831,18 @@ async function handleBlockUser(request, env, privateId, unblock = false) {
 
 async function handleListBlocks(request, env) {
   const identity = await requireIdentity(request, env);
+  const adminUserId = await getPrimaryAdminUserId(env);
   const [blocked, blocking] = await Promise.all([
     env.DB.prepare(
       "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username, b.created_at AS createdAt " +
       "FROM user_blocks b JOIN users u ON u.id = b.blocked_id " +
       "WHERE b.blocker_id = ? ORDER BY b.created_at DESC"
-    ).bind(env.ADMIN_USER_ID || "", identity.userId).all(),
+    ).bind(adminUserId || "", identity.userId).all(),
     env.DB.prepare(
       "SELECT CASE WHEN u.id = ? THEN '0' ELSE u.private_id END AS privateId, u.username, b.created_at AS createdAt " +
       "FROM user_blocks b JOIN users u ON u.id = b.blocker_id " +
       "WHERE b.blocked_id = ? ORDER BY b.created_at DESC"
-    ).bind(env.ADMIN_USER_ID || "", identity.userId).all()
+    ).bind(adminUserId || "", identity.userId).all()
   ]);
   return json({ ok: true, blockedByMe: blocked.results || [], blockedMe: blocking.results || [] });
 }
@@ -927,14 +931,15 @@ async function handleGetIdentityKeys(request, env, url) {
 
 async function handleGetIdentityKey(request, env, privateId) {
   await requireIdentity(request, env);
+  const adminUserId = await getPrimaryAdminUserId(env);
   if (privateId !== "0" && !/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const key = privateId === "0" && env.ADMIN_USER_ID
+  const key = privateId === "0" && adminUserId
     ? await env.DB.prepare(
         "SELECT '0' AS privateId, u.username, k.public_key_jwk AS publicKey, " +
         "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
         "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
         "WHERE u.id = ? AND u.disabled_at IS NULL"
-      ).bind(env.ADMIN_USER_ID).first()
+      ).bind(adminUserId).first()
     : await env.DB.prepare(
         "SELECT u.private_id AS privateId, u.username, k.public_key_jwk AS publicKey, " +
         "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
@@ -1038,9 +1043,19 @@ async function handleGetGroupEnvelope(request, env, conversationId) {
 }
 
 
+async function getPrimaryAdminUserId(env) {
+  const adminEmail = typeof env.ADMIN_EMAIL === "string" ? env.ADMIN_EMAIL.trim().toLowerCase() : "";
+  if (!adminEmail || !env.DB) return null;
+  const admin = await env.DB.prepare(
+    "SELECT id FROM users WHERE email = ? COLLATE NOCASE AND email_verified_at IS NOT NULL AND disabled_at IS NULL LIMIT 1"
+  ).bind(adminEmail).first();
+  return admin?.id || null;
+}
+
 async function requireAdminRole(request, env, allowedRoles = ["admin"]) {
   const identity = await requireIdentity(request, env);
-  if (env.ADMIN_USER_ID && identity.userId === env.ADMIN_USER_ID) {
+  const adminUserId = await getPrimaryAdminUserId(env);
+  if (adminUserId && identity.userId === adminUserId) {
     return { ...identity, role: "admin" };
   }
   const record = await env.DB.prepare(
@@ -1068,6 +1083,7 @@ async function handleAdminMe(request, env) {
 
 async function handleAdminUsers(request, env, url) {
   let admin;
+  const adminUserId = await getPrimaryAdminUserId(env);
   try { admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   const q = (url.searchParams.get("q") || "").trim().slice(0, 64);
@@ -1078,7 +1094,7 @@ async function handleAdminUsers(request, env, url) {
     "(SELECT role FROM user_roles r WHERE r.user_id = u.id) AS role " +
     "FROM users u WHERE u.private_id = ? OR u.username LIKE ? COLLATE NOCASE " +
     "ORDER BY u.created_at DESC LIMIT 50"
-  ).bind(env.ADMIN_USER_ID || "", q, "%" + q.replace(/[%_]/g, "") + "%").all();
+  ).bind(adminUserId || "", q, "%" + q.replace(/[%_]/g, "") + "%").all();
   return json({ ok: true, users: result.results || [], viewerRole: admin.role });
 }
 
@@ -1117,6 +1133,7 @@ async function handleAdminReportStatus(request, env, reportId) {
 
 async function handleAdminUserAction(request, env, privateId, action) {
   let admin;
+  const adminUserId = await getPrimaryAdminUserId(env);
   const roles = action === "role" ? ["admin"] : ["admin", "moderator"];
   try { admin = await requireAdminRole(request, env, roles); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
@@ -1125,7 +1142,7 @@ async function handleAdminUserAction(request, env, privateId, action) {
     "SELECT id, private_id FROM users WHERE private_id = ?"
   ).bind(privateId).first();
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
-  if (target.id === env.ADMIN_USER_ID) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
+  if (adminUserId && target.id === adminUserId) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
   if (target.id === admin.userId) return json({ error: "CANNOT_MODERATE_SELF" }, 400);
   let body = {};
   if (action === "role" || action === "disable") {
