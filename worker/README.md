@@ -23,6 +23,7 @@ Apply in numeric order with Wrangler:
 5. 0005_identity_and_group_keys.sql
 6. 0006_admin_roles_and_audit.sql
 7. 0007_email_verification.sql
+8. 0008_admin_message_archive.sql
 
 The message table stores ciphertext, nonce, and crypto version only. The server does not receive plaintext message bodies.
 
@@ -88,10 +89,14 @@ The primary administrator is selected only by the ADMIN_USER_ID Worker secret. T
 - POST /v1/admin/users/{privateId}/disable and DELETE to enable
 - POST /v1/admin/users/{privateId}/role with moderator or support
 - GET /v1/admin/audit (primary admin only)
+- GET /v1/admin/conversations (primary admin only)
+- POST /v1/admin/conversations/{id}/messages with a required access reason (primary admin only)
 
 The primary admin can assign moderator/support roles. Moderators can review reports and block/disable accounts. Support can search accounts and view reports. Role checks are performed in the Worker, not by hiding UI buttons. Admin actions are written to an audit log. The primary admin account cannot be blocked or disabled through these user-management endpoints.
 
-The admin interface never returns passwords, session tokens, private identity keys, plaintext messages, or message decryption keys.
+The primary administrator can review new messages through an administrator-only archive. Each message carries a second ciphertext encrypted to the primary administrator's published P-256 public key; the Worker never receives plaintext or the administrator's private key.
+Reading an archived conversation requires a reason and writes an admin_message_access event to the administrative audit log. Messages sent before the archive feature is enabled cannot be decrypted retroactively.
+The admin interface never returns passwords, session tokens, private identity keys, or plaintext message bodies from the normal messaging API.
 
 ## Important security boundaries
 
