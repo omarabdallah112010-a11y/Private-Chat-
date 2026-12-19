@@ -923,7 +923,6 @@
   }
 
   function renderProfileSettings() {
-    loadLocalProfile();
     $("#profile-display-name").value = state.localProfile.displayName || state.user?.username || "";
     $("#profile-bio").value = state.localProfile.bio || "";
     $("#settings-private-id").value = String(state.user?.privateId || "");
@@ -960,6 +959,7 @@
     $("#blocks-panel").hidden = true;
     $("#admin-panel").hidden = true;
     $("#settings-panel").hidden = false;
+    loadLocalProfile();
     renderProfileSettings();
   }
 
