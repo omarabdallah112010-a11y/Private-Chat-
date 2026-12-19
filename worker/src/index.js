@@ -1286,24 +1286,22 @@ export default {
       return json({ error: "ORIGIN_NOT_ALLOWED" }, 403, headers);
     }
     let response = null;
-    if (request.method === "POST" && url.pathname === "/v1/auth/register") response = await handleRegister(request, env);
-    else if (request.method === "POST" && url.pathname === "/v1/auth/verify-email") response = await handleVerifyEmail(request, env);
-    else if (request.method === "POST" && url.pathname === "/v1/auth/login") response = await handleLogin(request, env);
-    else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
-    else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
-    else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
-    else {
-      try { response = await handleMessagingRoute(request, env, url); }
-      catch (error) {
-        response = json(
-          { error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" :
-              error.message === "RATE_LIMITED" ? "RATE_LIMITED" :
-              error.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? "RATE_LIMIT_STORE_UNAVAILABLE" : "REQUEST_FAILED" },
-          error.message === "UNAUTHORIZED" ? 401 :
-          error.message === "RATE_LIMITED" ? 429 :
-          error.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? 503 : 500
-        );
-      }
+    try {
+      if (request.method === "POST" && url.pathname === "/v1/auth/register") response = await handleRegister(request, env);
+      else if (request.method === "POST" && url.pathname === "/v1/auth/verify-email") response = await handleVerifyEmail(request, env);
+      else if (request.method === "POST" && url.pathname === "/v1/auth/login") response = await handleLogin(request, env);
+      else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
+      else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
+      else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
+      else response = await handleMessagingRoute(request, env, url);
+    } catch (error) {
+      const code = error?.message === "UNAUTHORIZED" ? "UNAUTHORIZED" :
+        error?.message === "RATE_LIMITED" ? "RATE_LIMITED" :
+        error?.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? "RATE_LIMIT_STORE_UNAVAILABLE" : "REQUEST_FAILED";
+      const httpStatus = code === "UNAUTHORIZED" ? 401 :
+        code === "RATE_LIMITED" ? 429 :
+        code === "RATE_LIMIT_STORE_UNAVAILABLE" ? 503 : 500;
+      response = json({ error: code }, httpStatus);
     }
     if (response) {
       const merged = new Headers(response.headers);
