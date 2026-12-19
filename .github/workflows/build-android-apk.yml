@@ -180,6 +180,8 @@ jobs:
           PY
 
       - name: Prepare web app
+        env:
+          PC_APP_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.1.{0}', github.run_number)) }}
         run: npm run build:web
 
       - name: Generate Android project
@@ -262,6 +264,8 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Prepare web app
+        env:
+          PC_APP_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.1.{0}', github.run_number)) }}
         run: npm run build:web
 
       - name: Generate and sync Android project
