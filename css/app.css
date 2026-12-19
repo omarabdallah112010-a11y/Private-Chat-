@@ -506,3 +506,27 @@ button:focus-visible,a:focus-visible{
   .conversation-list{padding-bottom:12px}
   .section-placeholder{min-height:240px}
 }
+
+
+/* Settings and local profile identity */
+.settings-panel{padding:clamp(16px,3vw,28px);border:1px solid var(--border);border-radius:24px;background:var(--surface);box-shadow:0 20px 60px rgba(12,62,69,.075)}
+.settings-content{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding-top:18px}
+.settings-card{min-width:0;padding:20px;border:1px solid var(--border);border-radius:18px;background:var(--background)}
+.settings-card h3{margin:0 0 16px;font-size:17px}
+.settings-card>label{display:block;margin:14px 0 7px;font-size:13px;font-weight:800}
+.settings-card input:not([type=file]),.settings-card textarea{width:100%;min-width:0;padding:12px 13px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font:inherit}
+.settings-card input:focus,.settings-card textarea:focus{outline:0;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
+.profile-photo-row{display:flex;align-items:center;gap:16px;margin-bottom:18px}
+.profile-avatar,.profile-avatar-placeholder{width:92px;height:92px;flex:0 0 92px;border-radius:50%;object-fit:cover;border:3px solid var(--surface);box-shadow:0 4px 18px rgba(0,0,0,.12)}
+.profile-avatar-placeholder{display:grid;place-items:center;background:var(--primary-soft);font-size:34px}
+.profile-photo-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.profile-photo-actions small{flex-basis:100%;color:var(--muted);font-size:11px;line-height:1.7}
+.profile-upload-label{display:inline-flex;align-items:center;cursor:pointer}
+.settings-card .primary-button{width:100%;margin-top:16px;border:0}
+.private-id-row{display:flex;gap:8px;align-items:center}
+.private-id-row input{direction:ltr;text-align:center;font-weight:800;letter-spacing:.08em}
+.private-id-row button{flex:0 0 auto}
+.qr-wrap{display:flex;justify-content:center;padding:18px 0 4px}
+.profile-qr-code{min-width:202px;min-height:202px;display:grid;place-items:center;padding:9px;border-radius:16px;background:#fff;border:1px solid #e4e9e9}
+.profile-qr-code img,.profile-qr-code canvas{display:block;max-width:100%;height:auto}
+@media(max-width:760px){.settings-panel{min-height:calc(100dvh - 66px);border:0;border-radius:0;box-shadow:none;padding:18px 14px}.settings-content{grid-template-columns:1fr;gap:12px}.settings-card{padding:17px}.profile-avatar,.profile-avatar-placeholder{width:78px;height:78px;flex-basis:78px}}
