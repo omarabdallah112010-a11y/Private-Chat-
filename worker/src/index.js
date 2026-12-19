@@ -916,6 +916,34 @@ async function handlePublishIdentityKey(request, env) {
   return json({ ok: true, ...saved });
 }
 
+async function handleResetIdentityKey(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const key = body.publicKey;
+  if (!key || key.kty !== "EC" || key.crv !== "P-256" ||
+      typeof key.x !== "string" || typeof key.y !== "string" ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(key.x) ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(key.y)) {
+    return json({ error: "INVALID_PUBLIC_KEY" }, 400);
+  }
+  const history = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM conversation_members cm " +
+    "JOIN encrypted_messages m ON m.conversation_id = cm.conversation_id " +
+    "WHERE cm.user_id = ?"
+  ).bind(identity.userId).first();
+  if (Number(history?.total || 0) > 0) {
+    return json({ error: "IDENTITY_KEY_RESET_BLOCKED_HISTORY_EXISTS" }, 409);
+  }
+  const serializedKey = JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] });
+  const result = await env.DB.prepare(
+    "UPDATE user_identity_keys SET public_key_jwk = ?, key_version = key_version + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?"
+  ).bind(serializedKey, identity.userId).run();
+  if (!result.meta?.changes) return json({ error: "IDENTITY_KEY_NOT_SET" }, 404);
+  return json({ ok: true, reset: true });
+}
+
 async function handleGetIdentityKeys(request, env, url) {
   const identity = await requireIdentity(request, env);
   const rawIds = (url.searchParams.get("ids") || "").split(",").map(value => value.trim()).filter(Boolean);
@@ -1220,6 +1248,7 @@ async function handleMessagingRoute(request, env, url) {
   const path = url.pathname;
   if (path.startsWith("/v1/admin/")) return handleAdminRoute(request, env, url);
   if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
+  if (request.method === "POST" && path === "/v1/me/key/reset") return handleResetIdentityKey(request, env);
   if (path === "/v1/users/keys" && request.method === "GET") return handleGetIdentityKeys(request, env, url);
   let keyMatch = path.match(/^\/v1\/users\/(\d{10}|0)\/key$/);
   if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
