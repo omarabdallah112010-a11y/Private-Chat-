@@ -932,7 +932,7 @@
     $("#auth-register-tab").setAttribute("aria-selected", String(!loginView));
     $("#auth-title").textContent = loginView ? "مرحبًا بعودتك" : "انضم إلى Private Chat";
     $("#auth-subtitle").textContent = loginView
-      ? "سجّل الدخول باسم المستخدم أو Private ID وكلمة المرور."
+      ? "سجّل الدخول بالبريد الإلكتروني أو اسم المستخدم أو Private ID وكلمة المرور."
       : "أنشئ حسابك ثم أكّد بريدك الإلكتروني بكود تحقق.";
   }
 
