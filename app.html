@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="css/app.css?v=20261220-ios1">
   <script src="js/theme.js?v=20261220-settings1" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
-  <script src="js/app.js?v=20261220-settings1" defer></script>
+  <script src="js/app.js?v=20261220-adminarchive1" defer></script>
   <meta name="robots" content="noindex, follow">
 </head>
 <body class="app-page">
@@ -231,6 +231,12 @@
       <div class="panel-heading"><div><span class="tag">إدارة النظام</span><h2>لوحة Private Chat</h2></div><button id="close-admin" class="quiet-button">العودة للمحادثات</button></div>
       <div class="admin-search"><input id="admin-query" type="search" placeholder="ابحث باسم المستخدم أو Private ID"><button id="admin-search-button" class="primary-button">بحث</button></div>
       <div id="admin-users" class="admin-results"></div>
+      <div class="admin-section">
+        <h3>أرشيف رسائل المحادثات</h3>
+        <p class="field-hint">يمكن لحساب الإدارة قراءة الرسائل الجديدة المشفّرة خصيصًا له. كل عملية اطلاع تتطلب سببًا وتُسجّل في سجل الإدارة. الرسائل السابقة للتحديث غير متاحة في هذا الأرشيف.</p>
+        <div id="admin-conversations" class="admin-results"></div>
+        <div id="admin-conversation-messages" class="admin-archive-messages" hidden></div>
+      </div>
       <div class="admin-section"><h3>البلاغات</h3><div id="admin-reports" class="admin-results"></div></div>
       <div id="admin-audit-section" class="admin-section" hidden><h3>سجل إجراءات الإدارة</h3><div id="admin-audit" class="admin-results"></div></div>
     </section>
