@@ -1293,6 +1293,9 @@
     $("#messenger").hidden = true;
     $("#blocks-panel").hidden = true;
     $("#admin-panel").hidden = true;
+    $("#admin-conversations").replaceChildren();
+    $("#admin-conversation-messages").replaceChildren();
+    $("#admin-conversation-messages").hidden = true;
     $("#open-admin").hidden = true;
     state.adminRole = null;
     $("#active-chat").hidden = true;
