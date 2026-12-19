@@ -184,6 +184,18 @@
       </div>
     </section>
 
+    <dialog id="logout-confirm-dialog" class="app-dialog" aria-labelledby="logout-confirm-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="logout-confirm-title">تأكيد تسجيل الخروج</h2></div>
+        <p>هل أنت متأكد أنك تريد تسجيل الخروج من Private Chat؟</p>
+        <p class="field-hint">لن يتم حذف حسابك أو رسائلك المحفوظة على الخادم.</p>
+        <div class="dialog-actions">
+          <button id="cancel-logout" class="quiet-button" type="button">إلغاء</button>
+          <button id="confirm-logout" class="primary-button" type="button">تسجيل الخروج</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="new-chat-dialog" class="app-dialog">
       <form id="new-chat-form" class="dialog-card">
         <div class="dialog-heading"><h2>محادثة جديدة</h2><button id="close-new-chat" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
