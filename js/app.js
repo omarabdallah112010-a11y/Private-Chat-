@@ -10,6 +10,7 @@
     identityPrivateKey: null,
     identityPublicJwk: null,
     conversations: [],
+    conversationView: "chats",
     active: null,
     conversationKey: null,
     statusTimer: null,
@@ -406,11 +407,45 @@
     state.pollBusy = false;
   }
 
+  function setConversationView(view) {
+    state.conversationView = view;
+    for (const button of document.querySelectorAll(".section-tab")) {
+      const active = button.dataset.view === view;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    const search = $("#conversation-search");
+    const isListView = view === "chats" || view === "groups";
+    search.placeholder = view === "groups" ? "ابحث في المجموعات" : "ابحث في المحادثات";
+    search.parentElement.hidden = !isListView;
+    renderConversations();
+  }
+
   function renderConversations() {
     const host = $("#conversation-list");
     const query = $("#conversation-search").value.trim().toLowerCase();
     host.replaceChildren();
+    if (state.conversationView === "status" || state.conversationView === "calls") {
+      const panel = document.createElement("div");
+      panel.className = "section-placeholder";
+      const symbol = document.createElement("span");
+      symbol.className = "section-placeholder-icon";
+      symbol.textContent = state.conversationView === "status" ? "◉" : "☎";
+      const title = document.createElement("strong");
+      title.textContent = state.conversationView === "status" ? "الحالات" : "المكالمات";
+      const message = document.createElement("p");
+      message.textContent = state.conversationView === "status"
+        ? "قسم الحالات قيد التطوير. سنضيف مشاركة الحالات ومشاهدتها بعد تجهيزها."
+        : "المكالمات الصوتية قيد التطوير، ولم يتم تفعيل الاتصال بعد.";
+      const note = document.createElement("small");
+      note.textContent = "هذه الواجهة لا تنفّذ إرسال حالات أو إجراء مكالمات حاليًا.";
+      panel.append(symbol, title, message, note);
+      host.append(panel);
+      return;
+    }
     const list = state.conversations.filter((item) => {
+      if (state.conversationView === "groups" && item.type !== "group") return false;
+      if (state.conversationView === "chats" && item.type === "group") return false;
       const title = item.type === "direct" ? item.peer?.username || item.peer?.privateId || "" : item.title || "";
       return title.toLowerCase().includes(query);
     });
@@ -1108,6 +1143,12 @@
       $(id).addEventListener("click", () => closeDialog("#new-group-dialog"));
     }
     $("#conversation-search").addEventListener("input", renderConversations);
+    for (const button of document.querySelectorAll(".section-tab")) {
+      button.addEventListener("click", () => {
+        if (state.active) backToConversationList();
+        setConversationView(button.dataset.view);
+      });
+    }
     $("#send-form").addEventListener("submit", (event) => sendMessage(event).catch((error) => status(error.message, true)));
     $("#refresh-messages").addEventListener("click", () => renderMessages().catch((error) => status(error.message, true)));
     $("#block-peer").addEventListener("click", () => blockCurrentPeer().catch((error) => status(error.message, true)));
