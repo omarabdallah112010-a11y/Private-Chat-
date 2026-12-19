@@ -107,6 +107,29 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/ready" -o /tmp/ready.json
           python3 -c 'import json; h=json.load(open("/tmp/health.json")); r=json.load(open("/tmp/ready.json")); assert h.get("ok") is True and h.get("service") == "Private Chat API"; assert r.get("ok") is True; print("Worker health, D1, and authentication are ready."); print("Email verification:", "ready" if r.get("checks", {}).get("emailVerificationAvailable") else "not configured")'
 
+      - name: Verify browser GET CORS response
+        run: |
+          set -e
+          BASE="https://private-chat-api.omar-abdallah112010.workers.dev"
+          ORIGIN="https://omarabdallah112010-a11y.github.io"
+          STATUS=$(curl --silent --show-error "$BASE/health" \
+            -H "Origin: $ORIGIN" \
+            -D /tmp/cors-get-headers.txt -o /tmp/cors-get-body.json -w "%{http_code}")
+          python3 - "$STATUS" <<'PY'
+          import json, sys
+          status = sys.argv[1]
+          headers = {}
+          for line in open("/tmp/cors-get-headers.txt", encoding="utf-8"):
+              if ":" in line:
+                  key, value = line.split(":", 1)
+                  headers[key.strip().lower()] = value.strip()
+          body = json.load(open("/tmp/cors-get-body.json", encoding="utf-8"))
+          assert status == "200", f"Health GET returned HTTP {status}"
+          assert headers.get("access-control-allow-origin") == "https://omarabdallah112010-a11y.github.io", "GET CORS origin header mismatch"
+          assert body.get("ok") is True and body.get("service") == "Private Chat API", "Health response invalid"
+          print("Browser GET CORS response passed.")
+          PY
+
       - name: Verify browser CORS preflight
         run: |
           set -e
