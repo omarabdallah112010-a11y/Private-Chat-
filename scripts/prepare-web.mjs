@@ -44,11 +44,18 @@ for (const file of ['index.html', 'app.html']) {
   const path = resolve(output, file);
   if (!existsSync(path)) continue;
   let html = await readFile(path, 'utf8');
-  const appTag = '<script src="js/app.js?v=20261219-qa7" defer></script>';
   const versionScript = '<script src="js/app-build-info.js" defer></script>';
   const updaterScript = '<script src="js/live-updates.bundle.js" defer></script>';
-  if (html.includes(appTag)) {
-    html = html.replace(appTag, appTag + '\n  ' + versionScript + '\n  ' + updaterScript);
+  const appScriptPattern = /(<script\\s+src=["']js\\/app\\.js(?:\\?[^"']*)?["']\\s+defer><\\/script>)/;
+
+  if (!html.includes(versionScript) && !html.includes(updaterScript)) {
+    if (!appScriptPattern.test(html)) {
+      throw new Error('Could not find js/app.js script tag in ' + file);
+    }
+    html = html.replace(
+      appScriptPattern,
+      '$1\\n  ' + versionScript + '\\n  ' + updaterScript
+    );
     await writeFile(path, html, 'utf8');
   }
 }
