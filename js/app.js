@@ -955,7 +955,7 @@
     const data = await api("/v1/admin/conversations/" + encodeURIComponent(context.conversationId) + "/messages", {
       method: "POST", body: JSON.stringify(body)
     });
-    const list = $("#admin-archive-message-list");
+    const list = document.querySelector("#admin-archive-message-list");
     const fragment = document.createDocumentFragment();
     for (const message of data.messages || []) {
       const bubble = document.createElement("article");
