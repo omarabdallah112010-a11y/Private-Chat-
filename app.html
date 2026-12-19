@@ -10,8 +10,9 @@
   <title>Private Chat | التطبيق</title>
   <link rel="stylesheet" href="css/styles.css?v=20261220-sections2">
   <link rel="stylesheet" href="css/app.css?v=20261220-sections2">
-  <script src="js/theme.js?v=20261220-sections2" defer></script>
-  <script src="js/app.js?v=20261220-sections2" defer></script>
+  <script src="js/theme.js?v=20261220-settings1" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <script src="js/app.js?v=20261220-settings1" defer></script>
   <meta name="robots" content="noindex, follow">
 </head>
 <body class="app-page">
@@ -25,6 +26,7 @@
         <button id="menu-open-conversations" type="button">💬 <span>المحادثات</span></button>
         <button id="menu-new-direct" type="button">＋ <span>محادثة جديدة</span></button>
         <button id="menu-new-group" type="button">👥 <span>إنشاء مجموعة</span></button>
+        <button id="menu-show-settings" type="button">⚙️ <span>الإعدادات</span></button>
         <button id="menu-show-blocks" type="button">🚫 <span>قائمة الحظر</span></button>
         <button id="open-admin" type="button" hidden>⚙ <span>لوحة الإدارة</span></button>
         <a href="index.html">⌂ <span>الصفحة الرئيسية</span></a>
@@ -139,6 +141,47 @@
           <p class="chat-disclaimer">تشفير تجريبي يعتمد على مفاتيح الأجهزة. تحقق من بصمة مفتاح الطرف الآخر قبل مشاركة معلومات حساسة. هذه النسخة لم تخضع لمراجعة أمنية مستقلة.</p>
         </div>
       </section>
+    </section>
+
+    <section id="settings-panel" class="settings-panel" hidden>
+      <div class="panel-heading">
+        <div><span class="tag">حسابك</span><h2>الإعدادات</h2></div>
+        <button id="close-settings" class="quiet-button" type="button">العودة للمحادثات</button>
+      </div>
+      <div class="settings-content">
+        <article class="settings-card profile-card">
+          <h3>الملف الشخصي</h3>
+          <div class="profile-photo-row">
+            <img id="profile-avatar-preview" class="profile-avatar" alt="صورة الملف الشخصي" hidden>
+            <div id="profile-avatar-placeholder" class="profile-avatar-placeholder" aria-hidden="true">👤</div>
+            <div class="profile-photo-actions">
+              <label class="quiet-button profile-upload-label" for="profile-avatar-input">اختيار صورة</label>
+              <input id="profile-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+              <button id="remove-profile-avatar" class="quiet-button" type="button">حذف الصورة</button>
+              <small>الصورة تُحفظ على هذا الجهاز فقط حاليًا. الحد الأقصى 2 ميجابايت.</small>
+            </div>
+          </div>
+          <label for="profile-display-name">اسم العرض على هذا الجهاز</label>
+          <input id="profile-display-name" maxlength="24" autocomplete="off">
+          <label for="profile-bio">النبذة</label>
+          <textarea id="profile-bio" rows="3" maxlength="120" placeholder="اكتب نبذة قصيرة عنك"></textarea>
+          <p class="field-hint">الاسم والنبذة والصورة إعدادات محلية في هذه النسخة، ولا تُزامن مع حسابك أو تظهر للآخرين بعد.</p>
+          <button id="save-local-profile" class="primary-button" type="button">حفظ التغييرات</button>
+        </article>
+        <article class="settings-card identity-card">
+          <h3>معرّفك ورمز QR</h3>
+          <p class="field-hint">شارك المعرّف أو رمز QR مع من تريد إضافته. الرمز يحتوي على Private ID فقط.</p>
+          <label for="settings-private-id">Private ID</label>
+          <div class="private-id-row">
+            <input id="settings-private-id" type="text" readonly dir="ltr">
+            <button id="copy-private-id" class="quiet-button" type="button">نسخ</button>
+          </div>
+          <div class="qr-wrap">
+            <div id="profile-qr-code" class="profile-qr-code" aria-label="رمز QR الخاص بحسابك"></div>
+            <p id="qr-fallback" class="field-hint" hidden>تعذر تحميل مولّد QR. تحقق من اتصال الإنترنت ثم أعد فتح الإعدادات.</p>
+          </div>
+        </article>
+      </div>
     </section>
 
     <dialog id="new-chat-dialog" class="app-dialog">
