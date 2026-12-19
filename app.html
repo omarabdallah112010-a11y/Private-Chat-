@@ -19,10 +19,17 @@
     <a class="brand" href="index.html"><span class="logo">P</span><span>Private <b>Chat</b></span></a>
     <div class="app-header-actions">
       <span id="account-label" class="account-label"></span>
-      <button id="theme-toggle" class="quiet-button" type="button" aria-label="تفعيل الوضع الليلي" aria-pressed="false">🌙</button>
-      <button id="open-admin" class="quiet-button" hidden>لوحة الإدارة</button>
-      <button id="logout-button" class="quiet-button" hidden>تسجيل الخروج</button>
-      <a class="quiet-button" href="index.html">الرئيسية</a>
+      <button id="theme-toggle" class="quiet-button theme-control" type="button" aria-label="تفعيل الوضع الليلي" aria-pressed="false"><span aria-hidden="true">🌙</span><span>المظهر</span></button>
+      <button id="app-menu-toggle" class="quiet-button app-menu-toggle" type="button" aria-expanded="false" aria-controls="app-menu"><span aria-hidden="true">☰</span><span>القائمة</span></button>
+      <nav id="app-menu" class="app-menu" aria-label="قائمة التنقل" hidden>
+        <button id="menu-open-conversations" type="button">💬 <span>المحادثات</span></button>
+        <button id="menu-new-direct" type="button">＋ <span>محادثة جديدة</span></button>
+        <button id="menu-new-group" type="button">👥 <span>إنشاء مجموعة</span></button>
+        <button id="menu-show-blocks" type="button">🚫 <span>قائمة الحظر</span></button>
+        <button id="open-admin" type="button" hidden>⚙ <span>لوحة الإدارة</span></button>
+        <a href="index.html">⌂ <span>الصفحة الرئيسية</span></a>
+        <button id="logout-button" type="button" hidden>↪ <span>تسجيل الخروج</span></button>
+      </nav>
     </div>
   </header>
 
@@ -93,8 +100,8 @@
         <div class="sidebar-title">
           <div><span class="tag">محادثاتك</span><h2>الرسائل</h2></div>
           <div class="new-actions">
-            <button id="new-direct" class="icon-button" title="محادثة جديدة" aria-label="محادثة جديدة">＋</button>
-            <button id="new-group" class="icon-button" title="مجموعة جديدة" aria-label="مجموعة جديدة">◎</button>
+            <button id="new-direct" class="icon-button" title="محادثة جديدة" aria-label="محادثة جديدة"><span class="action-symbol">＋</span><span class="action-label">محادثة جديدة</span></button>
+            <button id="new-group" class="icon-button" title="إنشاء مجموعة" aria-label="إنشاء مجموعة"><span class="action-symbol">◎</span><span class="action-label">مجموعة جديدة</span></button>
           </div>
         </div>
         <div class="sidebar-tools">
