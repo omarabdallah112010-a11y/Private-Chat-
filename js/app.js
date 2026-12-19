@@ -207,10 +207,12 @@
     });
   }
 
-  async function derivePasswordWrappingKey(password, salt) {
+  const IDENTITY_KEY_KDF_ITERATIONS = 100000;
+
+  async function derivePasswordWrappingKey(password, salt, iterations = IDENTITY_KEY_KDF_ITERATIONS) {
     const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
     return crypto.subtle.deriveKey(
-      { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
+      { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
       material,
       { name: "AES-GCM", length: 256 },
       false,
@@ -221,7 +223,7 @@
   async function saveIdentity(privateJwk, publicJwk, password) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const wrappingKey = await derivePasswordWrappingKey(password, salt);
+    const wrappingKey = await derivePasswordWrappingKey(password, salt, IDENTITY_KEY_KDF_ITERATIONS);
     const encrypted = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
       wrappingKey,
@@ -229,6 +231,7 @@
     );
     await vaultPut("identities", state.user.id, {
       salt: b64(salt), iv: b64(iv), ciphertext: b64(new Uint8Array(encrypted)),
+      kdfIterations: IDENTITY_KEY_KDF_ITERATIONS,
       publicJwk, createdAt: new Date().toISOString()
     });
   }
@@ -237,7 +240,9 @@
     const local = await vaultGet("identities", state.user.id);
     if (local) {
       try {
-        const wrappingKey = await derivePasswordWrappingKey(password, unb64(local.salt));
+        // Older vault records used 310000 iterations; preserve their exact derivation parameters.
+        const iterations = Number(local.kdfIterations || 310000);
+        const wrappingKey = await derivePasswordWrappingKey(password, unb64(local.salt), iterations);
         const plain = await crypto.subtle.decrypt(
           { name: "AES-GCM", iv: unb64(local.iv) },
           wrappingKey,
