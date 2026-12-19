@@ -558,7 +558,7 @@ async function handleChat(request, env) {
 }
 
 
-async function readJsonBody(request, maxBytes = 48000) {
+async function readJsonBody(request, maxBytes = 96000) {
   const type = request.headers.get("content-type") || "";
   if (!type.toLowerCase().includes("application/json")) throw new Error("JSON_REQUIRED");
   const declared = Number(request.headers.get("content-length") || 0);
@@ -779,14 +779,37 @@ async function handleSendMessage(request, env, conversationId) {
   const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext : "";
   const nonce = typeof body.nonce === "string" ? body.nonce : "";
   const cryptoVersion = Number(body.cryptoVersion);
+  const adminCiphertext = typeof body.adminCiphertext === "string" ? body.adminCiphertext : "";
+  const adminNonce = typeof body.adminNonce === "string" ? body.adminNonce : "";
+  const adminSalt = typeof body.adminSalt === "string" ? body.adminSalt : "";
+  const adminEphemeralPublicKey = body.adminEphemeralPublicKey;
+  const validAdminPublicKey = adminEphemeralPublicKey &&
+    adminEphemeralPublicKey.kty === "EC" && adminEphemeralPublicKey.crv === "P-256" &&
+    typeof adminEphemeralPublicKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.x) &&
+    typeof adminEphemeralPublicKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.y);
   if (!/^[A-Za-z0-9_-]{16,40000}$/.test(ciphertext) ||
-      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1) {
+      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1 ||
+      !/^[A-Za-z0-9_-]{16,40000}$/.test(adminCiphertext) ||
+      !/^[A-Za-z0-9_-]{16,128}$/.test(adminNonce) ||
+      !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminPublicKey) {
     return json({ error: "INVALID_ENCRYPTED_PAYLOAD" }, 400);
   }
+  const adminUserId = await getPrimaryAdminUserId(env);
+  if (!adminUserId) return json({ error: "ADMIN_NOT_CONFIGURED" }, 503);
+  const adminKey = await env.DB.prepare(
+    "SELECT 1 AS ok FROM user_identity_keys WHERE user_id = ?"
+  ).bind(adminUserId).first();
+  if (!adminKey) return json({ error: "ADMIN_KEY_NOT_READY" }, 503);
   const messageId = crypto.randomUUID();
   await env.DB.prepare(
-    "INSERT INTO encrypted_messages (id, conversation_id, sender_id, ciphertext, nonce, crypto_version) VALUES (?, ?, ?, ?, ?, ?)"
-  ).bind(messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion).run();
+    "INSERT INTO encrypted_messages " +
+    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion,
+    adminCiphertext, adminNonce, adminSalt,
+    JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] })
+  ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
   return json({ ok: true, message: { id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion, createdAt: new Date().toISOString() } }, 201);
 }
@@ -1257,12 +1280,55 @@ async function handleAdminAudit(request, env) {
   return json({ ok: true, events: result.results || [] });
 }
 
+async function handleAdminConversations(request, env) {
+  try { await requireAdminRole(request, env, ["admin"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  const result = await env.DB.prepare(
+    "SELECT c.id, c.conversation_type AS type, c.title, c.updated_at AS updatedAt, " +
+    "(SELECT COUNT(*) FROM encrypted_messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL) AS messageCount, " +
+    "(SELECT GROUP_CONCAT(u.username, '، ') FROM conversation_members cm JOIN users u ON u.id = cm.user_id " +
+    "WHERE cm.conversation_id = c.id AND cm.left_at IS NULL) AS participants " +
+    "FROM conversations c WHERE EXISTS (" +
+    "SELECT 1 FROM encrypted_messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL) " +
+    "ORDER BY COALESCE(c.updated_at, c.created_at) DESC LIMIT 100"
+  ).all();
+  return json({ ok: true, conversations: result.results || [] });
+}
+
+async function handleAdminConversationMessages(request, env, conversationId) {
+  let admin;
+  try { admin = await requireAdminRole(request, env, ["admin"]); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
+  if (reason.length < 5) return json({ error: "ADMIN_ACCESS_REASON_REQUIRED" }, 400);
+  const result = await env.DB.prepare(
+    "SELECT m.id, m.sender_id AS senderId, u.username AS senderUsername, u.private_id AS senderPrivateId, " +
+    "m.admin_ciphertext AS adminCiphertext, m.admin_nonce AS adminNonce, m.admin_salt AS adminSalt, " +
+    "m.admin_ephemeral_public_key AS adminEphemeralPublicKey, m.created_at AS createdAt " +
+    "FROM encrypted_messages m JOIN users u ON u.id = m.sender_id " +
+    "WHERE m.conversation_id = ? AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL " +
+    "ORDER BY m.created_at DESC, m.id DESC LIMIT 100"
+  ).bind(conversationId).all();
+  const messages = (result.results || []).reverse();
+  if (!messages.length) return json({ ok: true, messages: [] });
+  await writeAdminAudit(env, admin.userId, null, "admin_message_access", reason, {
+    conversationId, messageCount: messages.length
+  });
+  return json({ ok: true, messages });
+}
+
 async function handleAdminRoute(request, env, url) {
   const path = url.pathname;
   if (path === "/v1/admin/me" && request.method === "GET") return handleAdminMe(request, env);
   if (path === "/v1/admin/users" && request.method === "GET") return handleAdminUsers(request, env, url);
   if (path === "/v1/admin/reports" && request.method === "GET") return handleAdminReports(request, env);
   if (path === "/v1/admin/audit" && request.method === "GET") return handleAdminAudit(request, env);
+  if (path === "/v1/admin/conversations" && request.method === "GET") return handleAdminConversations(request, env);
+  let archiveMatch = path.match(/^\/v1\/admin\/conversations\/([^/]+)\/messages$/);
+  if (archiveMatch && request.method === "POST") return handleAdminConversationMessages(request, env, decodeURIComponent(archiveMatch[1]));
   let match = path.match(/^\/v1\/admin\/reports\/([0-9a-f-]{36})\/status$/i);
   if (match && request.method === "POST") return handleAdminReportStatus(request, env, match[1]);
   match = path.match(/^\/v1\/admin\/users\/(\d{10})\/(block|disable|role)$/);
