@@ -20,7 +20,19 @@ for (const folder of folders) {
 // Android launches the messenger UI instead of the marketing landing page.
 await cp(resolve(root, 'app.html'), resolve(output, 'index.html'));
 
-// Bundle Capgo's native updater bridge for the Capacitor WebView.
+// Embed the exact version used to publish this Android build.
+const packageInfo = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
+const appVersion = process.env.PC_APP_VERSION || packageInfo.version;
+if (!/^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(appVersion)) {
+  throw new Error('Invalid PC_APP_VERSION: ' + appVersion);
+}
+await writeFile(
+  resolve(output, 'js/app-build-info.js'),
+  'window.PRIVATE_CHAT_BUILD_VERSION = ' + JSON.stringify(appVersion.replace(/^v/, '')) + ';\\n',
+  'utf8'
+);
+
+// Bundle the native startup update checker for the Capacitor WebView.
 await build({
   entryPoints: [resolve(root, 'js/live-updates-entry.js')],
   bundle: true,
@@ -31,16 +43,19 @@ await build({
   outfile: resolve(output, 'js/live-updates.bundle.js')
 });
 
-// Inject the OTA bridge only into the native app bundle, not the public website.
+// Inject version metadata and the update checker only into the native app bundle.
 for (const file of ['index.html', 'app.html']) {
   const path = resolve(output, file);
   if (!existsSync(path)) continue;
   let html = await readFile(path, 'utf8');
-  const appScript = '<script src="js/app.js" defer></script>';
+  const appScript = '<script src="js/app.js?v=20261219-updatecheck" defer></script>';
+  const versionScript = '<script src="js/app-build-info.js" defer></script>';
   const updaterScript = '<script src="js/live-updates.bundle.js" defer></script>';
-  if (html.includes(appScript) && !html.includes(updaterScript)) {
-    html = html.replace(appScript, appScript + '\n  ' + updaterScript);
+  const existingAppScript = '<script src="js/app.js?v=20261219-qa7" defer></script>';
+  const appTag = html.includes(appScript) ? appScript : existingAppScript;
+  if (html.includes(appTag)) {
+    html = html.replace(appTag, appTag + '\\n  ' + versionScript + '\\n  ' + updaterScript);
     await writeFile(path, html, 'utf8');
   }
 }
-console.log('Private Chat web assets and native OTA updater prepared in ./www');
+console.log('Private Chat native web assets and release-version metadata prepared in ./www');
