@@ -1304,20 +1304,35 @@ async function handleAdminConversationMessages(request, env, conversationId) {
   catch (error) { return json({ error: error.message }, 400); }
   const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
   if (reason.length < 5) return json({ error: "ADMIN_ACCESS_REASON_REQUIRED" }, 400);
-  const result = await env.DB.prepare(
-    "SELECT m.id, m.sender_id AS senderId, u.username AS senderUsername, u.private_id AS senderPrivateId, " +
+  const beforeCreatedAt = typeof body.beforeCreatedAt === "string" ? body.beforeCreatedAt.slice(0, 32) : "";
+  const beforeId = typeof body.beforeId === "string" ? body.beforeId.slice(0, 40) : "";
+  let result;
+  const select = "SELECT m.id, m.sender_id AS senderId, u.username AS senderUsername, u.private_id AS senderPrivateId, " +
     "m.admin_ciphertext AS adminCiphertext, m.admin_nonce AS adminNonce, m.admin_salt AS adminSalt, " +
     "m.admin_ephemeral_public_key AS adminEphemeralPublicKey, m.created_at AS createdAt " +
-    "FROM encrypted_messages m JOIN users u ON u.id = m.sender_id " +
-    "WHERE m.conversation_id = ? AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL " +
-    "ORDER BY m.created_at DESC, m.id DESC LIMIT 100"
-  ).bind(conversationId).all();
+    "FROM encrypted_messages m JOIN users u ON u.id = m.sender_id ";
+  if (beforeCreatedAt && beforeId) {
+    result = await env.DB.prepare(
+      select + "WHERE m.conversation_id = ? AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL " +
+      "AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?)) " +
+      "ORDER BY m.created_at DESC, m.id DESC LIMIT 100"
+    ).bind(conversationId, beforeCreatedAt, beforeCreatedAt, beforeId).all();
+  } else {
+    result = await env.DB.prepare(
+      select + "WHERE m.conversation_id = ? AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL " +
+      "ORDER BY m.created_at DESC, m.id DESC LIMIT 100"
+    ).bind(conversationId).all();
+  }
   const messages = (result.results || []).reverse();
-  if (!messages.length) return json({ ok: true, messages: [] });
+  if (!messages.length) return json({ ok: true, messages: [], hasMore: false, nextCursor: null });
   await writeAdminAudit(env, admin.userId, null, "admin_message_access", reason, {
-    conversationId, messageCount: messages.length
+    conversationId, messageCount: messages.length, olderPage: !!(beforeCreatedAt && beforeId)
   });
-  return json({ ok: true, messages });
+  const oldest = messages[0];
+  return json({
+    ok: true, messages, hasMore: messages.length === 100,
+    nextCursor: { createdAt: oldest.createdAt, id: oldest.id }
+  });
 }
 
 async function handleAdminRoute(request, env, url) {
