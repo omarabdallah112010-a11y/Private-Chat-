@@ -1249,7 +1249,15 @@
     $("#switch-to-register").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
     showAuthView("register");
-    $("#logout-button").addEventListener("click", () => logout());
+    $("#logout-button").addEventListener("click", () => {
+      closeAppMenu();
+      openDialog("#logout-confirm-dialog");
+    });
+    $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
+    $("#confirm-logout").addEventListener("click", async () => {
+      closeDialog("#logout-confirm-dialog");
+      await logout();
+    });
     $("#close-settings").addEventListener("click", closeSettings);
     $("#save-local-profile").addEventListener("click", saveLocalProfile);
     $("#copy-private-id").addEventListener("click", () => copyPrivateId().catch((error) => status(error.message, true)));
