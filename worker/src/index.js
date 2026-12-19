@@ -204,12 +204,21 @@ async function handleRegister(request, env) {
   if (!email) return json({ error: "EMAIL_REQUIRED" }, 400);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(email) || email.length > 254) return json({ error: "INVALID_EMAIL" }, 400);
   if (password.length < 12 || password.length > 128) return json({ error: "PASSWORD_REQUIREMENTS" }, 400);
-  const existingEmail = await env.DB.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").bind(email).first();
+  let existingEmail, existingUsername, pendingUsername;
+  try {
+    existingEmail = await env.DB.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").bind(email).first();
+    existingUsername = await env.DB.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE").bind(username).first();
+    pendingUsername = await env.DB.prepare("SELECT email FROM email_verifications WHERE username = ? COLLATE NOCASE AND email <> ?").bind(username, email).first();
+  } catch (error) {
+    const diagnosticId = crypto.randomUUID();
+    console.error("PrivateChat registration precheck failed", JSON.stringify({
+      diagnosticId, name: error?.name || "Error",
+      message: String(error?.message || "unknown").slice(0, 240)
+    }));
+    return json({ error: "REGISTRATION_CHECK_FAILED", diagnosticId }, 503);
+  }
   if (existingEmail) return json({ error: "EMAIL_UNAVAILABLE" }, 409);
-  const existingUsername = await env.DB.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE").bind(username).first();
-  if (existingUsername) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
-  const pendingUsername = await env.DB.prepare("SELECT email FROM email_verifications WHERE username = ? COLLATE NOCASE AND email <> ?").bind(username, email).first();
-  if (pendingUsername) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
+  if (existingUsername || pendingUsername) return json({ error: "USERNAME_UNAVAILABLE" }, 409);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
   const codeBytes = new Uint32Array(1);
@@ -1295,13 +1304,19 @@ export default {
       else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
       else response = await handleMessagingRoute(request, env, url);
     } catch (error) {
+      const diagnosticId = crypto.randomUUID();
+      console.error("PrivateChat API request failed", JSON.stringify({
+        diagnosticId, path: url.pathname, method: request.method,
+        name: error?.name || "Error",
+        message: String(error?.message || "unknown").slice(0, 240)
+      }));
       const code = error?.message === "UNAUTHORIZED" ? "UNAUTHORIZED" :
         error?.message === "RATE_LIMITED" ? "RATE_LIMITED" :
         error?.message === "RATE_LIMIT_STORE_UNAVAILABLE" ? "RATE_LIMIT_STORE_UNAVAILABLE" : "REQUEST_FAILED";
       const httpStatus = code === "UNAUTHORIZED" ? 401 :
         code === "RATE_LIMITED" ? 429 :
         code === "RATE_LIMIT_STORE_UNAVAILABLE" ? 503 : 500;
-      response = json({ error: code }, httpStatus);
+      response = json({ error: code, diagnosticId }, httpStatus);
     }
     if (response) {
       const merged = new Headers(response.headers);
