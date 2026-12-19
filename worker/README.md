@@ -34,7 +34,7 @@ The message table stores ciphertext, nonce, and crypto version only. The server 
 3. Apply migrations with npm run db:migrate:remote.
 4. Configure Worker secrets. At minimum:
    - AUTH_JWT_SECRET: random secret with at least 32 characters.
-   - ADMIN_USER_ID: the UUID (user.id) of the designated primary admin account, set only after the account is created. This account is exposed in the app as Admin ID 0; ordinary users cannot assign themselves this identity.
+   - ADMIN_EMAIL: the verified email address of the primary administrator account. The Worker maps that verified account to Admin ID 0; ordinary users cannot assign themselves this identity.
    - Optional provider secrets: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
 5. Set ALLOWED_ORIGINS to the exact production website origin. The checked-in configuration allows the GitHub Pages origin and Capacitor Android's `https://localhost` origin.
 6. Deploy with npm run deploy:worker.
@@ -79,7 +79,7 @@ Direct-message keys are derived client-side using ECDH and HKDF. Group keys are 
 
 ## Admin and moderation
 
-The primary administrator is selected only by the ADMIN_USER_ID Worker secret. The UI and direct-chat lookup label that account Admin ID 0; the database account UUID is never chosen by a user.
+The primary administrator is selected by the ADMIN_EMAIL Worker secret, which must match a verified account email. The UI and direct-chat lookup label that account Admin ID 0; the database account UUID is never chosen by a user. The UI and direct-chat lookup label that account Admin ID 0; the database account UUID is never chosen by a user.
 
 - GET /v1/admin/me
 - GET /v1/admin/users?q=...
