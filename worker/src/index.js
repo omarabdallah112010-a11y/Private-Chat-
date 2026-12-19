@@ -303,8 +303,8 @@ async function handleLogin(request, env) {
     return json({ error: "INVALID_CREDENTIALS" }, 401);
   }
   const user = await env.DB.prepare(
-    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE disabled_at IS NULL AND (username = ? COLLATE NOCASE OR private_id = ?) LIMIT 1"
-  ).bind(identifier, identifier).first();
+    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE disabled_at IS NULL AND (username = ? COLLATE NOCASE OR private_id = ? OR email = ? COLLATE NOCASE) LIMIT 1"
+  ).bind(identifier, identifier, identifier).first();
   const salt = user ? base64UrlToBytes(user.password_salt) : new Uint8Array(16);
   const computed = await passwordHash(password, salt);
   if (!user || !constantTimeEqual(computed, user.password_hash)) {
