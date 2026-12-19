@@ -196,6 +196,10 @@ jobs:
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
+      - name: Apply Private Chat launcher icon
+        run: |
+          python3 -m pip install --quiet CairoSVG
+          python3 scripts/generate-android-icons.py
 
       - name: Build APK (retry transient Maven and Google repository rate limits)
         run: |
@@ -272,6 +276,10 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+      - name: Apply Private Chat launcher icon
+        run: |
+          python3 -m pip install --quiet CairoSVG
+          python3 scripts/generate-android-icons.py
 
       - name: Verify Android target API
         run: |
