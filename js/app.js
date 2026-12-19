@@ -22,6 +22,7 @@
     lastMessagesSignature: null
   };
   let pendingRegistration = null;
+  let adminArchiveContext = null;
 
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -931,15 +932,31 @@
   async function openAdminConversation(conversationId) {
     const reason = prompt("اكتب سبب الاطلاع الإداري على هذه المحادثة (سيُسجّل في سجل الإدارة):", "مراجعة أمنية");
     if (!reason || reason.trim().length < 5) return;
-    const data = await api("/v1/admin/conversations/" + encodeURIComponent(conversationId) + "/messages", {
-      method: "POST", body: JSON.stringify({ reason: reason.trim() })
-    });
     const host = $("#admin-conversation-messages");
     host.replaceChildren();
     host.hidden = false;
     const heading = document.createElement("h3");
     heading.textContent = "محتوى المحادثة";
-    host.append(heading);
+    const list = document.createElement("div");
+    list.id = "admin-archive-message-list";
+    host.append(heading, list);
+    adminArchiveContext = { conversationId, reason: reason.trim(), before: null };
+    await loadAdminConversationPage(false);
+  }
+
+  async function loadAdminConversationPage(older) {
+    if (!adminArchiveContext) return;
+    const context = adminArchiveContext;
+    const body = { reason: context.reason };
+    if (older && context.before) {
+      body.beforeCreatedAt = context.before.createdAt;
+      body.beforeId = context.before.id;
+    }
+    const data = await api("/v1/admin/conversations/" + encodeURIComponent(context.conversationId) + "/messages", {
+      method: "POST", body: JSON.stringify(body)
+    });
+    const list = $("#admin-archive-message-list");
+    const fragment = document.createDocumentFragment();
     for (const message of data.messages || []) {
       const bubble = document.createElement("article");
       bubble.className = "admin-archive-message";
@@ -951,13 +968,29 @@
       const meta = document.createElement("small");
       meta.textContent = parseServerDate(message.createdAt).toLocaleString("ar-EG");
       bubble.append(sender, content, meta);
-      host.append(bubble);
+      fragment.append(bubble);
     }
-    if (!(data.messages || []).length) {
+    if (older && list.firstChild) list.insertBefore(fragment, list.firstChild);
+    else list.append(fragment);
+    if (!older && !(data.messages || []).length) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
       empty.textContent = "لا توجد رسائل قابلة للعرض في هذه المحادثة.";
-      host.append(empty);
+      list.append(empty);
+    }
+    context.before = data.nextCursor;
+    $("#admin-archive-load-older")?.remove();
+    if (data.hasMore) {
+      const button = document.createElement("button");
+      button.id = "admin-archive-load-older";
+      button.type = "button";
+      button.className = "quiet-button";
+      button.textContent = "تحميل رسائل أقدم";
+      button.addEventListener("click", () => {
+        button.disabled = true;
+        loadAdminConversationPage(true).catch(error => status(error.message, true));
+      });
+      $("#admin-conversation-messages").append(button);
     }
     status("تم تسجيل عملية الاطلاع في سجل الإدارة.");
   }
@@ -1295,6 +1328,7 @@
     $("#messenger").hidden = true;
     $("#blocks-panel").hidden = true;
     $("#admin-panel").hidden = true;
+    adminArchiveContext = null;
     $("#admin-conversations").replaceChildren();
     $("#admin-conversation-messages").replaceChildren();
     $("#admin-conversation-messages").hidden = true;
