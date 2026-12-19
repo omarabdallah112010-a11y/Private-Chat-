@@ -117,6 +117,11 @@ jobs:
           }
           if "ciphertext" not in columns or "nonce" not in columns or "body" in columns:
               raise SystemExit("Encrypted messages table must not contain plaintext body")
+          admin_archive_columns = {
+              "admin_ciphertext", "admin_nonce", "admin_salt", "admin_ephemeral_public_key"
+          }
+          if not admin_archive_columns.issubset(columns):
+              raise SystemExit("Administrator message archive columns are incomplete")
 
           db.execute(
               "INSERT INTO users (id, private_id, username, password_hash, password_salt) VALUES (?, ?, ?, ?, ?)",
@@ -170,7 +175,7 @@ jobs:
               "handleSendMessage", "handleListMessages", "handleBlockUser",
               "/v1/me/key", "/v1/users/keys", "handleGetIdentityKeys",
               "handleStoreGroupEnvelopes", "/key-envelopes",
-              "/v1/admin/me", "/v1/admin/users", "/v1/admin/reports", "/ready"
+              "/v1/admin/me", "/v1/admin/users", "/v1/admin/reports", "/v1/admin/conversations", "handleAdminConversationMessages", "/ready"
           ]
           missing_routes = [route for route in required_routes if route not in worker_source]
           if missing_routes:
