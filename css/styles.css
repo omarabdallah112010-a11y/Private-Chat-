@@ -793,3 +793,13 @@ img {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Matching iOS-inspired blue / aqua identity */
+:root{--primary:#087fe8;--primary-bright:#12b9d5;--primary-soft:#e8f5ff;--background:#f2f6fb;--surface:#fff;--surface-alt:#eaf1f8;--text:#142b43;--muted:#718399;--border:rgba(100,132,164,.17);--shadow:0 14px 40px rgba(27,76,124,.10)}
+body[data-theme="dark"]{--primary:#55b9ff;--primary-bright:#42d6d0;--primary-soft:#183d59;--background:#081722;--surface:#112536;--surface-alt:#1b3449;--text:#edf7ff;--muted:#9cb3c8;--border:rgba(155,190,220,.16)}
+.logo{border-radius:15px;background:linear-gradient(145deg,#0878ee,#08b8d2 62%,#13d5b9);box-shadow:0 7px 18px rgba(8,139,208,.24)}
+.header{background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(22px) saturate(1.5);-webkit-backdrop-filter:blur(22px) saturate(1.5)}
+.feature,.download,.phone{border-color:var(--border);border-radius:25px;box-shadow:var(--shadow)}
+.primary-button{border-radius:15px;background:linear-gradient(135deg,#087fe8,#0bb7ce)}
+.secondary-button{border-radius:15px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
