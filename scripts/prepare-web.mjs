@@ -46,7 +46,7 @@ for (const file of ['index.html', 'app.html']) {
   let html = await readFile(path, 'utf8');
   const versionScript = '<script src="js/app-build-info.js" defer></script>';
   const updaterScript = '<script src="js/live-updates.bundle.js" defer></script>';
-  const appScriptPattern = /(<script\\s+src=["']js\\/app\\.js(?:\\?[^"']*)?["']\\s+defer><\\/script>)/;
+  const appScriptPattern = /(<script\s+src=["']js\/app\.js(?:\?[^"']*)?["']\s+defer><\/script>)/;
 
   if (!html.includes(versionScript) && !html.includes(updaterScript)) {
     if (!appScriptPattern.test(html)) {
@@ -54,9 +54,10 @@ for (const file of ['index.html', 'app.html']) {
     }
     html = html.replace(
       appScriptPattern,
-      '$1\\n  ' + versionScript + '\\n  ' + updaterScript
+      '$1\n  ' + versionScript + '\n  ' + updaterScript
     );
     await writeFile(path, html, 'utf8');
   }
 }
+
 console.log('Private Chat native web assets and release-version metadata prepared in ./www');
