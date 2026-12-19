@@ -139,3 +139,45 @@
 .auth-switch-note{margin-top:14px;text-align:center;color:var(--muted);font-size:13px}
 .text-button{border:0;background:transparent;color:var(--primary);font:inherit;font-weight:800;cursor:pointer}
 @media(max-width:560px){.auth-tabs{margin-bottom:14px}.auth-card{padding:17px}.setup-panel{padding:18px}}
+
+
+/* Refined app header and labelled navigation */
+.app-header{position:sticky;top:0;z-index:50;min-height:76px;padding:10px clamp(14px,4vw,56px);gap:14px}
+.app-header .brand{flex:0 0 auto}
+.app-header-actions{position:relative;display:flex;align-items:center;gap:9px;min-width:0}
+.app-header-actions .quiet-button{min-height:42px;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.app-menu-toggle{font-weight:800}
+.app-menu{position:absolute;top:calc(100% + 12px);right:0;z-index:100;width:min(280px,calc(100vw - 28px));padding:9px;border:1px solid var(--border);border-radius:17px;background:var(--surface);box-shadow:0 18px 48px rgba(12,48,54,.18);display:grid;gap:5px}
+.app-menu[hidden]{display:none!important}
+.app-menu button,.app-menu a{width:100%;min-height:45px;display:flex;align-items:center;gap:11px;padding:10px 12px;border:0;border-radius:11px;background:transparent;color:var(--text);font:inherit;font-weight:700;text-align:right;cursor:pointer}
+.app-menu button:hover,.app-menu a:hover{background:var(--primary-soft);color:var(--primary)}
+.app-menu button[hidden]{display:none!important}
+.theme-control{font-weight:700}
+.new-actions{align-items:stretch}
+.icon-button{width:auto;min-width:76px;height:auto;min-height:68px;padding:8px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.action-symbol{font-size:23px;line-height:1.2}
+.action-label{font-size:11px;line-height:1.4;white-space:nowrap}
+.sidebar-tools .quiet-button{width:100%;min-height:42px}
+@media(max-width:760px){
+ .app-header{min-height:66px;padding:8px 12px;gap:8px}
+ .app-header .brand{font-size:17px;gap:7px}
+ .app-header .logo{width:36px;height:36px;border-radius:12px}
+ .app-header-actions{gap:6px}
+ .app-header-actions .quiet-button{min-height:40px;padding:7px 10px;font-size:12px}
+ .account-label{display:none}
+ .app-menu{top:calc(100% + 9px);right:0}
+ .messenger{height:calc(100dvh - 66px)}
+ .sidebar-title{flex-direction:row;align-items:center;padding:14px 13px}
+ .sidebar-title h2{font-size:20px}
+ .new-actions{width:auto;gap:8px}
+ .icon-button{min-width:88px;min-height:64px;padding:7px 8px}
+ .action-label{font-size:11px}
+ .sidebar-tools{padding:10px 12px}
+ .sidebar-tools input{font-size:14px;padding:12px}
+ .sidebar-tools .quiet-button{font-size:13px;padding:9px}
+}
+@media(max-width:380px){
+ .app-header .brand>span:last-child{display:none}
+ .theme-control>span:last-child{display:none}
+ .app-header-actions .quiet-button{padding-inline:9px}
+}
