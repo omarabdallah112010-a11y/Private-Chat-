@@ -106,3 +106,30 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/health" -o /tmp/health.json
           curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$BASE/ready" -o /tmp/ready.json
           python3 -c 'import json; h=json.load(open("/tmp/health.json")); r=json.load(open("/tmp/ready.json")); assert h.get("ok") is True and h.get("service") == "Private Chat API"; assert r.get("ok") is True; print("Worker health, D1, and authentication are ready."); print("Email verification:", "ready" if r.get("checks", {}).get("emailVerificationAvailable") else "not configured")'
+
+      - name: Verify browser CORS preflight
+        run: |
+          set -e
+          BASE="https://private-chat-api.omar-abdallah112010.workers.dev"
+          ORIGIN="https://omarabdallah112010-a11y.github.io"
+          STATUS=$(curl --silent --show-error -X OPTIONS "$BASE/v1/auth/login" \
+            -H "Origin: $ORIGIN" \
+            -H "Access-Control-Request-Method: POST" \
+            -H "Access-Control-Request-Headers: authorization,content-type" \
+            -D /tmp/cors-headers.txt -o /dev/null -w "%{http_code}")
+          python3 - "$STATUS" <<'PY'
+          import sys
+          status = sys.argv[1]
+          headers = {}
+          for line in open("/tmp/cors-headers.txt", encoding="utf-8"):
+              if ":" in line:
+                  key, value = line.split(":", 1)
+                  headers[key.strip().lower()] = value.strip()
+          assert status == "204", f"CORS preflight returned HTTP {status}"
+          assert headers.get("access-control-allow-origin") == "https://omarabdallah112010-a11y.github.io", "CORS origin header mismatch"
+          methods = headers.get("access-control-allow-methods", "").upper()
+          assert "POST" in methods and "OPTIONS" in methods, "CORS methods header is incomplete"
+          allowed = headers.get("access-control-allow-headers", "").lower()
+          assert "authorization" in allowed and "content-type" in allowed, "CORS request headers are not allowed"
+          print("Browser CORS preflight passed for GitHub Pages origin.")
+          PY
