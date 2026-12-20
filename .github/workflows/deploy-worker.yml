@@ -75,6 +75,36 @@ jobs:
           JWT_SECRET: ${{ secrets.AUTH_JWT_SECRET }}
         run: printf '%s' "$JWT_SECRET" | npx wrangler secret put AUTH_JWT_SECRET --config worker/wrangler.toml
 
+      - name: Configure AI provider secrets when available
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          configured=0
+          if [ -n "$GEMINI_API_KEY" ]; then
+            printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY --config worker/wrangler.toml
+            echo "Gemini provider secret configured."
+            configured=1
+          else
+            echo "::warning::GEMINI_API_KEY is not configured; Gemini will be skipped."
+          fi
+          if [ -n "$GROQ_API_KEY" ]; then
+            printf '%s' "$GROQ_API_KEY" | npx wrangler secret put GROQ_API_KEY --config worker/wrangler.toml
+            echo "Groq fallback secret configured."
+            configured=1
+          else
+            echo "::warning::GROQ_API_KEY is not configured; Groq fallback will be skipped."
+          fi
+          if [ -n "$OPENROUTER_API_KEY" ]; then
+            printf '%s' "$OPENROUTER_API_KEY" | npx wrangler secret put OPENROUTER_API_KEY --config worker/wrangler.toml
+            echo "OpenRouter fallback secret configured."
+            configured=1
+          fi
+          if [ "$configured" -eq 0 ]; then
+            echo "::warning::No external AI provider secrets are configured. The Worker will only attempt its Cloudflare AI binding."
+          fi
+
       - name: Configure email verification when available
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
