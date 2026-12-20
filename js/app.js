@@ -906,71 +906,69 @@
     host.scrollTop = host.scrollHeight;
   }
 
+  function buildAdminAiWorkspace(query) {
+    const workspace = state.adminWorkspace;
+    const normalized = String(query || "").toLocaleLowerCase("ar");
+    const privateId = normalized.match(/\b\d{10}\b/)?.[0] || "";
+    const words = normalized.split(/[^\p{L}\p{N}_]+/u).filter(word => word.length >= 3).slice(0, 8);
+    const score = (value) => {
+      const text = String(value || "").toLocaleLowerCase("ar");
+      let total = 0;
+      for (const word of words) if (text.includes(word)) total += 1;
+      return total;
+    };
+    const users = [...workspace.users].sort((x, y) => {
+      const xs = (privateId && x.privateId === privateId ? 100 : 0) + score(x.username + " " + x.email);
+      const ys = (privateId && y.privateId === privateId ? 100 : 0) + score(y.username + " " + y.email);
+      return ys - xs;
+    }).slice(0, 30);
+    const relevantIds = new Set(users.map(user => user.privateId));
+    const conversations = [...workspace.conversations].sort((x, y) => {
+      const xs = (privateId && (x.participantPrivateIds || "").split(",").includes(privateId) ? 100 : 0) + score(x.title + " " + x.participants);
+      const ys = (privateId && (y.participantPrivateIds || "").split(",").includes(privateId) ? 100 : 0) + score(y.title + " " + y.participants);
+      return ys - xs;
+    }).slice(0, 30);
+    const messages = [...workspace.messages].map(message => ({
+      ...message,
+      _score: (privateId && message.senderPrivateId === privateId ? 100 : 0) +
+        (relevantIds.has(message.senderPrivateId) ? 10 : 0) + score(message.content)
+    })).sort((x, y) => y._score - x._score || String(y.createdAt).localeCompare(String(x.createdAt)))
+      .slice(0, 35).map(({ _score, id, ...message }) => ({ ...message, content: String(message.content || "").slice(0, 900) }));
+    const reports = [...workspace.reports].slice(0, 20);
+    const audit = [...workspace.audit].slice(-20);
+    return {
+      users, conversations, messages, reports, audit,
+      coverage: "هذه لقطة محدودة من البيانات التي حمّلها المدير في صفحة الإدارة الحالية فقط. عدد الحسابات المحمّلة: " +
+        workspace.users.length + "، المحادثات المحمّلة: " + workspace.conversations.length +
+        "، الرسائل التي فتحها وفك تشفيرها المدير: " + workspace.messages.length +
+        ". قد تكون هناك صفحات حسابات أو محادثات أخرى لم تُحمّل، وقد تكون رسائل أقدم لم تُفتح. الرسائل القديمة التي لا تحتوي نسخة مخصصة لمفتاح الإدارة غير متاحة."
+    };
+  }
+
   async function sendAdminAiMessage(event) {
     event.preventDefault();
     if (state.adminRole !== "admin") return;
     const input = $("#admin-ai-input");
     const textValue = input.value.trim();
     if (!textValue) return;
-    const actionPatterns = [
-      { regex: /^(?:احظر|حظر)\s+(?:المستخدم\s+)?(\d{10})$/i, type: "block_user", label: "حظر المستخدم" },
-      { regex: /^(?:الغِ الحظر|الغاء الحظر|إلغاء الحظر)\s+(?:عن\s+)?(?:المستخدم\s+)?(\d{10})$/i, type: "unblock_user", label: "إلغاء حظر المستخدم" },
-      { regex: /^(?:عطّل|تعطيل)\s+(?:المستخدم\s+)?(\d{10})$/i, type: "disable_user", label: "تعطيل الحساب" },
-      { regex: /^(?:فعّل|تفعيل)\s+(?:المستخدم\s+)?(\d{10})$/i, type: "enable_user", label: "تفعيل الحساب" }
-    ];
-    const matched = actionPatterns.map(item => ({ ...item, match: textValue.match(item.regex) })).find(item => item.match);
     input.value = "";
     state.adminAiHistory.push({ role: "user", content: textValue });
     renderAdminAiMessages();
-    if (matched) {
-      const privateId = matched.match[1];
-      if (!confirm("تأكيد " + matched.label + " ذي Private ID: " + privateId + "؟ سيتم تسجيل الإجراء في سجل الإدارة.")) {
-        state.adminAiHistory.push({ role: "assistant", content: "تم إلغاء الإجراء؛ لم يتم تغيير الحساب." });
-        renderAdminAiMessages();
-        return;
-      }
-      try {
-        const result = await api("/v1/admin/ai/action", {
-          method: "POST",
-          body: JSON.stringify({ confirmed: true, action: { type: matched.type, privateId, reason: "إجراء مؤكد من مساعد الإدارة" } })
-        });
-        state.adminAiHistory.push({ role: "assistant", content: "تم تنفيذ الإجراء وتسجيله في سجل الإدارة: " + matched.label + " · Private ID " + result.privateId + "." });
-      } catch (error) {
-        state.adminAiHistory.push({ role: "assistant", content: "لم يتم تنفيذ الإجراء: " + error.message });
-      }
-      renderAdminAiMessages();
-      return;
-    }
-    const reportMatch = textValue.match(/^(?:راجع البلاغ|أغلق البلاغ)\s+([0-9a-f-]{36})$/i);
-    if (reportMatch) {
-      const nextStatus = textValue.startsWith("راجع") ? "reviewed" : "closed";
-      if (!confirm((nextStatus === "reviewed" ? "تأكيد وضع البلاغ كمُراجع؟" : "تأكيد إغلاق البلاغ؟") + " سيتم تسجيل الإجراء.")) {
-        state.adminAiHistory.push({ role: "assistant", content: "تم إلغاء الإجراء؛ لم يتم تغيير البلاغ." });
-      } else {
-        try {
-          await api("/v1/admin/ai/action", { method: "POST", body: JSON.stringify({
-            confirmed: true, action: { type: "set_report_status", reportId: reportMatch[1], status: nextStatus, reason: "إجراء مؤكد من مساعد الإدارة" }
-          }) });
-          state.adminAiHistory.push({ role: "assistant", content: "تم تحديث حالة البلاغ وتسجيل الإجراء." });
-        } catch (error) {
-          state.adminAiHistory.push({ role: "assistant", content: "لم يتم تحديث البلاغ: " + error.message });
-        }
-      }
-      renderAdminAiMessages();
-      return;
-    }
     const button = $("#admin-ai-form button");
     button.disabled = true;
     try {
       const result = await api("/v1/admin/ai/chat", {
         method: "POST",
-        body: JSON.stringify({ messages: state.adminAiHistory.slice(-12), workspace: { ...state.adminWorkspace, coverage: "البيانات المرسلة هي فقط ما حمّلته صفحة الإدارة في هذه الجلسة. المستخدمون: " + state.adminWorkspace.users.length + "؛ المحادثات: " + state.adminWorkspace.conversations.length + "؛ الرسائل المفكوكة والمحملة: " + state.adminWorkspace.messages.length + " (قد توجد رسائل أقدم لم تُحمّل بعد). الرسائل القديمة التي لا تملك نسخة مشفرة لمفتاح الإدارة غير متاحة." } })
+        body: JSON.stringify({
+          messages: state.adminAiHistory.slice(-8),
+          workspace: buildAdminAiWorkspace(textValue)
+        })
       });
       if (!result.assistant?.content) throw new Error("لم يصل رد من مساعد الإدارة.");
       state.adminAiHistory.push({ role: "assistant", content: result.assistant.content });
-      if (result.usage?.exemptFromDailyLimit) status("مساعد الإدارة · غير خاضع للحد اليومي (مع بقاء حد الطلبات في الدقيقة).");
+      status("مساعد الإدارة بحث في البيانات المحمّلة من صفحتك الخاصة فقط.");
     } catch (error) {
-      state.adminAiHistory.push({ role: "assistant", content: "تعذر إكمال الطلب: " + error.message });
+      state.adminAiHistory.push({ role: "assistant", content: "تعذر إكمال البحث: " + error.message });
     } finally {
       button.disabled = false;
       renderAdminAiMessages();
@@ -1065,7 +1063,9 @@
       return;
     }
     const data = await api("/v1/admin/users?q=" + encodeURIComponent(query));
-    state.adminWorkspace.users = data.users || [];
+    const existingUsers = new Map(state.adminWorkspace.users.map(user => [user.privateId, user]));
+    for (const user of data.users || []) existingUsers.set(user.privateId, user);
+    state.adminWorkspace.users = Array.from(existingUsers.values());
     const host = $("#admin-users");
     host.replaceChildren();
     for (const user of data.users || []) {
@@ -1075,7 +1075,7 @@
       const name = document.createElement("strong");
       name.textContent = user.username;
       const meta = document.createElement("small");
-      meta.textContent = "Private ID: " + user.privateId + (user.disabledAt ? " · معطل" : " · نشط") +
+      meta.textContent = "Private ID: " + user.privateId + " · " + (user.email || "بريد غير متاح") + (user.disabledAt ? " · معطل" : " · نشط") +
         (user.role ? " · الدور: " + user.role : "");
       info.append(name, meta);
       const actions = document.createElement("div");
@@ -1736,6 +1736,8 @@
       $("#messenger").hidden = false;
     });
     $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));
+    $("#admin-users-more").addEventListener("click", () => loadMoreAdminUsers().catch(error => status(error.message, true)));
+    $("#admin-conversations-more").addEventListener("click", () => loadMoreAdminConversations().catch(error => status(error.message, true)));
     $("#admin-search-button").addEventListener("click", () => searchAdminUsers().catch((error) => status(error.message, true)));
 
     $("#admin-query").addEventListener("keydown", (event) => {
