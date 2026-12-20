@@ -928,10 +928,11 @@
       const ys = (privateId && (y.participantPrivateIds || "").split(",").includes(privateId) ? 100 : 0) + score(y.title + " " + y.participants);
       return ys - xs;
     }).slice(0, 20);
+    const conversationIds = new Set(conversations.map(item => item.id));
     const messages = [...workspace.messages].map(message => ({
       ...message,
       _score: (privateId && message.senderPrivateId === privateId ? 100 : 0) +
-        (relevantIds.has(message.senderPrivateId) ? 10 : 0) + score(message.content)
+        (relevantIds.has(message.senderPrivateId) ? 10 : 0) + (conversationIds.has(message.conversationId) ? 80 : 0) + score(message.content)
     })).sort((x, y) => y._score - x._score || String(y.createdAt).localeCompare(String(x.createdAt)))
       .slice(0, 20).map(({ _score, id, ...message }) => ({ ...message, content: String(message.content || "").slice(0, 600) }));
     const reports = [...workspace.reports].slice(0, 12);
