@@ -1342,12 +1342,13 @@ async function handleAdminConversationMessages(request, env, conversationId) {
 async function buildAdminAiContext(env, query) {
   const context = {};
   const privateId = query.match(/\b\d{10}\b/)?.[0];
-  if (privateId) {
+  const usernameMatch = query.match(/(?:المستخدم|حساب)\s+([A-Za-z0-9_ء-ي]{3,24})/i);
+  if (privateId || usernameMatch) {
     const user = await env.DB.prepare(
       "SELECT u.private_id AS privateId, u.username, u.created_at AS createdAt, u.disabled_at AS disabledAt, " +
       "(SELECT role FROM user_roles r WHERE r.user_id = u.id) AS role " +
-      "FROM users u WHERE u.private_id = ? LIMIT 1"
-    ).bind(privateId).first();
+      "FROM users u WHERE u.private_id = ? OR u.username = ? COLLATE NOCASE LIMIT 1"
+    ).bind(privateId || usernameMatch[1], privateId || usernameMatch[1]).first();
     context.user = user || null;
   }
   if (/بلاغ|بلاغات|reports|report/i.test(query)) {
@@ -1402,7 +1403,7 @@ async function handleAdminAiChat(request, env) {
   let messages;
   try { messages = validateMessages(body.messages); }
   catch (error) { return json({ error: error.message }, 400); }
-  const query = messages[messages.length - 1].content;
+  const query = messages.filter(message => message.role === "user").map(message => message.content).join(" ");
   let context;
   try { context = await buildAdminAiContext(env, query); }
   catch { return json({ error: "ADMIN_CONTEXT_UNAVAILABLE" }, 503); }
