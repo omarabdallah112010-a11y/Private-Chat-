@@ -1311,7 +1311,7 @@ async function handleAdminConversations(request, env) {
     "(SELECT GROUP_CONCAT(u.private_id, ',') FROM conversation_members cm JOIN users u ON u.id = cm.user_id " +
     "WHERE cm.conversation_id = c.id AND cm.left_at IS NULL) AS participantPrivateIds " +
     "FROM conversations c WHERE EXISTS (" +
-    "SELECT 1 FROM encrypted_messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL) " +
+    "SELECT 1 FROM encrypted_messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) " +
     "ORDER BY COALESCE(c.updated_at, c.created_at) DESC LIMIT 101 OFFSET ?"
   ).bind(offset).all();
   const rows = result.results || [];
