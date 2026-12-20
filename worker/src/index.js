@@ -1341,7 +1341,7 @@ async function handleAdminConversationMessages(request, env, conversationId) {
 
 async function buildAdminAiContext(env, query) {
   const context = {};
-  const privateId = query.match(/\\b\\d{10}\\b/)?.[0];
+  const privateId = query.match(/\b\d{10}\b/)?.[0];
   if (privateId) {
     const user = await env.DB.prepare(
       "SELECT u.private_id AS privateId, u.username, u.created_at AS createdAt, u.disabled_at AS disabledAt, " +
@@ -1454,7 +1454,7 @@ async function handleAdminAiAction(request, env) {
   const type = action?.type;
   if (["block_user", "unblock_user", "disable_user", "enable_user"].includes(type)) {
     const privateId = String(action.privateId || "");
-    if (!/^\\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+    if (!/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
     const target = await env.DB.prepare("SELECT id FROM users WHERE private_id = ?").bind(privateId).first();
     if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
     const primaryAdminId = await getPrimaryAdminUserId(env);
