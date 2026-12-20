@@ -1251,8 +1251,7 @@ async function handleAdminReportStatus(request, env, reportId) {
 async function handleAdminUserAction(request, env, privateId, action) {
   let admin;
   const adminUserId = await getPrimaryAdminUserId(env);
-  const roles = action === "role" ? ["admin"] : ["admin", "moderator"];
-  try { admin = await requireAdminRole(request, env, roles); }
+  try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
   const target = await env.DB.prepare(
