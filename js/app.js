@@ -1511,6 +1511,8 @@
     $("#admin-conversation-messages").hidden = true;
     $("#open-admin").hidden = true;
     state.adminRole = null;
+    state.adminAiHistory = [];
+    $("#admin-ai-messages")?.replaceChildren();
     $("#active-chat").hidden = true;
     $("#chat-empty").hidden = false;
     $("#setup-panel").hidden = false;
