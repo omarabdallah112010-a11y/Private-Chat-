@@ -35,7 +35,7 @@ The message table stores ciphertext, nonce, and crypto version only. The server 
 4. Configure Worker secrets. At minimum:
    - AUTH_JWT_SECRET: random secret with at least 32 characters.
    - ADMIN_EMAIL: the verified email address of the primary administrator account. The Worker maps that verified account to Admin ID 0; ordinary users cannot assign themselves this identity.
-   - Optional provider secrets: GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY.
+   - Add GitHub Actions secrets `GEMINI_API_KEY` (primary) and `GROQ_API_KEY` (fallback). Optional `OPENROUTER_API_KEY` is a further fallback. The deployment workflow transfers these as Cloudflare Worker secrets without printing their values. Never put provider keys in browser JavaScript or commit them.
 5. Set ALLOWED_ORIGINS to the exact production website origin. The checked-in configuration allows the GitHub Pages origin and Capacitor Android's `https://localhost` origin.
 6. Deploy with npm run deploy:worker.
 7. Open app.html. The production Worker URL is built into the app; users do not need to enter a server address.
