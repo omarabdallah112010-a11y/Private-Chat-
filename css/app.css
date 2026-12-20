@@ -1013,3 +1013,59 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 @media(prefers-reduced-motion:reduce){
   .app-page *{scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
+
+
+/* Approved Private Chat blue/cyan visual system — layout-only overrides */
+:root{--primary:#0878ee;--primary-soft:rgba(8,120,238,.12);--background:#edf5ff;--surface:#fff;--surface-alt:#eaf3ff;--text:#09265c;--muted:#54709e;--border:#cfe1fb;--shadow:0 16px 42px rgba(5,53,130,.13)}
+.app-page{background:linear-gradient(145deg,#eaf4ff 0%,#f8fbff 52%,#e6f2ff 100%);color:#09265c}
+.app-header{background:linear-gradient(110deg,#062d80,#0759c7 62%,#087eea);color:#fff;border:0;box-shadow:0 8px 24px rgba(0,47,125,.24)}
+.app-header .brand,.app-header .account-label{color:#fff}
+.app-header .logo{width:44px;height:44px;object-fit:contain;background:transparent;border-radius:12px;box-shadow:none}
+.app-header .quiet-button{color:#fff;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22)}
+.messenger{border:1px solid #c7ddfb;border-radius:24px;background:#fff;box-shadow:0 18px 48px rgba(4,55,137,.16)}
+.conversation-sidebar{background:#fff;border-color:#d8e7fb}
+.sidebar-title{background:linear-gradient(110deg,#07317f,#086be0);color:#fff;border:0}
+.sidebar-title .tag{color:#bdeeff}
+.sidebar-title h2{color:#fff}
+.icon-button{background:linear-gradient(145deg,#0aa8ff,#0759d8);color:#fff;border:0;border-radius:16px;box-shadow:0 7px 18px rgba(0,104,230,.24)}
+.section-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:10px 12px;background:#0752b9;border:0}
+.section-tab{min-width:0;border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:10px 5px;background:rgba(255,255,255,.09);color:#eaf7ff;font-weight:800}
+.section-tab.active{background:#fff;color:#0758c9;box-shadow:0 4px 12px rgba(0,0,0,.12)}
+.sidebar-tools{background:#f6faff;border-color:#e0ecfb}
+.sidebar-tools input{background:#fff;border-color:#d5e5fb;border-radius:999px}
+.conversation-item{padding:14px 16px;border-bottom:1px solid #edf3fc}
+.conversation-item:hover,.conversation-item.active{background:#edf6ff}
+.conversation-avatar{background:linear-gradient(145deg,#17caff,#0758d9);box-shadow:0 5px 14px rgba(0,103,226,.2)}
+.chat-panel{background:#f5f9ff}
+.chat-header{background:linear-gradient(110deg,#07317f,#086be0);color:#fff;border:0}
+.chat-header h2,.chat-header small{color:#fff}
+.chat-header .quiet-button{color:#fff;background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.22)}
+.message-list{background-color:#eaf3ff;background-image:radial-gradient(rgba(8,120,238,.06) 1px,transparent 1px);background-size:18px 18px}
+.chat-message{border:1px solid #d8e7fa;background:#fff;border-radius:17px;box-shadow:0 3px 9px rgba(0,43,110,.06)}
+.chat-message.mine{background:linear-gradient(145deg,#d8efff,#a8d8ff);color:#08295f;border-color:#8ecaff;border-bottom-left-radius:5px}
+.chat-message.theirs{border-bottom-right-radius:5px}
+.send-form{background:#fff;border-top:1px solid #dceafb}
+.send-form input{border-radius:999px;background:#f5f9ff;border-color:#d5e5fb}
+.send-form .primary-button,.primary-button{background:linear-gradient(145deg,#0aa9ff,#0758d8);color:#fff;border:0;border-radius:999px;box-shadow:0 6px 15px rgba(0,95,220,.2)}
+.setup-panel,.settings-panel,.blocks-panel,.admin-panel{border-color:#d6e6fb;box-shadow:0 16px 42px rgba(5,53,130,.12)}
+.tag{color:#0878ee}
+.empty-symbol{background:linear-gradient(145deg,#e0f5ff,#dceaff);color:#0878ee}
+.app-dialog{border-color:#cfe1fb}
+.app-dialog::backdrop{background:rgba(1,24,72,.52)}
+@media(max-width:760px){
+ .app-container{margin:0;width:100%}
+ .messenger{height:calc(100dvh - 66px);border:0;border-radius:0;box-shadow:none}
+ .conversation-sidebar{border:0}
+ .sidebar-title{padding:14px 14px 12px}
+ .section-tabs{padding:9px 12px}
+ .section-tab{font-size:12px;padding:9px 3px}
+ .conversation-list{padding-bottom:76px}
+ .conversation-item{flex-direction:row;text-align:right;padding:12px 14px;gap:12px}
+ .conversation-avatar{width:48px;height:48px;flex-basis:48px}
+ .conversation-copy strong{font-size:14px;max-width:none}
+ .conversation-copy small{display:block;font-size:12px}
+ .chat-panel{background:#eaf3ff}
+ .chat-header{padding:12px 14px}
+ .message-list{padding:14px}
+ .send-form{padding:10px 12px}
+}
