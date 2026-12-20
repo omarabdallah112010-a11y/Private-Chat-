@@ -849,3 +849,8 @@ body{accent-color:var(--primary)}
 .primary-button:hover,.nav-links .nav-button:hover{background:linear-gradient(135deg,#066bd8,#0799c4 68%,#0bb99f)}
 .privacy{background:linear-gradient(125deg,#063cbd 0%,#0878ee 52%,#08a9d4 82%,#10bfae 100%)}
 .footer{background:#082b50}
+
+
+/* P icon image treatment for site navigation and download card */
+.brand .logo,.download-app-info .logo{display:block;width:46px;height:46px;object-fit:cover;border-radius:13px;padding:0;background:transparent;box-shadow:0 6px 18px rgba(0,74,180,.2)}
+.download-app-info .logo{width:58px;height:58px;border-radius:16px}
