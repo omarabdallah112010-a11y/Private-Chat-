@@ -8,9 +8,9 @@
   <meta name="theme-color" content="#0878ee">
   <meta name="description" content="Private Chat - تطبيق مراسلة يهتم بالخصوصية.">
   <title>Private Chat | التطبيق</title>
-  <link rel="icon" type="image/svg+xml" href="assets/private-chat-icon.svg?v=20261220">
+  <link rel="icon" type="image/svg+xml" href="assets/private-chat-icon.svg?v=20261220-picon1">
   <link rel="stylesheet" href="css/styles.css?v=20261220-finalnav1">
-  <link rel="stylesheet" href="css/app.css?v=20261220-interior2">
+  <link rel="stylesheet" href="css/app.css?v=20261220-approved-blue1">
   <script src="js/theme.js?v=20261220-settings1" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
   <script src="js/app.js?v=20261220-finalnav1" defer></script>
@@ -18,7 +18,7 @@
 </head>
 <body class="app-page">
   <header class="app-header">
-    <a class="brand" href="index.html"><span class="logo">P</span><span>Private <b>Chat</b></span></a>
+    <a class="brand" href="index.html"><img class="logo" src="assets/private-chat-icon.svg?v=20261220-picon1" alt="Private Chat P icon"><span>Private <b>Chat</b></span></a>
     <div class="app-header-actions">
       <span id="account-label" class="account-label"></span>
       <button id="theme-toggle" class="quiet-button theme-control" type="button" aria-label="تفعيل الوضع الليلي" aria-pressed="false"><span aria-hidden="true">🌙</span><span>المظهر</span></button>
@@ -122,9 +122,10 @@
         </div>
       </aside>
 
+      <nav class="mobile-bottom-nav" aria-label="التنقل الرئيسي"><button class="bottom-nav-tab active" type="button" data-view="chats" aria-pressed="true">💬<span>المحادثات</span></button><button class="bottom-nav-tab" type="button" data-view="groups" aria-pressed="false">👥<span>المجموعات</span></button><button class="bottom-nav-tab" type="button" data-view="status" aria-pressed="false">◉<span>الحالات</span></button><button class="bottom-nav-tab" type="button" data-view="calls" aria-pressed="false">☎<span>المكالمات</span></button></nav>
       <section class="chat-panel">
         <div id="chat-empty" class="chat-empty">
-          <div class="empty-symbol">P</div>
+          <div class="empty-symbol"><img src="assets/private-chat-icon.svg?v=20261220-picon1" alt="" width="75" height="75"></div>
           <h2>Private Chat</h2>
           <p>اختر محادثة أو ابدأ محادثة جديدة.</p>
         </div>
