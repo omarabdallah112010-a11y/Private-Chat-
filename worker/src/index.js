@@ -1488,7 +1488,9 @@ async function handleAdminAiAction(request, env) {
 
 async function handleAdminRoute(request, env, url) {
   const path = url.pathname;
-  if (path === "/v1/admin/me" && request.method === "GET") return handleAdminMe(request, env);\n  if (path === "/v1/admin/ai/chat" && request.method === "POST") return handleAdminAiChat(request, env);\n  if (path === "/v1/admin/ai/action" && request.method === "POST") return handleAdminAiAction(request, env);
+  if (path === "/v1/admin/me" && request.method === "GET") return handleAdminMe(request, env);
+  if (path === "/v1/admin/ai/chat" && request.method === "POST") return handleAdminAiChat(request, env);
+  if (path === "/v1/admin/ai/action" && request.method === "POST") return handleAdminAiAction(request, env);
   if (path === "/v1/admin/users" && request.method === "GET") return handleAdminUsers(request, env, url);
   if (path === "/v1/admin/reports" && request.method === "GET") return handleAdminReports(request, env);
   if (path === "/v1/admin/audit" && request.method === "GET") return handleAdminAudit(request, env);
