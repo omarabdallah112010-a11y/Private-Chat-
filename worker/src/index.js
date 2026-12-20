@@ -1161,6 +1161,13 @@ async function requireAdminRole(request, env, allowedRoles = ["admin"]) {
   return { ...identity, role: record.role };
 }
 
+async function requirePrimaryAdmin(request, env) {
+  const identity = await requireIdentity(request, env);
+  const primaryAdminId = await getPrimaryAdminUserId(env);
+  if (!primaryAdminId || identity.userId !== primaryAdminId) throw new Error("ADMIN_FORBIDDEN");
+  return { ...identity, role: "admin" };
+}
+
 async function writeAdminAudit(env, actorId, targetId, action, reason = "", metadata = {}) {
   await env.DB.prepare(
     "INSERT INTO admin_audit_logs (actor_id, target_user_id, action, reason, metadata_json) VALUES (?, ?, ?, ?, ?)"
@@ -1182,7 +1189,7 @@ async function handleAdminMe(request, env) {
 async function handleAdminUsers(request, env, url) {
   let admin;
   const adminUserId = await getPrimaryAdminUserId(env);
-  try { admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]); }
+  try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   const q = (url.searchParams.get("q") || "").trim().slice(0, 64);
   const offsetValue = Number.parseInt(url.searchParams.get("offset") || "0", 10);
@@ -1210,7 +1217,7 @@ async function handleAdminUsers(request, env, url) {
 
 async function handleAdminReports(request, env) {
   let admin;
-  try { admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]); }
+  try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   const result = await env.DB.prepare(
     "SELECT r.id, r.reason_code AS reasonCode, r.status, r.created_at AS createdAt, " +
@@ -1226,7 +1233,7 @@ async function handleAdminReports(request, env) {
 
 async function handleAdminReportStatus(request, env, reportId) {
   let admin;
-  try { admin = await requireAdminRole(request, env, ["admin", "moderator"]); }
+  try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   let body;
   try { body = await readJsonBody(request, 4096); }
@@ -1285,7 +1292,7 @@ async function handleAdminUserAction(request, env, privateId, action) {
 }
 
 async function handleAdminAudit(request, env) {
-  try { await requireAdminRole(request, env, ["admin"]); }
+  try { await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   const result = await env.DB.prepare(
     "SELECT a.id, actor.private_id AS actorPrivateId, target.private_id AS targetPrivateId, " +
@@ -1298,7 +1305,7 @@ async function handleAdminAudit(request, env) {
 }
 
 async function handleAdminConversations(request, env) {
-  try { await requireAdminRole(request, env, ["admin"]); }
+  try { await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   const url = new URL(request.url);
   const offsetValue = Number.parseInt(url.searchParams.get("offset") || "0", 10);
@@ -1320,7 +1327,7 @@ async function handleAdminConversations(request, env) {
 
 async function handleAdminConversationMessages(request, env, conversationId) {
   let admin;
-  try { admin = await requireAdminRole(request, env, ["admin"]); }
+  try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   let body;
   try { body = await readJsonBody(request, 4096); }
@@ -1362,7 +1369,7 @@ async function handleAdminConversationMessages(request, env, conversationId) {
 async function handleAdminAiChat(request, env) {
   if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
   let admin;
-  try { admin = await requireAdminRole(request, env, ["admin"]); }
+  try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   const rate = await reserveMinuteUsage(env, admin.userId).catch(() => null);
   if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
