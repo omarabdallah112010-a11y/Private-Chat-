@@ -10,7 +10,8 @@
     identityPrivateKey: null,
     identityPublicJwk: null,
     conversations: [],
-    aiHistory: [],\n    adminAiHistory: [],
+    aiHistory: [],
+    adminAiHistory: [],
     conversationView: "chats",
     localProfile: { displayName: "", bio: "", avatar: "" },
     active: null,
@@ -1633,8 +1634,10 @@
       $("#admin-panel").hidden = true;
       $("#messenger").hidden = false;
     });
-    $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));\n    $("#admin-search-button").addEventListener("click", () => searchAdminUsers().catch((error) => status(error.message, true)));
-    $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));\n    $("#admin-query").addEventListener("keydown", (event) => {
+    $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));
+    $("#admin-search-button").addEventListener("click", () => searchAdminUsers().catch((error) => status(error.message, true)));
+
+    $("#admin-query").addEventListener("keydown", (event) => {
       if (event.key === "Enter") searchAdminUsers().catch((error) => status(error.message, true));
     });
     $("#close-blocks").addEventListener("click", () => {
