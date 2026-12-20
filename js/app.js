@@ -466,7 +466,7 @@
 
   function setConversationView(view) {
     state.conversationView = view;
-    for (const button of document.querySelectorAll(".section-tab")) {
+    for (const button of document.querySelectorAll(".section-tab, .bottom-nav-tab")) {
       const active = button.dataset.view === view;
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
@@ -1721,7 +1721,7 @@
       $(id).addEventListener("click", () => closeDialog("#new-group-dialog"));
     }
     $("#conversation-search").addEventListener("input", renderConversations);
-    for (const button of document.querySelectorAll(".section-tab")) {
+    for (const button of document.querySelectorAll(".section-tab, .bottom-nav-tab")) {
       button.addEventListener("click", () => {
         if (state.active) backToConversationList();
         setConversationView(button.dataset.view);
