@@ -10,6 +10,7 @@
     identityPrivateKey: null,
     identityPublicJwk: null,
     conversations: [],
+    aiHistory: [],
     conversationView: "chats",
     localProfile: { displayName: "", bio: "", avatar: "" },
     active: null,
@@ -497,11 +498,18 @@
       host.append(panel);
       return;
     }
-    const list = state.conversations.filter((item) => {
-      if (state.conversationView === "groups" && item.type !== "group") return false;
-      const title = item.type === "direct" ? item.peer?.username || item.peer?.privateId || "" : item.title || "";
-      return title.toLowerCase().includes(query);
-    });
+    const virtualItems = state.conversationView === "chats" ? [
+      { id: "__privatechat_support__", type: "virtual-support", title: "الدعم الفني", subtitle: "تواصل مع إدارة Private Chat" },
+      { id: "__privatechat_ai__", type: "virtual-ai", title: "Private Chat AI", subtitle: "المساعد الذكي" }
+    ].filter((item) => item.title.toLowerCase().includes(query) || item.subtitle.toLowerCase().includes(query)) : [];
+    const list = [
+      ...virtualItems,
+      ...state.conversations.filter((item) => {
+        if (state.conversationView === "groups" && item.type !== "group") return false;
+        const title = item.type === "direct" ? item.peer?.username || item.peer?.privateId || "" : item.title || "";
+        return title.toLowerCase().includes(query);
+      })
+    ];
     if (!list.length) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
@@ -526,13 +534,19 @@
       const small = document.createElement("small");
       const description = item.type === "group"
         ? "مجموعة · " + item.memberCount + " أعضاء"
-        : "محادثة فردية";
+        : item.type === "virtual-support" || item.type === "virtual-ai"
+          ? item.subtitle
+          : "محادثة فردية";
       small.textContent = item.lastMessageAt
         ? description + " · " + parseServerDate(item.lastMessageAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })
         : description;
       copy.append(strong, small);
       button.append(avatar, copy);
-      button.addEventListener("click", () => openConversation(item));
+      button.addEventListener("click", () => {
+        if (item.type === "virtual-ai") openAiConversation();
+        else if (item.type === "virtual-support") openSupportConversation().catch((error) => status(error.message, true));
+        else openConversation(item);
+      });
       host.append(button);
     }
   }
@@ -540,6 +554,25 @@
   async function renderMessages() {
     if (!state.active) return;
     const host = $("#message-list");
+    if (state.active.type === "virtual-ai") {
+      host.replaceChildren();
+      if (!state.aiHistory.length) {
+        const welcome = document.createElement("p");
+        welcome.className = "empty-state";
+        welcome.textContent = "أهلًا بك في Private Chat AI. اسألني عمّا تريد."; 
+        host.append(welcome);
+      }
+      for (const message of state.aiHistory) {
+        const bubble = document.createElement("article");
+        bubble.className = "chat-message " + (message.role === "user" ? "mine" : "theirs");
+        const content = document.createElement("span");
+        content.textContent = message.content;
+        bubble.append(content);
+        host.append(bubble);
+      }
+      host.scrollTop = host.scrollHeight;
+      return;
+    }
     let key;
     try { key = await getConversationKey(state.active); }
     catch (error) {
@@ -603,6 +636,38 @@
     }
     state.lastMessagesSignature = signature;
     if (shouldScroll) host.scrollTop = host.scrollHeight;
+  }
+
+  function openAiConversation() {
+    state.active = { id: "__privatechat_ai__", type: "virtual-ai", title: "Private Chat AI" };
+    state.conversationKey = null;
+    state.lastMessagesSignature = null;
+    $("#message-list").replaceChildren();
+    $("#messenger").classList.add("mobile-chat-open");
+    $("#chat-empty").hidden = true;
+    $("#active-chat").hidden = false;
+    $("#chat-title").textContent = "Private Chat AI";
+    $("#chat-subtitle").textContent = "المساعد الذكي";
+    $("#block-peer").hidden = true;
+    renderConversations();
+    renderMessages();
+  }
+
+  async function openSupportConversation() {
+    if (state.user?.privateId === "0") {
+      status("أنت داخل حساب الإدارة؛ لا يمكنك فتح محادثة مع حسابك.", true);
+      return;
+    }
+    const existing = state.conversations.find((item) => item.type === "direct" &&
+      String(item.peer?.privateId) === "0");
+    if (existing) return openConversation(existing);
+    const created = await api("/v1/conversations/direct", {
+      method: "POST", body: JSON.stringify({ privateId: "0" })
+    });
+    await refreshConversations();
+    const conversation = state.conversations.find((item) => item.id === created.conversationId);
+    if (!conversation) throw new Error("تعذر تجهيز محادثة الدعم الفني. تأكد من إعداد حساب الإدارة.");
+    await openConversation(conversation);
   }
 
   async function openConversation(conversation) {
@@ -735,6 +800,20 @@
     const button = $("#send-form button");
     button.disabled = true;
     try {
+      if (state.active.type === "virtual-ai") {
+        input.value = "";
+        state.aiHistory.push({ role: "user", content: text });
+        await renderMessages();
+        const result = await api("/v1/ai/chat", {
+          method: "POST",
+          body: JSON.stringify({ messages: state.aiHistory.slice(-12) })
+        });
+        if (!result.assistant?.content) throw new Error("لم يصل رد من Private Chat AI.");
+        state.aiHistory.push({ role: "assistant", content: result.assistant.content });
+        await renderMessages();
+        if (result.usage) status("Private Chat AI · الاستخدام اليومي: " + result.usage.usedToday + "/" + result.usage.dailyLimit);
+        return;
+      }
       const key = await getConversationKey(state.active);
       const payload = await encryptMessage(text, key);
       const adminCopy = await encryptForAdmin(text);
