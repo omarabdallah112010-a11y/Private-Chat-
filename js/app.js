@@ -12,6 +12,7 @@
     conversations: [],
     aiHistory: [],
     adminAiHistory: [],
+    adminWorkspace: { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false },
     conversationView: "chats",
     localProfile: { displayName: "", bio: "", avatar: "" },
     active: null,
@@ -963,7 +964,7 @@
     try {
       const result = await api("/v1/admin/ai/chat", {
         method: "POST",
-        body: JSON.stringify({ messages: state.adminAiHistory.slice(-12) })
+        body: JSON.stringify({ messages: state.adminAiHistory.slice(-12), workspace: { ...state.adminWorkspace, coverage: "البيانات المرسلة هي فقط ما حمّلته صفحة الإدارة في هذه الجلسة. المستخدمون: " + state.adminWorkspace.users.length + "؛ المحادثات: " + state.adminWorkspace.conversations.length + "؛ الرسائل المفكوكة والمحملة: " + state.adminWorkspace.messages.length + " (قد توجد رسائل أقدم لم تُحمّل بعد). الرسائل القديمة التي لا تملك نسخة مشفرة لمفتاح الإدارة غير متاحة." } })
       });
       if (!result.assistant?.content) throw new Error("لم يصل رد من مساعد الإدارة.");
       state.adminAiHistory.push({ role: "assistant", content: result.assistant.content });
@@ -995,17 +996,66 @@
     $("#messenger").hidden = true;
     $("#blocks-panel").hidden = true;
     $("#admin-panel").hidden = false;
-    await loadAdminReports();
+    state.adminWorkspace = { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false };
+    await Promise.all([loadAdminReports(), loadAdminUsers(true)]);
     if (state.adminRole === "admin") {
       $("#admin-ai-section").hidden = false;
       renderAdminAiMessages();
       $("#admin-audit-section").hidden = false;
-      await loadAdminAudit();
-      await loadAdminConversations();
+      await Promise.all([loadAdminAudit(), loadAdminConversations(true)]);
     } else {
       $("#admin-ai-section").hidden = true;
       $("#admin-audit-section").hidden = true;
     }
+  }
+
+  async function loadAdminUsers(reset = false) {
+    const workspace = state.adminWorkspace;
+    const offset = reset ? 0 : workspace.usersOffset;
+    const data = await api("/v1/admin/users?offset=" + offset);
+    if (reset) workspace.users = [];
+    const seen = new Set(workspace.users.map(user => user.privateId));
+    for (const user of data.users || []) if (!seen.has(user.privateId)) workspace.users.push(user);
+    workspace.usersOffset = data.nextOffset || (offset + (data.users || []).length);
+    workspace.usersHasMore = !!data.hasMore;
+    renderAdminUsers(workspace.users);
+    const more = $("#admin-users-more");
+    if (more) more.hidden = !workspace.usersHasMore;
+  }
+
+  function renderAdminUsers(users) {
+    const host = $("#admin-users");
+    host.replaceChildren();
+    for (const user of users || []) {
+      const row = document.createElement("article");
+      row.className = "admin-user-row";
+      const info = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = user.username;
+      const meta = document.createElement("small");
+      meta.textContent = "Private ID: " + user.privateId + " · " + (user.email || "بريد غير متاح") +
+        (user.disabledAt ? " · معطل" : " · نشط") + (user.role ? " · الدور: " + user.role : "");
+      info.append(name, meta);
+      const actions = document.createElement("div");
+      actions.className = "admin-actions";
+      const conversationsButton = document.createElement("button");
+      conversationsButton.className = "quiet-button";
+      conversationsButton.textContent = "محادثات المستخدم";
+      conversationsButton.addEventListener("click", () => filterAdminConversationsForUser(user));
+      actions.append(conversationsButton);
+      row.append(info, actions);
+      host.append(row);
+    }
+    if (!(users || []).length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد حسابات ضمن النتائج المحمّلة.";
+      host.append(empty);
+    }
+  }
+
+  async function loadMoreAdminUsers() {
+    await loadAdminUsers(false);
   }
 
   async function searchAdminUsers() {
@@ -1015,6 +1065,7 @@
       return;
     }
     const data = await api("/v1/admin/users?q=" + encodeURIComponent(query));
+    state.adminWorkspace.users = data.users || [];
     const host = $("#admin-users");
     host.replaceChildren();
     for (const user of data.users || []) {
@@ -1029,6 +1080,11 @@
       info.append(name, meta);
       const actions = document.createElement("div");
       actions.className = "admin-actions";
+      const conversationsButton = document.createElement("button");
+      conversationsButton.className = "quiet-button";
+      conversationsButton.textContent = "محادثات المستخدم";
+      conversationsButton.addEventListener("click", () => filterAdminConversationsForUser(user));
+      actions.append(conversationsButton);
       const makeAction = (label, handler) => {
         const button = document.createElement("button");
         button.className = "quiet-button";
@@ -1077,11 +1133,24 @@
     }
   }
 
-  async function loadAdminConversations() {
-    const data = await api("/v1/admin/conversations");
+  async function loadAdminConversations(reset = false) {
+    const workspace = state.adminWorkspace;
+    const offset = reset ? 0 : workspace.conversationsOffset;
+    const data = await api("/v1/admin/conversations?offset=" + offset);
+    if (reset) workspace.conversations = [];
+    const seen = new Set(workspace.conversations.map(item => item.id));
+    for (const item of data.conversations || []) if (!seen.has(item.id)) workspace.conversations.push(item);
+    workspace.conversationsOffset = data.nextOffset || (offset + (data.conversations || []).length);
+    workspace.conversationsHasMore = !!data.hasMore;
+    renderAdminConversations(workspace.conversations);
+    const more = $("#admin-conversations-more");
+    if (more) more.hidden = !workspace.conversationsHasMore;
+  }
+
+  function renderAdminConversations(conversations) {
     const host = $("#admin-conversations");
     host.replaceChildren();
-    for (const conversation of data.conversations || []) {
+    for (const conversation of conversations || []) {
       const row = document.createElement("article");
       row.className = "admin-user-row";
       const info = document.createElement("div");
@@ -1098,12 +1167,28 @@
       row.append(info, button);
       host.append(row);
     }
-    if (!(data.conversations || []).length) {
+    if (!(conversations || []).length) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
-      empty.textContent = "لا توجد رسائل جديدة متاحة في الأرشيف بعد.";
+      empty.textContent = "لا توجد رسائل متاحة في الأرشيف ضمن هذه النتائج.";
       host.append(empty);
     }
+  }
+
+  function filterAdminConversationsForUser(user) {
+    const id = String(user.privateId || "");
+    const filtered = state.adminWorkspace.conversations.filter(item =>
+      (item.participantPrivateIds || "").split(",").includes(id)
+    );
+    renderAdminConversations(filtered);
+    const heading = $("#admin-conversations-heading");
+    if (heading) heading.textContent = "محادثات " + user.username + " · Private ID " + id;
+    $("#admin-conversation-messages").hidden = true;
+    status(filtered.length ? "تم عرض المحادثات المرتبطة بالحساب." : "لا توجد محادثات مؤرشفة لهذا الحساب ضمن البيانات المحمّلة.");
+  }
+
+  async function loadMoreAdminConversations() {
+    await loadAdminConversations(false);
   }
 
   async function openAdminConversation(conversationId) {
@@ -1117,7 +1202,7 @@
     const list = document.createElement("div");
     list.id = "admin-archive-message-list";
     host.append(heading, list);
-    adminArchiveContext = { conversationId, reason: reason.trim(), before: null };
+    adminArchiveContext = { conversationId, reason: reason.trim(), before: null, hasMore: false };
     await loadAdminConversationPage(false);
   }
 
@@ -1140,8 +1225,17 @@
       const sender = document.createElement("strong");
       sender.textContent = message.senderUsername + " · " + message.senderPrivateId;
       const content = document.createElement("p");
-      try { content.textContent = await decryptAdminMessage(message); }
+      let plainContent = "";
+      try { plainContent = await decryptAdminMessage(message); content.textContent = plainContent; }
       catch { content.textContent = "تعذر فك تشفير الرسالة بهذا المفتاح الإداري."; }
+      if (plainContent) {
+        const workspaceMessages = state.adminWorkspace.messages;
+        if (!workspaceMessages.some(item => item.id === message.id)) workspaceMessages.push({
+          id: message.id, conversationId: context.conversationId, senderUsername: message.senderUsername,
+          senderPrivateId: message.senderPrivateId, createdAt: message.createdAt, content: plainContent
+        });
+        if (workspaceMessages.length > 120) workspaceMessages.splice(0, workspaceMessages.length - 120);
+      }
       const meta = document.createElement("small");
       meta.textContent = parseServerDate(message.createdAt).toLocaleString("ar-EG");
       bubble.append(sender, content, meta);
@@ -1156,6 +1250,8 @@
       list.append(empty);
     }
     context.before = data.nextCursor;
+    context.hasMore = !!data.hasMore;
+    state.adminWorkspace.currentConversationComplete = !data.hasMore;
     document.querySelector("#admin-archive-load-older")?.remove();
     if (data.hasMore) {
       const button = document.createElement("button");
@@ -1174,6 +1270,7 @@
 
   async function loadAdminReports() {
     const data = await api("/v1/admin/reports");
+    state.adminWorkspace.reports = data.reports || [];
     const host = $("#admin-reports");
     host.replaceChildren();
     for (const report of data.reports || []) {
@@ -1217,6 +1314,7 @@
 
   async function loadAdminAudit() {
     const data = await api("/v1/admin/audit");
+    state.adminWorkspace.audit = data.events || [];
     const host = $("#admin-audit");
     host.replaceChildren();
     for (const event of data.events || []) {
@@ -1512,6 +1610,7 @@
     $("#open-admin").hidden = true;
     state.adminRole = null;
     state.adminAiHistory = [];
+    state.adminWorkspace = { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false };
     $("#admin-ai-messages")?.replaceChildren();
     $("#active-chat").hidden = true;
     $("#chat-empty").hidden = false;
