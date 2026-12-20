@@ -1169,8 +1169,10 @@ async function writeAdminAudit(env, actorId, targetId, action, reason = "", meta
 
 async function handleAdminMe(request, env) {
   try {
-    const admin = await requireAdminRole(request, env, ["admin", "moderator", "support"]);
-    return json({ ok: true, role: admin.role, displayPrivateId: admin.role === "admin" ? "0" : null });
+    const identity = await requireIdentity(request, env);
+    const primaryAdminId = await getPrimaryAdminUserId(env);
+    if (!primaryAdminId || identity.userId !== primaryAdminId) return json({ error: "ADMIN_FORBIDDEN" }, 403);
+    return json({ ok: true, role: "admin", displayPrivateId: "0" });
   } catch (error) {
     return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" },
       error.message === "UNAUTHORIZED" ? 401 : 403);
@@ -1442,57 +1444,10 @@ async function handleAdminAiChat(request, env) {
   return json({ error: "ALL_PROVIDERS_UNAVAILABLE", providersTried: tried }, 503);
 }
 
-async function handleAdminAiAction(request, env) {
-  let admin;
-  try { admin = await requireAdminRole(request, env, ["admin"]); }
-  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
-  let body;
-  try { body = await readJsonBody(request, 8192); }
-  catch (error) { return json({ error: error.message }, 400); }
-  const action = body.action;
-  const reason = typeof action?.reason === "string" ? action.reason.trim().slice(0, 300) : "أمر من مساعد الإدارة";
-  if (reason.length < 5) return json({ error: "ADMIN_ACTION_REASON_REQUIRED" }, 400);
-  if (!body.confirmed) return json({ error: "CONFIRMATION_REQUIRED" }, 400);
-  const type = action?.type;
-  if (["block_user", "unblock_user", "disable_user", "enable_user"].includes(type)) {
-    const privateId = String(action.privateId || "");
-    if (!/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-    const target = await env.DB.prepare("SELECT id FROM users WHERE private_id = ?").bind(privateId).first();
-    if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
-    const primaryAdminId = await getPrimaryAdminUserId(env);
-    if (target.id === admin.userId || target.id === primaryAdminId) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
-    if (type === "block_user") {
-      await env.DB.prepare("INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?, ?)").bind(admin.userId, target.id).run();
-    } else if (type === "unblock_user") {
-      await env.DB.prepare("DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?").bind(admin.userId, target.id).run();
-    } else if (type === "disable_user") {
-      await env.DB.prepare("UPDATE users SET disabled_at = CURRENT_TIMESTAMP WHERE id = ?").bind(target.id).run();
-      await env.DB.prepare("UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL").bind(target.id).run();
-    } else {
-      await env.DB.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").bind(target.id).run();
-    }
-    await writeAdminAudit(env, admin.userId, target.id, "admin_ai_" + type, reason, { privateId });
-    return json({ ok: true, action: type, privateId });
-  }
-  if (type === "set_report_status") {
-    const reportId = String(action.reportId || "");
-    const status = action.status;
-    if (!/^[0-9a-f-]{36}$/i.test(reportId) || !["reviewed", "closed", "pending"].includes(status)) {
-      return json({ error: "INVALID_REPORT_ACTION" }, 400);
-    }
-    const result = await env.DB.prepare("UPDATE message_reports SET status = ? WHERE id = ?").bind(status, reportId).run();
-    if (!result.meta?.changes) return json({ error: "REPORT_NOT_FOUND" }, 404);
-    await writeAdminAudit(env, admin.userId, null, "admin_ai_report_status_changed", reason, { reportId, status });
-    return json({ ok: true, action: type, reportId, status });
-  }
-  return json({ error: "ADMIN_ACTION_NOT_ALLOWED" }, 400);
-}
-
 async function handleAdminRoute(request, env, url) {
   const path = url.pathname;
   if (path === "/v1/admin/me" && request.method === "GET") return handleAdminMe(request, env);
   if (path === "/v1/admin/ai/chat" && request.method === "POST") return handleAdminAiChat(request, env);
-  if (path === "/v1/admin/ai/action" && request.method === "POST") return handleAdminAiAction(request, env);
   if (path === "/v1/admin/users" && request.method === "GET") return handleAdminUsers(request, env, url);
   if (path === "/v1/admin/reports" && request.method === "GET") return handleAdminReports(request, env);
   if (path === "/v1/admin/audit" && request.method === "GET") return handleAdminAudit(request, env);
