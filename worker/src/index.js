@@ -1,6 +1,6 @@
 const SYSTEM_PROMPT = `أنت Private Chat AI، مساعد داخل تطبيق مراسلة. أجب بوضوح وبالعربية عندما تكون لغة المستخدم عربية. لا تدّعِ تنفيذ إجراءات داخل التطبيق أو الوصول إلى بيانات لم تُرسل إليك.`;
 
-const DEFAULT_ORDER = ["groq", "gemini", "openrouter", "cloudflare"];
+const DEFAULT_ORDER = ["gemini", "groq", "openrouter", "cloudflare"];
 const MAX_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 5000;
 const MAX_OUTPUT_TOKENS = 900;
