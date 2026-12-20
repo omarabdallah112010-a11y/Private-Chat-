@@ -921,13 +921,13 @@
       const xs = (privateId && x.privateId === privateId ? 100 : 0) + score(x.username + " " + x.email);
       const ys = (privateId && y.privateId === privateId ? 100 : 0) + score(y.username + " " + y.email);
       return ys - xs;
-    }).slice(0, 20);
+    }).slice(0, 15);
     const relevantIds = new Set(users.map(user => user.privateId));
     const conversations = [...workspace.conversations].sort((x, y) => {
       const xs = (privateId && (x.participantPrivateIds || "").split(",").includes(privateId) ? 100 : 0) + score(x.title + " " + x.participants);
       const ys = (privateId && (y.participantPrivateIds || "").split(",").includes(privateId) ? 100 : 0) + score(y.title + " " + y.participants);
       return ys - xs;
-    }).slice(0, 20);
+    }).slice(0, 15);
     const conversationIds = new Set(conversations.map(item => item.id));
     const messages = [...workspace.messages].map(message => ({
       ...message,
@@ -961,7 +961,7 @@
       const result = await api("/v1/admin/ai/chat", {
         method: "POST",
         body: JSON.stringify({
-          messages: state.adminAiHistory.slice(-8).map(message => ({ ...message, content: String(message.content || "").slice(0, 2500) })),
+          messages: state.adminAiHistory.slice(-6).map(message => ({ ...message, content: String(message.content || "").slice(0, 1200) })),
           workspace: buildAdminAiWorkspace(textValue)
         })
       });
