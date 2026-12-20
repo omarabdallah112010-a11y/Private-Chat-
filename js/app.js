@@ -10,7 +10,7 @@
     identityPrivateKey: null,
     identityPublicJwk: null,
     conversations: [],
-    aiHistory: [],
+    aiHistory: [],\n    adminAiHistory: [],
     conversationView: "chats",
     localProfile: { displayName: "", bio: "", avatar: "" },
     active: null,
@@ -881,6 +881,100 @@
   }
 
 
+
+  function renderAdminAiMessages() {
+    const host = $("#admin-ai-messages");
+    if (!host) return;
+    host.replaceChildren();
+    if (!state.adminAiHistory.length) {
+      const welcome = document.createElement("p");
+      welcome.className = "empty-state";
+      welcome.textContent = "مساعد الإدارة جاهز. يمكنك طلب ملخص الحسابات أو البحث عن مستخدم أو مراجعة البلاغات.";
+      host.append(welcome);
+      return;
+    }
+    for (const message of state.adminAiHistory) {
+      const bubble = document.createElement("article");
+      bubble.className = "chat-message " + (message.role === "user" ? "mine" : "theirs");
+      const content = document.createElement("span");
+      content.textContent = message.content;
+      bubble.append(content);
+      host.append(bubble);
+    }
+    host.scrollTop = host.scrollHeight;
+  }
+
+  async function sendAdminAiMessage(event) {
+    event.preventDefault();
+    if (state.adminRole !== "admin") return;
+    const input = $("#admin-ai-input");
+    const textValue = input.value.trim();
+    if (!textValue) return;
+    const actionPatterns = [
+      { regex: /^(?:احظر|حظر)\\s+(?:المستخدم\\s+)?(\\d{10})$/i, type: "block_user", label: "حظر المستخدم" },
+      { regex: /^(?:الغِ الحظر|الغاء الحظر|إلغاء الحظر)\\s+(?:عن\\s+)?(?:المستخدم\\s+)?(\\d{10})$/i, type: "unblock_user", label: "إلغاء حظر المستخدم" },
+      { regex: /^(?:عطّل|تعطيل)\\s+(?:المستخدم\\s+)?(\\d{10})$/i, type: "disable_user", label: "تعطيل الحساب" },
+      { regex: /^(?:فعّل|تفعيل)\\s+(?:المستخدم\\s+)?(\\d{10})$/i, type: "enable_user", label: "تفعيل الحساب" }
+    ];
+    const matched = actionPatterns.map(item => ({ ...item, match: textValue.match(item.regex) })).find(item => item.match);
+    input.value = "";
+    state.adminAiHistory.push({ role: "user", content: textValue });
+    renderAdminAiMessages();
+    if (matched) {
+      const privateId = matched.match[1];
+      if (!confirm("تأكيد " + matched.label + " ذي Private ID: " + privateId + "؟ سيتم تسجيل الإجراء في سجل الإدارة.")) {
+        state.adminAiHistory.push({ role: "assistant", content: "تم إلغاء الإجراء؛ لم يتم تغيير الحساب." });
+        renderAdminAiMessages();
+        return;
+      }
+      try {
+        const result = await api("/v1/admin/ai/action", {
+          method: "POST",
+          body: JSON.stringify({ confirmed: true, action: { type: matched.type, privateId, reason: "إجراء مؤكد من مساعد الإدارة" } })
+        });
+        state.adminAiHistory.push({ role: "assistant", content: "تم تنفيذ الإجراء وتسجيله في سجل الإدارة: " + matched.label + " · Private ID " + result.privateId + "." });
+      } catch (error) {
+        state.adminAiHistory.push({ role: "assistant", content: "لم يتم تنفيذ الإجراء: " + error.message });
+      }
+      renderAdminAiMessages();
+      return;
+    }
+    const reportMatch = textValue.match(/^(?:راجع البلاغ|أغلق البلاغ)\\s+([0-9a-f-]{36})$/i);
+    if (reportMatch) {
+      const nextStatus = textValue.startsWith("راجع") ? "reviewed" : "closed";
+      if (!confirm((nextStatus === "reviewed" ? "تأكيد وضع البلاغ كمُراجع؟" : "تأكيد إغلاق البلاغ؟") + " سيتم تسجيل الإجراء.")) {
+        state.adminAiHistory.push({ role: "assistant", content: "تم إلغاء الإجراء؛ لم يتم تغيير البلاغ." });
+      } else {
+        try {
+          await api("/v1/admin/ai/action", { method: "POST", body: JSON.stringify({
+            confirmed: true, action: { type: "set_report_status", reportId: reportMatch[1], status: nextStatus, reason: "إجراء مؤكد من مساعد الإدارة" }
+          }) });
+          state.adminAiHistory.push({ role: "assistant", content: "تم تحديث حالة البلاغ وتسجيل الإجراء." });
+        } catch (error) {
+          state.adminAiHistory.push({ role: "assistant", content: "لم يتم تحديث البلاغ: " + error.message });
+        }
+      }
+      renderAdminAiMessages();
+      return;
+    }
+    const button = $("#admin-ai-form button");
+    button.disabled = true;
+    try {
+      const result = await api("/v1/admin/ai/chat", {
+        method: "POST",
+        body: JSON.stringify({ messages: state.adminAiHistory.slice(-12) })
+      });
+      if (!result.assistant?.content) throw new Error("لم يصل رد من مساعد الإدارة.");
+      state.adminAiHistory.push({ role: "assistant", content: result.assistant.content });
+      if (result.usage?.exemptFromDailyLimit) status("مساعد الإدارة · غير خاضع للحد اليومي (مع بقاء حد الطلبات في الدقيقة).");
+    } catch (error) {
+      state.adminAiHistory.push({ role: "assistant", content: "تعذر إكمال الطلب: " + error.message });
+    } finally {
+      button.disabled = false;
+      renderAdminAiMessages();
+    }
+  }
+
   async function detectAdminRole() {
     state.adminRole = null;
     $("#open-admin").hidden = true;
@@ -1537,7 +1631,7 @@
       $("#messenger").hidden = false;
     });
     $("#admin-search-button").addEventListener("click", () => searchAdminUsers().catch((error) => status(error.message, true)));
-    $("#admin-query").addEventListener("keydown", (event) => {
+    $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));\n    $("#admin-query").addEventListener("keydown", (event) => {
       if (event.key === "Enter") searchAdminUsers().catch((error) => status(error.message, true));
     });
     $("#close-blocks").addEventListener("click", () => {
