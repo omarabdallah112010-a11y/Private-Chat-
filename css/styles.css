@@ -803,3 +803,49 @@ body[data-theme="dark"]{--primary:#55b9ff;--primary-bright:#42d6d0;--primary-sof
 .primary-button{border-radius:15px;background:linear-gradient(135deg,#087fe8,#0bb7ce)}
 .secondary-button{border-radius:15px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+
+/* Canonical Private Chat P Icon palette — shared by website and messenger */
+:root{
+  color-scheme:light;
+  --primary:#0878ee;
+  --primary-bright:#08a9d4;
+  --primary-aqua:#10d9bd;
+  --primary-deep:#063cbd;
+  --primary-soft:#e8f5ff;
+  --background:#f2f7fc;
+  --surface:#ffffff;
+  --surface-alt:#eaf1f8;
+  --text:#102b4d;
+  --muted:#7188a2;
+  --border:rgba(74,125,177,.18);
+  --shadow:0 14px 40px rgba(6,60,120,.10);
+  --shadow-hover:0 22px 55px rgba(6,60,120,.16);
+  --chat-incoming:#ffffff;
+  --chat-canvas:#edf5fb;
+}
+body[data-theme="dark"]{
+  color-scheme:dark;
+  --primary:#55b9ff;
+  --primary-bright:#42d6d0;
+  --primary-aqua:#10d9bd;
+  --primary-deep:#174f9e;
+  --primary-soft:#183d59;
+  --background:#081722;
+  --surface:#112536;
+  --surface-alt:#1b3449;
+  --text:#edf7ff;
+  --muted:#9cb3c8;
+  --border:rgba(155,190,220,.16);
+  --shadow:0 14px 40px rgba(0,0,0,.25);
+  --shadow-hover:0 22px 55px rgba(0,0,0,.38);
+  --chat-incoming:#1b3449;
+  --chat-canvas:#0d2030;
+}
+body{accent-color:var(--primary)}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--primary) 55%,transparent);outline-offset:3px}
+.logo{background:linear-gradient(145deg,#0878ee 0%,#08a9d4 58%,#10d9bd 100%);box-shadow:0 7px 18px rgba(8,139,208,.24)}
+.primary-button,.nav-links .nav-button{background:linear-gradient(135deg,#0878ee,#08a9d4 68%,#10bfae)}
+.primary-button:hover,.nav-links .nav-button:hover{background:linear-gradient(135deg,#066bd8,#0799c4 68%,#0bb99f)}
+.privacy{background:linear-gradient(125deg,#063cbd 0%,#0878ee 52%,#08a9d4 82%,#10bfae 100%)}
+.footer{background:#082b50}

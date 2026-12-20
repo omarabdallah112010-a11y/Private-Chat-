@@ -608,3 +608,21 @@ body[data-theme="dark"]{
 .admin-ai-form{border:1px solid var(--border);border-radius:14px;margin-top:10px}
 .admin-ai-form input{background:var(--background)}
 .admin-ai-section .field-hint{line-height:1.8}
+
+
+/* Messenger components aligned with the Private Chat P Icon palette */
+.section-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:9px;background:var(--surface);border-bottom:1px solid var(--border)}
+.section-tab{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:8px 3px;border:0;border-radius:12px;background:transparent;color:var(--muted);font:inherit;font-size:11px;font-weight:800;cursor:pointer;transition:background .2s,color .2s}
+.section-tab.active{background:linear-gradient(135deg,var(--primary-soft),color-mix(in srgb,var(--primary-aqua) 13%,var(--surface)));color:var(--primary)}
+.section-tab span:first-child{font-size:17px}
+.message-list{background-color:var(--chat-canvas);background-image:radial-gradient(rgba(8,120,238,.055) .8px,transparent .8px);background-size:18px 18px}
+.chat-message{border:1px solid var(--border);border-radius:18px;box-shadow:0 2px 7px rgba(5,55,100,.045)}
+.chat-message.mine{background:linear-gradient(135deg,#0878ee,#079ed0);color:#fff;border:0;border-bottom-left-radius:5px;box-shadow:0 4px 12px rgba(8,120,238,.16)}
+.chat-message.theirs{background:var(--chat-incoming);color:var(--text);border-bottom-right-radius:5px}
+.send-form{gap:9px}
+.send-form input{border-radius:22px;background:var(--background);padding-inline:17px}
+.send-form .primary-button{border-radius:22px;min-width:78px}
+.app-status{background:#082b50}
+.conversation-avatar{background:linear-gradient(145deg,#0878ee,#08a9d4 65%,#10d9bd)}
+.empty-symbol{background:linear-gradient(145deg,var(--primary-soft),color-mix(in srgb,var(--primary-aqua) 15%,var(--surface)))}
+@media(max-width:760px){.section-tab{font-size:10px;padding:7px 2px}.section-tabs{gap:3px}}

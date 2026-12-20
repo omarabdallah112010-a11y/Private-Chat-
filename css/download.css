@@ -229,3 +229,7 @@
         transition: none;
     }
 }
+
+/* Use the approved launcher artwork in the download preview */
+.app-preview-icon{display:block;object-fit:contain;background:transparent;box-shadow:0 10px 28px rgba(8,120,238,.20)}
+.download-status .status-dot{background:#10bfae;box-shadow:0 0 0 5px rgba(16,217,189,.14)}
