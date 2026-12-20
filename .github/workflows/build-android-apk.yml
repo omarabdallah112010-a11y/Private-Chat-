@@ -203,7 +203,7 @@ jobs:
         run: npx cap sync android
       - name: Apply Private Chat launcher icon
         run: |
-          python3 -m pip install --quiet CairoSVG
+          python3 -m pip install --quiet CairoSVG Pillow
           python3 scripts/generate-android-icons.py
 
       - name: Build APK (retry transient Maven and Google repository rate limits)
@@ -283,7 +283,7 @@ jobs:
           npx cap sync android
       - name: Apply Private Chat launcher icon
         run: |
-          python3 -m pip install --quiet CairoSVG
+          python3 -m pip install --quiet CairoSVG Pillow
           python3 scripts/generate-android-icons.py
 
       - name: Verify Android target API
