@@ -998,8 +998,6 @@
     if (state.adminRole === "admin") {
       $("#admin-ai-section").hidden = false;
       renderAdminAiMessages();
-      $("#admin-ai-section").hidden = false;
-      renderAdminAiMessages();
       $("#admin-audit-section").hidden = false;
       await loadAdminAudit();
       await loadAdminConversations();
