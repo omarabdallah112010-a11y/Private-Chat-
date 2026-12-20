@@ -921,21 +921,21 @@
       const xs = (privateId && x.privateId === privateId ? 100 : 0) + score(x.username + " " + x.email);
       const ys = (privateId && y.privateId === privateId ? 100 : 0) + score(y.username + " " + y.email);
       return ys - xs;
-    }).slice(0, 30);
+    }).slice(0, 20);
     const relevantIds = new Set(users.map(user => user.privateId));
     const conversations = [...workspace.conversations].sort((x, y) => {
       const xs = (privateId && (x.participantPrivateIds || "").split(",").includes(privateId) ? 100 : 0) + score(x.title + " " + x.participants);
       const ys = (privateId && (y.participantPrivateIds || "").split(",").includes(privateId) ? 100 : 0) + score(y.title + " " + y.participants);
       return ys - xs;
-    }).slice(0, 30);
+    }).slice(0, 20);
     const messages = [...workspace.messages].map(message => ({
       ...message,
       _score: (privateId && message.senderPrivateId === privateId ? 100 : 0) +
         (relevantIds.has(message.senderPrivateId) ? 10 : 0) + score(message.content)
     })).sort((x, y) => y._score - x._score || String(y.createdAt).localeCompare(String(x.createdAt)))
-      .slice(0, 35).map(({ _score, id, ...message }) => ({ ...message, content: String(message.content || "").slice(0, 900) }));
-    const reports = [...workspace.reports].slice(0, 20);
-    const audit = [...workspace.audit].slice(-20);
+      .slice(0, 20).map(({ _score, id, ...message }) => ({ ...message, content: String(message.content || "").slice(0, 600) }));
+    const reports = [...workspace.reports].slice(0, 12);
+    const audit = [...workspace.audit].slice(-12);
     return {
       users, conversations, messages, reports, audit,
       coverage: "هذه لقطة محدودة من البيانات التي حمّلها المدير في صفحة الإدارة الحالية فقط. عدد الحسابات المحمّلة: " +
@@ -960,7 +960,7 @@
       const result = await api("/v1/admin/ai/chat", {
         method: "POST",
         body: JSON.stringify({
-          messages: state.adminAiHistory.slice(-8),
+          messages: state.adminAiHistory.slice(-8).map(message => ({ ...message, content: String(message.content || "").slice(0, 2500) })),
           workspace: buildAdminAiWorkspace(textValue)
         })
       });
@@ -1234,7 +1234,7 @@
           id: message.id, conversationId: context.conversationId, senderUsername: message.senderUsername,
           senderPrivateId: message.senderPrivateId, createdAt: message.createdAt, content: plainContent
         });
-        if (workspaceMessages.length > 120) workspaceMessages.splice(0, workspaceMessages.length - 120);
+        if (workspaceMessages.length > 1000) workspaceMessages.splice(0, workspaceMessages.length - 1000);
       }
       const meta = document.createElement("small");
       meta.textContent = parseServerDate(message.createdAt).toLocaleString("ar-EG");
