@@ -1069,3 +1069,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
  .message-list{padding:14px}
  .send-form{padding:10px 12px}
 }
+
+
+.mobile-bottom-nav{display:none}
+@media(max-width:760px){
+ .mobile-bottom-nav{position:fixed;z-index:35;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;padding:7px 8px max(7px,env(safe-area-inset-bottom));background:rgba(255,255,255,.97);border-top:1px solid #d6e6fb;box-shadow:0 -7px 24px rgba(4,50,120,.10);backdrop-filter:blur(16px)}
+ .bottom-nav-tab{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;border-radius:12px;background:transparent;color:#56729e;font-size:19px;padding:5px 2px}
+ .bottom-nav-tab span{font-size:10px;font-weight:800}
+ .bottom-nav-tab.active{color:#0878ee;background:#eaf4ff}
+ .messenger.mobile-chat-open .mobile-bottom-nav{display:none}
+ .app-container:has(.messenger[hidden]) .mobile-bottom-nav{display:none}
+}
