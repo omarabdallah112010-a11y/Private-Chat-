@@ -561,7 +561,7 @@
       if (!state.aiHistory.length) {
         const welcome = document.createElement("p");
         welcome.className = "empty-state";
-        welcome.textContent = "أهلًا بك في Private Chat AI. اسألني عمّا تريد."; 
+        welcome.textContent = "أهلًا بك في Private Chat AI. اسألني عمّا تريد. تُرسل رسائلك إلى مزوّد الذكاء الاصطناعي لمعالجتها؛ لا ترسل كلمات مرور أو أكواد تحقق أو معلومات شديدة الخصوصية."; 
         host.append(welcome);
       }
       for (const message of state.aiHistory) {
