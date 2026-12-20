@@ -1630,7 +1630,7 @@
       $("#admin-panel").hidden = true;
       $("#messenger").hidden = false;
     });
-    $("#admin-search-button").addEventListener("click", () => searchAdminUsers().catch((error) => status(error.message, true)));
+    $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));\n    $("#admin-search-button").addEventListener("click", () => searchAdminUsers().catch((error) => status(error.message, true)));
     $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));\n    $("#admin-query").addEventListener("keydown", (event) => {
       if (event.key === "Enter") searchAdminUsers().catch((error) => status(error.message, true));
     });
