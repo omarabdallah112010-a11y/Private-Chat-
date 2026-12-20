@@ -911,10 +911,10 @@
     const textValue = input.value.trim();
     if (!textValue) return;
     const actionPatterns = [
-      { regex: /^(?:احظر|حظر)\\s+(?:المستخدم\\s+)?(\\d{10})$/i, type: "block_user", label: "حظر المستخدم" },
-      { regex: /^(?:الغِ الحظر|الغاء الحظر|إلغاء الحظر)\\s+(?:عن\\s+)?(?:المستخدم\\s+)?(\\d{10})$/i, type: "unblock_user", label: "إلغاء حظر المستخدم" },
-      { regex: /^(?:عطّل|تعطيل)\\s+(?:المستخدم\\s+)?(\\d{10})$/i, type: "disable_user", label: "تعطيل الحساب" },
-      { regex: /^(?:فعّل|تفعيل)\\s+(?:المستخدم\\s+)?(\\d{10})$/i, type: "enable_user", label: "تفعيل الحساب" }
+      { regex: /^(?:احظر|حظر)\s+(?:المستخدم\s+)?(\d{10})$/i, type: "block_user", label: "حظر المستخدم" },
+      { regex: /^(?:الغِ الحظر|الغاء الحظر|إلغاء الحظر)\s+(?:عن\s+)?(?:المستخدم\s+)?(\d{10})$/i, type: "unblock_user", label: "إلغاء حظر المستخدم" },
+      { regex: /^(?:عطّل|تعطيل)\s+(?:المستخدم\s+)?(\d{10})$/i, type: "disable_user", label: "تعطيل الحساب" },
+      { regex: /^(?:فعّل|تفعيل)\s+(?:المستخدم\s+)?(\d{10})$/i, type: "enable_user", label: "تفعيل الحساب" }
     ];
     const matched = actionPatterns.map(item => ({ ...item, match: textValue.match(item.regex) })).find(item => item.match);
     input.value = "";
@@ -939,7 +939,7 @@
       renderAdminAiMessages();
       return;
     }
-    const reportMatch = textValue.match(/^(?:راجع البلاغ|أغلق البلاغ)\\s+([0-9a-f-]{36})$/i);
+    const reportMatch = textValue.match(/^(?:راجع البلاغ|أغلق البلاغ)\s+([0-9a-f-]{36})$/i);
     if (reportMatch) {
       const nextStatus = textValue.startsWith("راجع") ? "reviewed" : "closed";
       if (!confirm((nextStatus === "reviewed" ? "تأكيد وضع البلاغ كمُراجع؟" : "تأكيد إغلاق البلاغ؟") + " سيتم تسجيل الإجراء.")) {
@@ -996,10 +996,13 @@
     $("#admin-panel").hidden = false;
     await loadAdminReports();
     if (state.adminRole === "admin") {
+      $("#admin-ai-section").hidden = false;
+      renderAdminAiMessages();
       $("#admin-audit-section").hidden = false;
       await loadAdminAudit();
       await loadAdminConversations();
     } else {
+      $("#admin-ai-section").hidden = true;
       $("#admin-audit-section").hidden = true;
     }
   }
