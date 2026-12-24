@@ -2104,3 +2104,17 @@ body[data-theme="dark"] .reaction-chip.mine { background: rgba(47, 208, 196, .18
 
 body[data-theme="dark"] .message-action.danger { color: #ff9b90; border-color: rgba(255, 155, 144, .28); }
 body[data-theme="dark"] .message-action.danger .message-action-icon { background: rgba(255, 155, 144, .12); color: #ff9b90; }
+
+/* --- bundled colour emoji artwork -------------------------------------- */
+.reaction-emoji {
+  display: block;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.reaction-choice .reaction-emoji { width: 26px; height: 26px; }
+.reaction-chip .reaction-emoji { width: 15px; height: 15px; }
+
+.message-action-icon .reaction-emoji { width: 17px; height: 17px; }

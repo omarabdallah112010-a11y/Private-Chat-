@@ -1,0 +1,8 @@
+Colour emoji artwork in this folder is from Twemoji (https://github.com/jdecked/twemoji),
+Copyright 2020 Twitter, Inc and other contributors, licensed under CC-BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+Only the six emoji the reaction picker uses are bundled, as SVG, so reactions look
+identical on Android, iOS and desktop instead of depending on the device emoji font.
+Files: 1f44d (thumbs up), 2764 (heart), 1f602 (joy), 1f62e (open mouth), 1f622 (cry), 1f60d (heart eyes).
+Also 1f5d1 (wastebasket), used for the delete action icon.

@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 const root = process.cwd();
 const output = resolve(root, 'www');
 const files = ['index.html', 'app.html', 'styles.css', 'script.js', 'robots.txt', 'sitemap.xml'];
-const folders = ['css', 'js', 'pages'];
+const folders = ['css', 'js', 'pages', 'assets'];
 
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });

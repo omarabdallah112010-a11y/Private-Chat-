@@ -708,6 +708,25 @@
     if (shouldScroll) host.scrollTop = host.scrollHeight;
   }
 
+  // Reactions ship their own artwork so they look the same on every device
+  // instead of depending on the phone's emoji font. The wire format stays the
+  // emoji character itself; only the drawing comes from the bundled SVG.
+  const EMOJI_ASSETS = {
+    "👍": "1f44d", "❤": "2764", "❤️": "2764", "😂": "1f602",
+    "😮": "1f62e", "😢": "1f622", "😍": "1f60d", "🗑": "1f5d1"
+  };
+
+  function emojiNode(emoji) {
+    const code = EMOJI_ASSETS[emoji] || EMOJI_ASSETS[String(emoji).replace(/\uFE0F/g, "")];
+    if (!code) return document.createTextNode(emoji);
+    const image = document.createElement("img");
+    image.className = "reaction-emoji";
+    image.src = "assets/emoji/" + code + ".svg";
+    image.alt = "";
+    image.draggable = false;
+    return image;
+  }
+
   function buildReactionChips(message) {
     const reactions = message.decodedReactions || [];
     if (!reactions.length) return null;
@@ -726,7 +745,7 @@
       chip.className = "reaction-chip" + (entry.mine ? " mine" : "");
       chip.dataset.emoji = entry.emoji;
       chip.setAttribute("aria-label", entry.emoji + " " + entry.count);
-      chip.append(document.createTextNode(entry.emoji));
+      chip.append(emojiNode(entry.emoji));
       if (entry.count > 1) {
         const count = document.createElement("span");
         count.className = "reaction-count";
@@ -1903,6 +1922,8 @@
       closeDialog("#message-actions-dialog");
       deleteMessage(pending.message.id, "me").catch((error) => status(error.message, true));
     });
+    const deleteIcon = document.querySelector("#message-action-delete-all .message-action-icon");
+    if (deleteIcon) deleteIcon.replaceChildren(emojiNode("🗑"));
     $("#message-action-delete-all").addEventListener("click", () => {
       if (!state.pendingMessage) return;
       closeDialog("#message-actions-dialog");
@@ -1916,6 +1937,7 @@
       deleteMessage(pending.message.id, "all").catch((error) => status(error.message, true));
     });
     for (const choice of document.querySelectorAll(".reaction-choice")) {
+      choice.replaceChildren(emojiNode(choice.dataset.emoji));
       choice.addEventListener("click", () => {
         const pending = state.pendingMessage;
         if (!pending) return;
