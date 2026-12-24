@@ -34,6 +34,7 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12.5l15-8-5.6 8 5.6 8z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.1"/></symbol>
     <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c0-3.7 3.1-5.6 7-5.6s7 1.9 7 5.6"/></symbol>
   </svg>
 
@@ -245,6 +246,56 @@
         <audio id="call-audio" autoplay></audio>
       </div>
     </section>
+
+    <section id="status-viewer" class="status-viewer" hidden aria-label="عرض الحالة">
+      <div id="status-progress" class="status-progress" aria-hidden="true"></div>
+      <header class="status-viewer-head">
+        <span id="status-viewer-avatar" class="status-viewer-avatar" aria-hidden="true"></span>
+        <div class="status-viewer-meta">
+          <strong id="status-viewer-name">الحالة</strong>
+          <small id="status-viewer-time"></small>
+        </div>
+        <button id="status-close" class="quiet-button status-close" type="button" aria-label="إغلاق الحالة">×</button>
+      </header>
+      <div id="status-body" class="status-body"></div>
+      <button id="status-prev" class="status-tap prev" type="button" aria-label="الحالة السابقة"></button>
+      <button id="status-next" class="status-tap next" type="button" aria-label="الحالة التالية"></button>
+      <footer id="status-owner-bar" class="status-owner-bar" hidden>
+        <button id="status-views-button" class="status-views-button" type="button"><svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg><span id="status-views-count">0</span><span class="status-views-label">مشاهدة</span></button>
+        <button id="status-delete" class="status-delete-button" type="button">حذف الحالة</button>
+      </footer>
+    </section>
+
+    <dialog id="status-compose-dialog" class="app-dialog status-compose-dialog" aria-labelledby="status-compose-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="status-compose-title">إضافة حالة</h2><button id="close-status-compose" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <div id="status-compose-preview" class="status-compose-preview" data-background="turquoise">
+          <p id="status-compose-text-preview" class="status-compose-text" aria-hidden="true"></p>
+          <img id="status-image-preview" alt="" hidden>
+        </div>
+        <textarea id="status-text" maxlength="700" rows="3" placeholder="اكتب حالتك…"></textarea>
+        <div id="status-backgrounds" class="status-backgrounds" role="group" aria-label="لون الخلفية">
+          <button type="button" class="status-swatch active" data-background="turquoise" aria-label="فيروزي" aria-pressed="true"></button>
+          <button type="button" class="status-swatch" data-background="teal" aria-label="أخضر مزرق" aria-pressed="false"></button>
+          <button type="button" class="status-swatch" data-background="night" aria-label="ليلي" aria-pressed="false"></button>
+          <button type="button" class="status-swatch" data-background="sand" aria-label="رملي" aria-pressed="false"></button>
+        </div>
+        <div class="status-compose-actions">
+          <button id="status-pick-image" class="quiet-button" type="button">إضافة صورة</button>
+          <input id="status-image-input" type="file" accept="image/*" hidden>
+          <button id="status-clear-image" class="quiet-button" type="button" hidden>إزالة الصورة</button>
+          <button id="status-publish" class="primary-button" type="button">نشر الحالة</button>
+        </div>
+        <p class="field-hint">تختفي الحالة تلقائيًا بعد ٢٤ ساعة، ويظهر عدد من شاهدها لك وحدك.</p>
+      </div>
+    </dialog>
+
+    <dialog id="status-views-dialog" class="app-dialog status-views-dialog" aria-labelledby="status-views-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="status-views-title">من شاهد الحالة</h2><button id="close-status-views" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <ul id="status-views-list" class="status-views-list"></ul>
+      </div>
+    </dialog>
 
     <dialog id="media-viewer-dialog" class="app-dialog media-viewer-dialog" aria-label="عرض المرفق">
       <div class="dialog-card">
