@@ -955,6 +955,92 @@ async function handleListMessages(request, env, conversationId) {
   return json({ ok: true, messages, reads, typing });
 }
 
+const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+const MAX_ATTACHMENT_CHUNK_CHARS = 200000;
+const MAX_ATTACHMENT_CHUNKS = 40;
+
+async function handleCreateAttachment(request, env, conversationId, messageId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!messageId || messageId.length > 80) return json({ error: "INVALID_MESSAGE_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  const message = await env.DB.prepare(
+    "SELECT id FROM encrypted_messages WHERE id = ? AND conversation_id = ? AND sender_id = ? AND deleted_at IS NULL"
+  ).bind(messageId, conversationId, identity.userId).first();
+  if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  let body;
+  try { body = await readJsonBody(request, 8000000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const kind = body.kind === "image" || body.kind === "file" ? body.kind : "";
+  const mime = typeof body.mime === "string" ? body.mime.trim().slice(0, 100) : "";
+  const byteSize = Number(body.byteSize);
+  const nonce = typeof body.nonce === "string" ? body.nonce : "";
+  const cryptoVersion = Number(body.cryptoVersion);
+  const chunks = Array.isArray(body.chunks) ? body.chunks : [];
+  const admin = body.admin && typeof body.admin === "object" ? body.admin : {};
+  const adminChunks = Array.isArray(admin.chunks) ? admin.chunks : [];
+  const adminSalt = typeof admin.salt === "string" ? admin.salt : "";
+  const adminKey = admin.ephemeralPublicKey;
+  const validAdminKey = adminKey && adminKey.kty === "EC" && adminKey.crv === "P-256" &&
+    typeof adminKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.x) &&
+    typeof adminKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.y);
+  const chunkOk = value => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value) && value.length <= MAX_ATTACHMENT_CHUNK_CHARS;
+  if (!kind || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mime) ||
+      !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
+      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1 ||
+      chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
+      adminChunks.length !== chunks.length || !adminChunks.every(chunkOk) ||
+      !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminKey) {
+    return json({ error: "INVALID_ATTACHMENT" }, 400);
+  }
+  const attachmentId = crypto.randomUUID();
+  const statements = [env.DB.prepare(
+    "INSERT INTO message_attachments (id, message_id, kind, mime, byte_size, nonce, crypto_version) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).bind(attachmentId, messageId, kind, mime, byteSize, nonce, cryptoVersion)];
+  chunks.forEach((chunk, index) => {
+    statements.push(env.DB.prepare(
+      "INSERT INTO attachment_chunks (attachment_id, position, ciphertext, admin_ciphertext) VALUES (?, ?, ?, ?)"
+    ).bind(attachmentId, index, chunk, adminChunks[index]));
+  });
+  try {
+    await env.DB.batch(statements);
+  } catch {
+    return json({ error: "ATTACHMENT_STORE_FAILED" }, 503);
+  }
+  return json({ ok: true, attachment: { id: attachmentId, messageId, kind, mime, byteSize, chunks: chunks.length } }, 201);
+}
+
+async function handleGetAttachments(request, env, conversationId, messageId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!messageId || messageId.length > 80) return json({ error: "INVALID_MESSAGE_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const message = await env.DB.prepare(
+    "SELECT id FROM encrypted_messages WHERE id = ? AND conversation_id = ?"
+  ).bind(messageId, conversationId).first();
+  if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  const rows = await env.DB.prepare(
+    "SELECT a.id, a.kind, a.mime, a.byte_size AS byteSize, a.nonce, a.crypto_version AS cryptoVersion, " +
+    "c.position, c.ciphertext, c.admin_ciphertext AS adminCiphertext " +
+    "FROM message_attachments a JOIN attachment_chunks c ON c.attachment_id = a.id " +
+    "WHERE a.message_id = ? ORDER BY a.created_at, c.position"
+  ).bind(messageId).all();
+  const byId = new Map();
+  for (const row of rows.results || []) {
+    if (!byId.has(row.id)) {
+      byId.set(row.id, {
+        id: row.id, kind: row.kind, mime: row.mime, byteSize: row.byteSize,
+        nonce: row.nonce, cryptoVersion: row.cryptoVersion, chunks: [], adminChunks: []
+      });
+    }
+    const item = byId.get(row.id);
+    item.chunks.push(row.ciphertext);
+    item.adminChunks.push(row.adminCiphertext);
+  }
+  return json({ ok: true, attachments: [...byId.values()] });
+}
+
 async function handleTyping(request, env, conversationId) {
   const identity = await requireIdentity(request, env);
   if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
@@ -1667,6 +1753,13 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
   if (request.method === "GET" && path === "/v1/blocks") return handleListBlocks(request, env);
   if (request.method === "POST" && path === "/v1/reports/messages") return handleReportMessage(request, env);
+  let attachmentMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/attachments$/);
+  if (attachmentMatch && request.method === "POST") {
+    return handleCreateAttachment(request, env, decodeURIComponent(attachmentMatch[1]), decodeURIComponent(attachmentMatch[2]));
+  }
+  if (attachmentMatch && request.method === "GET") {
+    return handleGetAttachments(request, env, decodeURIComponent(attachmentMatch[1]), decodeURIComponent(attachmentMatch[2]));
+  }
   let typingMatch = path.match(/^\/v1\/conversations\/([^/]+)\/typing$/);
   if (typingMatch && request.method === "POST") return handleTyping(request, env, decodeURIComponent(typingMatch[1]));
   let deleteMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)$/);

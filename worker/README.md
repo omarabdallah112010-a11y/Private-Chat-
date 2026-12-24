@@ -30,6 +30,7 @@ Apply in numeric order with Wrangler:
 11. 0011_message_reactions.sql
 12. 0012_message_deletion.sql
 13. 0013_typing_state.sql
+14. 0014_media_attachments.sql
 
 The message table stores ciphertext, nonce, and crypto version only. The server does not receive plaintext message bodies.
 
