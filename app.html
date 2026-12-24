@@ -167,7 +167,9 @@
               <button id="cancel-reply" class="reply-preview-close" type="button" aria-label="إلغاء الرد">×</button>
             </div>
             <div class="send-row">
-              <input id="message-input" maxlength="4000" placeholder="اكتب رسالتك..." autocomplete="off" required>
+              <button id="attach-media" class="icon-button attach-button" type="button" aria-label="إرفاق صورة أو ملف"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></button>
+              <input id="media-input" type="file" hidden>
+              <input id="message-input" maxlength="4000" placeholder="اكتب رسالتك..." autocomplete="off">
               <button class="primary-button" type="submit" aria-label="إرسال"><svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg><span class="send-label">إرسال</span></button>
             </div>
           </form>
@@ -226,6 +228,13 @@
           <button id="cancel-logout" class="quiet-button" type="button">إلغاء</button>
           <button id="confirm-logout" class="primary-button" type="button">تسجيل الخروج</button>
         </div>
+      </div>
+    </dialog>
+
+    <dialog id="media-viewer-dialog" class="app-dialog media-viewer-dialog" aria-label="عرض المرفق">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2>المرفق</h2><button id="close-media-viewer" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <img id="media-viewer-image" alt="">
       </div>
     </dialog>
 

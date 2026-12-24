@@ -947,6 +947,16 @@ async function handleListMessages(request, env, conversationId) {
       byMessage.get(reaction.messageId).push(reaction);
     }
     for (const message of messages) message.reactions = byMessage.get(message.id) || [];
+    const attachmentRows = await env.DB.prepare(
+      "SELECT message_id AS messageId, id, kind, mime, byte_size AS byteSize FROM message_attachments " +
+      "WHERE message_id IN (" + placeholders + ") ORDER BY created_at"
+    ).bind(...messages.map(message => message.id)).all();
+    const byMessageAttachment = new Map();
+    for (const row of attachmentRows.results || []) {
+      if (!byMessageAttachment.has(row.messageId)) byMessageAttachment.set(row.messageId, []);
+      byMessageAttachment.get(row.messageId).push({ id: row.id, kind: row.kind, mime: row.mime, byteSize: row.byteSize });
+    }
+    for (const message of messages) message.attachments = byMessageAttachment.get(message.id) || [];
   }
   await env.DB.prepare(
     "UPDATE conversation_members SET last_read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') " +
@@ -990,7 +1000,7 @@ async function handleCreateAttachment(request, env, conversationId, messageId) {
       !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
       !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1 ||
       chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
-      adminChunks.length !== chunks.length || !adminChunks.every(chunkOk) ||
+      adminChunks.length < 1 || adminChunks.length > MAX_ATTACHMENT_CHUNKS || !adminChunks.every(chunkOk) ||
       !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminKey) {
     return json({ error: "INVALID_ATTACHMENT" }, 400);
   }

@@ -25,8 +25,16 @@
     pollBusy: false,
     lastMessagesSignature: null,
     replyTo: null,
-    pendingMessage: null
+    pendingMessage: null,
+    mediaUrls: new Map(),
+    mediaPayloads: new Map()
   };
+
+  // Media caps agreed with the product owner: 2 MB per item, images and files,
+  // video refused. Photos are compressed on the device before they are encrypted.
+  const MEDIA_MAX_BYTES = 2 * 1024 * 1024;
+  const MEDIA_CHUNK_CHARS = 190000;
+  const MEDIA_MAX_EDGE = 1600;
   let pendingRegistration = null;
   let adminArchiveContext = null;
 
@@ -392,6 +400,33 @@
     return decoder.decode(plain);
   }
 
+  async function encryptBytesForAdmin(bytes) {
+    const admin = await api("/v1/users/0/key");
+    const adminPublicKey = await crypto.subtle.importKey(
+      "jwk", admin.publicKey, { name: "ECDH", namedCurve: "P-256" }, false, []
+    );
+    const ephemeral = await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
+    );
+    const shared = await crypto.subtle.deriveBits(
+      { name: "ECDH", public: adminPublicKey }, ephemeral.privateKey, 256
+    );
+    const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("PrivateChat admin archive v1") },
+      material, { name: "AES-GCM", length: 256 }, false, ["encrypt"]
+    );
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, bytes);
+    const publicJwk = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
+    return {
+      ciphertext: b64(new Uint8Array(sealed)),
+      salt: b64(salt),
+      ephemeralPublicKey: { kty: "EC", crv: "P-256", x: publicJwk.x, y: publicJwk.y }
+    };
+  }
+
   async function encryptForAdmin(plainText) {
     const admin = await api("/v1/users/0/key");
     const adminPublicKey = await crypto.subtle.importKey(
@@ -616,7 +651,8 @@
     const readsSignature = (data.reads || []).map((read) => read.userId + "@" + (read.lastReadAt || "")).join(",");
     const signature = readsSignature + "|" + messages.map((message) => message.id + ":" + message.createdAt + ":" +
       (message.replyToMessageId || "") + ":" +
-      (message.reactions || []).map((reaction) => reaction.userId + reaction.ciphertext.slice(0, 8)).join(",")).join("|");
+      (message.reactions || []).map((reaction) => reaction.userId + reaction.ciphertext.slice(0, 8)).join(",") + ":" +
+      (message.attachments || []).map((attachment) => attachment.id).join(",")).join("|");
     if (signature === state.lastMessagesSignature) return;
     const shouldScroll = !state.lastMessagesSignature ||
       host.scrollHeight - host.scrollTop - host.clientHeight < 100;
@@ -716,6 +752,7 @@
         });
         metaRow.append(reportButton);
       }
+      for (const attachment of message.attachments || []) renderAttachment(message, attachment, bubble, content);
       const chips = buildReactionChips(message);
       if (chips) bubble.append(chips);
       host.append(bubble);
@@ -1062,6 +1099,118 @@
     } finally {
       submit.disabled = false;
     }
+  }
+
+  function splitBase64(value, size) {
+    const chunks = [];
+    for (let index = 0; index < value.length; index += size) chunks.push(value.slice(index, index + size));
+    return chunks;
+  }
+
+  async function compressImage(file) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MEDIA_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.size <= 600 * 1024) return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+    return blob && blob.size < file.size ? blob : file;
+  }
+
+  async function sendMediaFile(file) {
+    if (!state.active || state.active.type === "virtual-ai") return;
+    if (file.type.startsWith("video/")) {
+      return status("الفيديو غير مدعوم حاليًا. ابعت صورة أو ملف.", true);
+    }
+    const isImage = file.type.startsWith("image/");
+    status("جارٍ تجهيز المرفق…");
+    const blob = isImage ? await compressImage(file) : file;
+    if (blob.size > MEDIA_MAX_BYTES) {
+      return status("حجم المرفق أكبر من 2 ميجابايت.", true);
+    }
+    const key = await getConversationKey(state.active);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, bytes));
+    const adminCopy = await encryptBytesForAdmin(bytes);
+    const caption = $("#message-input").value.trim() || (isImage ? "" : file.name);
+    const payload = await encryptMessage(caption, key);
+    const adminText = await encryptForAdmin(caption);
+    const sent = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
+      method: "POST", body: JSON.stringify({ ...payload, ...adminText })
+    });
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages/" +
+      encodeURIComponent(sent.message.id) + "/attachments", {
+      method: "POST",
+      body: JSON.stringify({
+        kind: isImage ? "image" : "file",
+        mime: blob.type || file.type || "application/octet-stream",
+        byteSize: bytes.length,
+        nonce: b64(nonce),
+        cryptoVersion: 1,
+        chunks: splitBase64(b64(sealed), MEDIA_CHUNK_CHARS),
+        admin: {
+          salt: adminCopy.salt,
+          ephemeralPublicKey: adminCopy.ephemeralPublicKey,
+          chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS)
+        }
+      })
+    });
+    $("#message-input").value = "";
+    clearReply();
+    status("تم إرسال المرفق.");
+    await renderMessages();
+    await refreshConversations();
+  }
+
+  async function loadMedia(message, attachment) {
+    if (state.mediaUrls.has(attachment.id)) return state.mediaUrls.get(attachment.id);
+    const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages/" +
+      encodeURIComponent(message.id) + "/attachments");
+    const item = (data.attachments || []).find((entry) => entry.id === attachment.id);
+    if (!item) throw new Error("المرفق غير متاح.");
+    const key = await getConversationKey(state.active);
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(item.nonce) }, key, unb64(item.chunks.join(""))
+    );
+    const url = URL.createObjectURL(new Blob([plain], { type: item.mime }));
+    state.mediaUrls.set(attachment.id, url);
+    return url;
+  }
+
+  function renderAttachment(message, attachment, bubble, before) {
+    const holder = document.createElement("div");
+    holder.className = "bubble-media";
+    holder.textContent = "جارٍ تحميل المرفق…";
+    bubble.insertBefore(holder, before);
+    loadMedia(message, attachment).then((url) => {
+      holder.replaceChildren();
+      if (attachment.kind === "image") {
+        holder.classList.add("is-image");
+        const image = document.createElement("img");
+        image.src = url;
+        image.alt = "صورة مرفقة";
+        image.loading = "lazy";
+        image.addEventListener("click", (event) => {
+          event.stopPropagation();
+          $("#media-viewer-image").src = url;
+          openDialog("#media-viewer-dialog");
+        });
+        holder.append(image);
+      } else {
+        const link = document.createElement("a");
+        link.className = "file-card";
+        link.href = url;
+        link.download = "ملف";
+        link.textContent = "تنزيل الملف · " + Math.round(attachment.byteSize / 1024) + " كيلوبايت";
+        holder.append(link);
+      }
+    }).catch(() => {
+      holder.textContent = "تعذر فتح المرفق على هذا الجهاز.";
+      holder.classList.add("failed");
+    });
   }
 
   async function sendMessage(event) {
@@ -2008,6 +2157,14 @@
     });
     $("#message-actions-close").addEventListener("click", () => closeDialog("#message-actions-dialog"));
     $("#cancel-reply").addEventListener("click", clearReply);
+    $("#attach-media").addEventListener("click", () => $("#media-input").click());
+    $("#media-input").addEventListener("change", (event) => {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+      sendMediaFile(file).catch((error) => status(error.message, true));
+    });
+    $("#close-media-viewer").addEventListener("click", () => closeDialog("#media-viewer-dialog"));
     $("#message-input").addEventListener("input", () => {
       if (!state.active || state.active.type === "virtual-ai") return;
       const now = Date.now();

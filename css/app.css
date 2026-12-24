@@ -2147,3 +2147,57 @@ body[data-theme="dark"] .message-action.danger .message-action-icon { background
   0%, 100% { opacity: .65; }
   50% { opacity: 1; }
 }
+
+/* --- media ------------------------------------------------------------- */
+.attach-button {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--pc-surface-2);
+  border: 1px solid var(--pc-line);
+  color: var(--pc-brand-700);
+}
+
+.attach-button:hover { background: var(--pc-brand-050); border-color: var(--pc-brand-100); }
+.attach-button:active { transform: scale(.94); }
+
+.bubble-media {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(6, 42, 45, .05);
+  color: var(--pc-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.bubble-media.is-image { padding: 0; background: transparent; overflow: hidden; }
+.bubble-media.failed { color: #b3261e; }
+
+.bubble-media img {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  border-radius: 12px;
+  cursor: zoom-in;
+}
+
+.chat-message.mine .bubble-media { background: rgba(255, 255, 255, .18); color: rgba(255, 255, 255, .9); }
+.chat-message.mine .bubble-media.is-image { background: transparent; }
+
+.file-card {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--pc-surface);
+  color: var(--pc-brand-700);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.chat-message.mine .file-card { background: rgba(255, 255, 255, .92); color: #0a3a3d; }
+
+.media-viewer-dialog .dialog-card { padding: 12px; }
+.media-viewer-dialog img { display: block; max-width: 100%; max-height: 72dvh; margin: 0 auto; border-radius: 12px; }
