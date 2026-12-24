@@ -23,6 +23,7 @@ on:
       - 'css/**'
       - 'js/**'
       - 'pages/**'
+      - 'assets/**'
       - 'scripts/**'
       - 'package.json'
       - 'capacitor.config.json'
