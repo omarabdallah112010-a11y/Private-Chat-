@@ -1197,6 +1197,281 @@ async function handleCallStatus(request, env, callId, action) {
   return json({ ok: true, status });
 }
 
+// --- statuses (24 hour stories) ------------------------------------------
+// A status is a line of text or one photo, visible to the author's contacts for
+// 24 hours. The content is encrypted once with a per-status content key; that key
+// is wrapped for every contact (ECDH, the same shape as the admin archive), for
+// the author and for the admin copy, so the server never holds anything readable.
+// Deleting a status hides it for everyone and keeps the admin copy, exactly like
+// delete-for-everyone on a message.
+const MAX_STATUS_ENVELOPES = 500;
+const MAX_STATUSES_PER_USER = 60;
+
+async function purgeOldStatuses(env) {
+  await env.DB.prepare(
+    "DELETE FROM statuses WHERE (deleted_at IS NULL AND expires_at <= datetime('now', '-30 days')) " +
+    "OR (deleted_at IS NOT NULL AND deleted_at <= datetime('now', '-30 days'))"
+  ).run().catch(() => null);
+}
+
+function statusEnvelope(value) {
+  if (!value || typeof value !== "object") return null;
+  const salt = typeof value.salt === "string" ? value.salt : "";
+  const nonce = typeof value.nonce === "string" ? value.nonce : "";
+  const wrappedKey = typeof value.wrappedKey === "string" ? value.wrappedKey : "";
+  const key = value.ephemeralPublicKey;
+  const keyOk = key && key.kty === "EC" && key.crv === "P-256" &&
+    typeof key.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(key.x) &&
+    typeof key.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(key.y);
+  if (!keyOk || !/^[A-Za-z0-9_-]{16,64}$/.test(salt) ||
+      !/^[A-Za-z0-9_-]{12,32}$/.test(nonce) || !/^[A-Za-z0-9_-]{20,200}$/.test(wrappedKey)) return null;
+  return { salt, nonce, wrappedKey, ephemeralPublicKey: JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y }) };
+}
+
+async function loadStatusAudience(env, userId) {
+  const rows = await env.DB.prepare(
+    "SELECT DISTINCT u.id AS userId, u.private_id AS privateId, u.username, " +
+    "k.public_key_jwk AS publicKey " +
+    "FROM conversation_members me " +
+    "JOIN conversations c ON c.id = me.conversation_id AND c.conversation_type = 'direct' " +
+    "JOIN conversation_members other ON other.conversation_id = me.conversation_id AND other.user_id != me.user_id " +
+    "JOIN users u ON u.id = other.user_id " +
+    "LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
+    "WHERE me.user_id = ? AND me.left_at IS NULL AND other.left_at IS NULL"
+  ).bind(userId).all();
+  return rows.results || [];
+}
+
+async function handleStatusAudience(request, env) {
+  const identity = await requireIdentity(request, env);
+  const contacts = await loadStatusAudience(env, identity.userId);
+  const seen = new Set();
+  const list = [];
+  for (const row of contacts) {
+    if (seen.has(row.userId)) continue;
+    seen.add(row.userId);
+    let publicKey = null;
+    try { publicKey = row.publicKey ? JSON.parse(row.publicKey) : null; } catch { publicKey = null; }
+    list.push({ privateId: row.privateId, username: row.username, publicKey });
+  }
+  return json({ ok: true, contacts: list });
+}
+
+async function handleCreateStatus(request, env) {
+  const identity = await requireIdentity(request, env);
+  await purgeOldStatuses(env);
+  let body;
+  try { body = await readJsonBody(request, 1600000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const kind = body.kind === "image" ? "image" : body.kind === "text" ? "text" : "";
+  if (!kind) return json({ error: "INVALID_STATUS" }, 400);
+  const background = typeof body.background === "string" ? body.background.trim().slice(0, 24) : "";
+  if (kind === "text" && !/^[A-Za-z0-9-]{1,24}$/.test(background)) return json({ error: "INVALID_STATUS" }, 400);
+  const nonce = typeof body.nonce === "string" ? body.nonce : "";
+  const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext : "";
+  if (!/^[A-Za-z0-9_-]{12,32}$/.test(nonce) || !/^[A-Za-z0-9_-]{0,20000}$/.test(ciphertext)) {
+    return json({ error: "INVALID_STATUS" }, 400);
+  }
+
+  const active = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM statuses WHERE user_id = ? AND deleted_at IS NULL AND expires_at > CURRENT_TIMESTAMP"
+  ).bind(identity.userId).first();
+  if (Number(active?.total || 0) >= MAX_STATUSES_PER_USER) return json({ error: "TOO_MANY_STATUSES" }, 409);
+
+  const audience = await loadStatusAudience(env, identity.userId);
+  const allowed = new Map();
+  for (const row of audience) allowed.set(row.userId, row);
+  const rawEnvelopes = Array.isArray(body.envelopes) ? body.envelopes.slice(0, MAX_STATUS_ENVELOPES) : [];
+  const envelopes = [];
+  for (const entry of rawEnvelopes) {
+    const recipient = allowed.get(entry && entry.recipientId);
+    const envelope = statusEnvelope(entry);
+    if (!recipient || !envelope) return json({ error: "INVALID_STATUS_RECIPIENT" }, 400);
+    envelopes.push({ recipientId: recipient.userId, ...envelope });
+  }
+  const selfEnvelope = statusEnvelope(body.selfEnvelope);
+  if (!selfEnvelope) return json({ error: "INVALID_STATUS" }, 400);
+  const adminEnvelope = body.adminEnvelope ? statusEnvelope(body.adminEnvelope) : null;
+
+  let media = null;
+  if (kind === "image") {
+    const raw = body.media && typeof body.media === "object" ? body.media : {};
+    const mime = typeof raw.mime === "string" ? raw.mime.trim().slice(0, 100) : "";
+    const byteSize = Number(raw.byteSize);
+    const nonce = typeof raw.nonce === "string" ? raw.nonce : "";
+    const chunks = Array.isArray(raw.chunks) ? raw.chunks : [];
+    const admin = raw.admin && typeof raw.admin === "object" ? raw.admin : {};
+    const adminChunks = Array.isArray(admin.chunks) ? admin.chunks : [];
+    const adminEnvelopeOk = adminChunks.length > 0 && statusEnvelope({ ...admin, wrappedKey: admin.wrappedKey });
+    const chunkOk = value => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value) && value.length <= MAX_ATTACHMENT_CHUNK_CHARS;
+    if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mime) ||
+        !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
+        !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) ||
+        chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
+        adminChunks.length > MAX_ATTACHMENT_CHUNKS || (adminChunks.length > 0 && !adminChunks.every(chunkOk))) {
+      return json({ error: "INVALID_STATUS_MEDIA" }, 400);
+    }
+    media = { mime, byteSize, nonce, chunks, adminChunks, adminEnvelopeOk };
+  }
+
+  const statusId = crypto.randomUUID();
+  const statements = [env.DB.prepare(
+    "INSERT INTO statuses (id, user_id, kind, background, nonce, ciphertext, expires_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, datetime('now', '+24 hours'))"
+  ).bind(statusId, identity.userId, kind, kind === "text" ? background : null, nonce, ciphertext)];
+
+  const keyRows = envelopes.concat([{ recipientId: identity.userId, ...selfEnvelope }]);
+  if (adminEnvelope) keyRows.push({ recipientId: "admin", ...adminEnvelope });
+  for (const row of keyRows) {
+    statements.push(env.DB.prepare(
+      "INSERT OR REPLACE INTO status_keys (status_id, recipient_id, salt, ephemeral_public_key, nonce, wrapped_key) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(statusId, row.recipientId, row.salt, row.ephemeralPublicKey, row.nonce, row.wrappedKey));
+  }
+
+  if (media) {
+    statements.push(env.DB.prepare(
+      "INSERT INTO status_media (status_id, mime, byte_size, nonce, crypto_version, admin_salt, admin_ephemeral_public_key, admin_nonce) VALUES (?, ?, ?, ?, 1, ?, ?, ?)"
+    ).bind(statusId, media.mime, media.byteSize, media.nonce,
+      media.adminEnvelopeOk ? media.adminEnvelopeOk.salt : null,
+      media.adminEnvelopeOk ? media.adminEnvelopeOk.ephemeralPublicKey : null,
+      media.adminEnvelopeOk ? media.adminEnvelopeOk.nonce : null));
+    media.chunks.forEach((chunk, index) => {
+      statements.push(env.DB.prepare(
+        "INSERT INTO status_media_chunks (status_id, position, ciphertext, admin_ciphertext) VALUES (?, ?, ?, ?)"
+      ).bind(statusId, index, chunk, media.adminChunks[index] ?? null));
+    });
+  }
+
+  try {
+    await env.DB.batch(statements);
+  } catch {
+    return json({ error: "STATUS_STORE_FAILED" }, 503);
+  }
+  return json({ ok: true, status: { id: statusId, kind, expiresAt: null } }, 201);
+}
+
+async function handleListStatuses(request, env) {
+  const identity = await requireIdentity(request, env);
+  await purgeOldStatuses(env);
+  const rows = await env.DB.prepare(
+    "SELECT s.id, s.user_id AS userId, s.kind, s.background, s.nonce, s.ciphertext, " +
+    "s.created_at AS createdAt, s.expires_at AS expiresAt, " +
+    "u.username, u.private_id AS privateId, " +
+    "k.salt, k.ephemeral_public_key AS ephemeralPublicKey, k.nonce, k.wrapped_key AS wrappedKey, " +
+    "m.mime AS mediaMime, m.byte_size AS mediaByteSize, " +
+    "(SELECT COUNT(*) FROM status_views v WHERE v.status_id = s.id) AS viewCount, " +
+    "(SELECT COUNT(*) FROM status_views v WHERE v.status_id = s.id AND v.viewer_id = ?) AS seen " +
+    "FROM statuses s JOIN users u ON u.id = s.user_id " +
+    "LEFT JOIN status_keys k ON k.status_id = s.id AND k.recipient_id = ? " +
+    "LEFT JOIN status_media m ON m.status_id = s.id " +
+    "WHERE s.deleted_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP " +
+    "AND (s.user_id = ? OR k.recipient_id IS NOT NULL) ORDER BY s.created_at"
+  ).bind(identity.userId, identity.userId, identity.userId).all();
+  const mine = [];
+  const byAuthor = new Map();
+  for (const row of rows.results || []) {
+    let ephemeral = null;
+    try { ephemeral = row.ephemeralPublicKey ? JSON.parse(row.ephemeralPublicKey) : null; } catch { ephemeral = null; }
+    const item = {
+      id: row.id,
+      kind: row.kind,
+      background: row.background,
+      nonce: row.nonce,
+      ciphertext: row.ciphertext,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      viewCount: Number(row.viewCount || 0),
+      viewed: Number(row.seen || 0) > 0,
+      media: row.mediaMime ? { mime: row.mediaMime, byteSize: row.mediaByteSize } : null,
+      key: row.salt && ephemeral ? { salt: row.salt, ephemeralPublicKey: ephemeral, nonce: row.nonce, wrappedKey: row.wrappedKey } : null
+    };
+    if (row.userId === identity.userId) { mine.push(item); continue; }
+    if (!byAuthor.has(row.userId)) {
+      byAuthor.set(row.userId, { privateId: row.privateId, username: row.username, statuses: [] });
+    }
+    byAuthor.get(row.userId).statuses.push(item);
+  }
+  const contacts = [...byAuthor.values()].map(group => ({
+    ...group,
+    allViewed: group.statuses.every(item => item.viewed)
+  }));
+  return json({ ok: true, mine, contacts });
+}
+
+async function loadStatusForViewer(env, statusId, userId) {
+  const status = await env.DB.prepare(
+    "SELECT id, user_id AS userId, kind, deleted_at AS deletedAt, expires_at AS expiresAt FROM statuses WHERE id = ?"
+  ).bind(statusId).first();
+  if (!status || status.deletedAt) return null;
+  if (status.userId === userId) return status;
+  const allowed = await env.DB.prepare(
+    "SELECT 1 AS ok FROM status_keys WHERE status_id = ? AND recipient_id = ?"
+  ).bind(statusId, userId).first();
+  return allowed ? status : null;
+}
+
+async function handleViewStatus(request, env, statusId) {
+  const identity = await requireIdentity(request, env);
+  const status = await loadStatusForViewer(env, statusId, identity.userId);
+  if (!status) return json({ error: "STATUS_NOT_FOUND" }, 404);
+  if (status.userId !== identity.userId) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO status_views (status_id, viewer_id) VALUES (?, ?)"
+    ).bind(statusId, identity.userId).run();
+  }
+  return json({ ok: true });
+}
+
+async function handleStatusViewers(request, env, statusId) {
+  const identity = await requireIdentity(request, env);
+  const status = await env.DB.prepare("SELECT id, user_id AS userId FROM statuses WHERE id = ?").bind(statusId).first();
+  if (!status || status.userId !== identity.userId) return json({ error: "STATUS_NOT_FOUND" }, 404);
+  const rows = await env.DB.prepare(
+    "SELECT v.viewer_id AS viewerId, v.viewed_at AS viewedAt, u.username, u.private_id AS privateId " +
+    "FROM status_views v JOIN users u ON u.id = v.viewer_id WHERE v.status_id = ? ORDER BY v.viewed_at DESC"
+  ).bind(statusId).all();
+  return json({ ok: true, viewers: rows.results || [] });
+}
+
+async function handleStatusMedia(request, env, statusId) {
+  const identity = await requireIdentity(request, env);
+  const status = await loadStatusForViewer(env, statusId, identity.userId);
+  if (!status) return json({ error: "STATUS_NOT_FOUND" }, 404);
+  const header = await env.DB.prepare(
+    "SELECT mime, byte_size AS byteSize, nonce, crypto_version AS cryptoVersion, admin_salt AS adminSalt, " +
+    "admin_ephemeral_public_key AS adminEphemeralPublicKey, admin_nonce AS adminNonce " +
+    "FROM status_media WHERE status_id = ?"
+  ).bind(statusId).first();
+  if (!header) return json({ error: "STATUS_MEDIA_NOT_FOUND" }, 404);
+  const chunks = await env.DB.prepare(
+    "SELECT position, ciphertext, admin_ciphertext AS adminCiphertext FROM status_media_chunks WHERE status_id = ? ORDER BY position"
+  ).bind(statusId).all();
+  return json({
+    ok: true,
+    media: {
+      mime: header.mime, byteSize: header.byteSize, nonce: header.nonce,
+      cryptoVersion: header.cryptoVersion,
+      chunks: (chunks.results || []).map(row => row.ciphertext),
+      adminChunks: (chunks.results || []).map(row => row.adminCiphertext),
+      admin: header.adminSalt ? {
+        salt: header.adminSalt,
+        ephemeralPublicKey: JSON.parse(header.adminEphemeralPublicKey),
+        nonce: header.adminNonce
+      } : null
+    }
+  });
+}
+
+async function handleDeleteStatus(request, env, statusId) {
+  const identity = await requireIdentity(request, env);
+  const status = await env.DB.prepare("SELECT id, user_id AS userId FROM statuses WHERE id = ?").bind(statusId).first();
+  if (!status || status.userId !== identity.userId) return json({ error: "STATUS_NOT_FOUND" }, 404);
+  await env.DB.prepare(
+    "UPDATE statuses SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL"
+  ).bind(statusId).run();
+  return json({ ok: true, deleted: true });
+}
+
 // --- push notifications --------------------------------------------------
 // The server never holds message plaintext, so a notification can say who wrote
 // and nothing about what. That is the price of end-to-end encryption, and it is
@@ -2022,6 +2297,17 @@ async function handleMessagingRoute(request, env, url) {
   if (statusMatch && request.method === "POST") {
     return handleCallStatus(request, env, decodeURIComponent(statusMatch[1]), statusMatch[2]);
   }
+  if (path === "/v1/statuses/audience" && request.method === "GET") return handleStatusAudience(request, env);
+  if (path === "/v1/statuses" && request.method === "POST") return handleCreateStatus(request, env);
+  if (path === "/v1/statuses" && request.method === "GET") return handleListStatuses(request, env);
+  let statusViewMatch = path.match(/^\/v1\/statuses\/([^/]+)\/view$/);
+  if (statusViewMatch && request.method === "POST") return handleViewStatus(request, env, decodeURIComponent(statusViewMatch[1]));
+  let statusViewersMatch = path.match(/^\/v1\/statuses\/([^/]+)\/views$/);
+  if (statusViewersMatch && request.method === "GET") return handleStatusViewers(request, env, decodeURIComponent(statusViewersMatch[1]));
+  let statusMediaMatch = path.match(/^\/v1\/statuses\/([^/]+)\/media$/);
+  if (statusMediaMatch && request.method === "GET") return handleStatusMedia(request, env, decodeURIComponent(statusMediaMatch[1]));
+  let statusDeleteMatch = path.match(/^\/v1\/statuses\/([^/]+)$/);
+  if (statusDeleteMatch && request.method === "DELETE") return handleDeleteStatus(request, env, decodeURIComponent(statusDeleteMatch[1]));
   if (path === "/v1/push/devices" && request.method === "POST") return handleRegisterPushDevice(request, env);
   let pushMatch = path.match(/^\/v1\/push\/devices\/([^/]+)$/);
   if (pushMatch && request.method === "DELETE") return handleRemovePushDevice(request, env, pushMatch[1]);
