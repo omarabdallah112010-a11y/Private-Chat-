@@ -8,9 +8,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (!downloadButton) return;
 
-    const releaseUrl = "https://github.com/omarabdallah112010-a11y/Private-Chat-/releases/download/v1.1.328/Private-Chat.apk";
-
-    downloadButton.href = releaseUrl;
     downloadButton.removeAttribute("disabled");
     downloadButton.setAttribute("aria-disabled", "false");
     downloadButton.textContent = "تحميل تطبيق Android (APK)";
