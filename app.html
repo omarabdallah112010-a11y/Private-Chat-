@@ -154,7 +154,7 @@
           <header class="chat-header">
             <button id="chat-back" class="quiet-button chat-back" type="button" aria-label="العودة إلى المحادثات"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg></button>
             <span id="chat-avatar" class="chat-avatar" aria-hidden="true"></span><div class="chat-title-block"><h2 id="chat-title">المحادثة</h2><small id="chat-subtitle"></small></div>
-            <div class="chat-tools"><button id="block-peer" class="quiet-button" hidden aria-label="حظر الحساب"><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="tool-label">حظر الحساب</span></button><button id="refresh-messages" class="quiet-button" aria-label="تحديث الرسائل"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span class="tool-label">تحديث</span></button></div>
+            <div class="chat-tools"><button id="start-call" class="quiet-button" hidden aria-label="مكالمة صوتية"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span class="tool-label">مكالمة</span></button><button id="block-peer" class="quiet-button" hidden aria-label="حظر الحساب"><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="tool-label">حظر الحساب</span></button><button id="refresh-messages" class="quiet-button" aria-label="تحديث الرسائل"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span class="tool-label">تحديث</span></button></div>
           </header>
           <div id="message-list" class="message-list" aria-live="polite"></div>
           <form id="send-form" class="send-form">
@@ -230,6 +230,21 @@
         </div>
       </div>
     </dialog>
+
+    <section id="call-overlay" class="call-overlay" hidden aria-live="polite">
+      <div class="call-card">
+        <span id="call-avatar" class="call-avatar" aria-hidden="true"></span>
+        <h2 id="call-name">مكالمة</h2>
+        <p id="call-status" class="call-status">جارٍ الاتصال…</p>
+        <div class="call-actions">
+          <button id="call-mute" class="call-button" type="button" aria-label="كتم الصوت" aria-pressed="false"><svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><svg class="icon-mic-off" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16"/></svg></button>
+          <button id="call-accept" class="call-button accept" type="button" aria-label="رد" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 3h3.2l1.6 4.2-2.1 1.5a12.5 12.5 0 0 0 5.7 5.7l1.5-2.1L20.5 14v3.2A2.3 2.3 0 0 1 18 19.5 17 17 0 0 1 4.5 6a2.3 2.3 0 0 1 1.9-3Z"/></svg></button>
+          <button id="call-decline" class="call-button decline" type="button" aria-label="رفض" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 3h3.2l1.6 4.2-2.1 1.5a12.5 12.5 0 0 0 5.7 5.7l1.5-2.1L20.5 14v3.2A2.3 2.3 0 0 1 18 19.5 17 17 0 0 1 4.5 6a2.3 2.3 0 0 1 1.9-3Z"/></svg></button>
+          <button id="call-hangup" class="call-button decline" type="button" aria-label="إنهاء المكالمة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 3h3.2l1.6 4.2-2.1 1.5a12.5 12.5 0 0 0 5.7 5.7l1.5-2.1L20.5 14v3.2A2.3 2.3 0 0 1 18 19.5 17 17 0 0 1 4.5 6a2.3 2.3 0 0 1 1.9-3Z"/></svg></button>
+        </div>
+        <audio id="call-audio" autoplay></audio>
+      </div>
+    </section>
 
     <dialog id="media-viewer-dialog" class="app-dialog media-viewer-dialog" aria-label="عرض المرفق">
       <div class="dialog-card">

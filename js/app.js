@@ -942,6 +942,241 @@
 
   // Push registration. Only the Android build has the plugin; in a browser this
   // quietly does nothing, so the same code runs everywhere.
+  // --- voice calls ------------------------------------------------------
+  // Audio goes straight between the two phones (DTLS-SRTP). The server only
+  // carries the offer, the answer and ICE candidates through a small mailbox.
+  const call = {
+    id: null, role: null, pc: null, stream: null, pending: [],
+    lastSeq: 0, poll: null, ticker: null, startedAt: null, muted: false
+  };
+  const CALL_POLL_MS = 700;
+  const ICE_SERVERS = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+
+  function callPeerName() {
+    return state.active?.peer?.username || state.active?.title || "مكالمة";
+  }
+
+  function showCallOverlay(kind) {
+    const overlay = $("#call-overlay");
+    if (!overlay) return;
+    overlay.hidden = false;
+    $("#call-avatar").textContent = callPeerName().slice(0, 1).toUpperCase();
+    $("#call-name").textContent = callPeerName();
+    $("#call-accept").hidden = kind !== "incoming";
+    $("#call-decline").hidden = kind !== "incoming";
+    $("#call-hangup").hidden = kind === "incoming";
+    $("#call-mute").hidden = kind === "incoming";
+    $("#call-status").textContent = kind === "incoming" ? "مكالمة واردة…" : "جارٍ الاتصال…";
+    $("#call-mute").classList.remove("muted");
+  }
+
+  function hideCallOverlay() {
+    const overlay = $("#call-overlay");
+    if (overlay) overlay.hidden = true;
+    const audio = $("#call-audio");
+    if (audio) audio.srcObject = null;
+  }
+
+  function setCallStatus(text) {
+    const node = $("#call-status");
+    if (node) node.textContent = text;
+  }
+
+  function stopCallTimers() {
+    if (call.poll) { clearInterval(call.poll); call.poll = null; }
+    if (call.ticker) { clearInterval(call.ticker); call.ticker = null; }
+  }
+
+  async function teardownCall() {
+    stopCallTimers();
+    if (call.pc) {
+      try { call.pc.close(); } catch { /* already closed */ }
+      call.pc = null;
+    }
+    if (call.stream) {
+      for (const track of call.stream.getTracks()) track.stop();
+      call.stream = null;
+    }
+    call.id = null;
+    call.role = null;
+    call.pending = [];
+    call.lastSeq = 0;
+    call.startedAt = null;
+    call.muted = false;
+    hideCallOverlay();
+  }
+
+  async function sendSignal(kind, payload) {
+    if (!call.id) return;
+    await api("/v1/calls/" + encodeURIComponent(call.id) + "/signals", {
+      method: "POST", body: JSON.stringify({ kind, payload: JSON.stringify(payload) })
+    });
+  }
+
+  function startCallPolling() {
+    if (call.poll) clearInterval(call.poll);
+    call.poll = setInterval(async () => {
+      if (!call.id || !state.token) return;
+      try {
+        const data = await api("/v1/calls/" + encodeURIComponent(call.id) + "?after=" + call.lastSeq);
+        for (const signal of data.signals || []) {
+          // While the phone is only ringing there is no peer connection yet, so the
+          // cursor must not move past the caller's offer or it is never applied.
+          if (!call.pc) break;
+          call.lastSeq = Math.max(call.lastSeq, signal.seq);
+          if (signal.fromUser === state.user.id) continue;
+          const payload = JSON.parse(signal.payload);
+          try {
+            if (signal.kind === "offer") {
+              await call.pc.setRemoteDescription(new RTCSessionDescription(payload));
+              await flushPendingCandidates();
+              const answer = await call.pc.createAnswer();
+              await call.pc.setLocalDescription(answer);
+              await sendSignal("answer", answer);
+            } else if (signal.kind === "answer") {
+              if (call.pc.signalingState === "have-local-offer") {
+                await call.pc.setRemoteDescription(new RTCSessionDescription(payload));
+                await flushPendingCandidates();
+              }
+            } else if (signal.kind === "ice") {
+              // Candidates that arrive before the other side's description cannot be
+              // added yet; queue them instead of dropping them, or the call never
+              // connects on a network where the first candidates matter.
+              if (!call.pc.remoteDescription) call.pending.push(payload);
+              else await call.pc.addIceCandidate(payload);
+            }
+          } catch { /* one bad signal must not stop the poll */ }
+        }
+        if (["ended", "declined", "missed"].includes(data.call.status) && call.id) {
+          setCallStatus(data.call.status === "declined" ? "تم رفض المكالمة" : "انتهت المكالمة");
+          setTimeout(() => { if (call.id === data.call.id) teardownCall(); }, 900);
+        }
+      } catch { /* keep polling; a failed poll is not a failed call */ }
+    }, CALL_POLL_MS);
+  }
+
+  async function flushPendingCandidates() {
+    if (!call.pc || !call.pc.remoteDescription) return;
+    const queued = call.pending.splice(0);
+    for (const candidate of queued) {
+      try { await call.pc.addIceCandidate(candidate); } catch { /* skip a stale candidate */ }
+    }
+  }
+
+  function buildPeerConnection() {
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    pc.addEventListener("icecandidate", (event) => {
+      if (event.candidate) sendSignal("ice", event.candidate.toJSON()).catch(() => {});
+    });
+    pc.addEventListener("track", (event) => {
+      const audio = $("#call-audio");
+      if (audio) {
+        audio.srcObject = event.streams[0];
+        audio.play().catch(() => {});
+      }
+    });
+    pc.addEventListener("connectionstatechange", () => {
+      const overlay = $("#call-overlay");
+      if (overlay) {
+        overlay.dataset.connection = pc.connectionState;
+        overlay.dataset.ice = pc.iceConnectionState;
+        overlay.dataset.signaling = pc.signalingState;
+      }
+      if (pc.connectionState === "connected" && !call.startedAt) {
+        call.startedAt = Date.now();
+        setCallStatus("متصل");
+        if (call.ticker) clearInterval(call.ticker);
+        call.ticker = setInterval(() => {
+          if (!call.startedAt) return;
+          const seconds = Math.floor((Date.now() - call.startedAt) / 1000);
+          setCallStatus(String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0"));
+        }, 1000);
+      }
+      if (["failed", "disconnected", "closed"].includes(pc.connectionState) && call.id) {
+        setCallStatus("انقطعت المكالمة");
+        setTimeout(() => { if (call.id) teardownCall(); }, 1200);
+      }
+    });
+    return pc;
+  }
+
+  async function getMicrophone() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    call.stream = stream;
+    return stream;
+  }
+
+  async function startVoiceCall() {
+    if (!state.active || state.active.type !== "direct" || call.id) return;
+    try {
+      call.role = "caller";
+      showCallOverlay("outgoing");
+      const started = await api("/v1/calls", {
+        method: "POST", body: JSON.stringify({ conversationId: state.active.id })
+      });
+      call.id = started.callId;
+      call.lastSeq = 0;
+      call.pc = buildPeerConnection();
+      const stream = await getMicrophone();
+      for (const track of stream.getTracks()) call.pc.addTrack(track, stream);
+      const offer = await call.pc.createOffer({ offerToReceiveAudio: true });
+      await call.pc.setLocalDescription(offer);
+      await sendSignal("offer", offer);
+      startCallPolling();
+    } catch (error) {
+      setCallStatus(error.message || "تعذر بدء المكالمة");
+      await teardownCall();
+      status("تعذر بدء المكالمة: " + (error.message || "خطأ غير معروف"), true);
+    }
+  }
+
+  async function answerIncomingCall() {
+    if (!call.id) return;
+    try {
+      setCallStatus("جارٍ الاتصال…");
+      $("#call-accept").hidden = true;
+      $("#call-decline").hidden = true;
+      $("#call-hangup").hidden = false;
+      $("#call-mute").hidden = false;
+      await api("/v1/calls/" + encodeURIComponent(call.id) + "/answer", { method: "POST", body: "{}" });
+      // Replay the whole signal log now that this side can consume the offer.
+      call.lastSeq = 0;
+      call.pending = [];
+      call.pc = buildPeerConnection();
+      const stream = await getMicrophone();
+      for (const track of stream.getTracks()) call.pc.addTrack(track, stream);
+      startCallPolling();
+    } catch (error) {
+      status("تعذر الرد على المكالمة: " + (error.message || "خطأ غير معروف"), true);
+      await endVoiceCall("end");
+    }
+  }
+
+  async function endVoiceCall(action = "end") {
+    const id = call.id;
+    if (id) {
+      api("/v1/calls/" + encodeURIComponent(id) + "/" + action, { method: "POST", body: "{}" }).catch(() => {});
+    }
+    await teardownCall();
+  }
+
+  async function checkIncomingCall() {
+    if (!state.token || call.id || document.visibilityState !== "visible" || $("#messenger")?.hidden) return;
+    try {
+      const data = await api("/v1/calls/incoming");
+      if (!data.call || call.id) return;
+      call.id = data.call.id;
+      call.role = "callee";
+      call.lastSeq = 0;
+      const conversation = state.conversations.find((item) => item.id === data.call.conversationId);
+      if (conversation) state.active = conversation;
+      showCallOverlay("incoming");
+      $("#call-name").textContent = data.call.callerName || callPeerName();
+      $("#call-avatar").textContent = (data.call.callerName || "?").slice(0, 1).toUpperCase();
+      startCallPolling();
+    } catch { /* polling again shortly */ }
+  }
+
   async function registerPushDevice() {
     const push = window.Capacitor?.Plugins?.PushNotifications;
     if (!push || !state.token || state.pushRegistered) return;
@@ -1042,6 +1277,7 @@
     $("#chat-subtitle").textContent = conversation.type === "group" ? "مجموعة مشفّرة تجريبيًا" : "محادثة فردية";
     setChatAvatar($("#chat-title").textContent);
     $("#block-peer").hidden = conversation.type !== "direct";
+    $("#start-call").hidden = conversation.type !== "direct";
     renderConversations();
     try { await renderMessages(); }
     catch (error) { status(error.message, true); }
@@ -2207,6 +2443,18 @@
     });
     $("#message-actions-close").addEventListener("click", () => closeDialog("#message-actions-dialog"));
     $("#cancel-reply").addEventListener("click", clearReply);
+    $("#start-call").addEventListener("click", () => startVoiceCall().catch((error) => status(error.message, true)));
+    $("#call-accept").addEventListener("click", () => answerIncomingCall().catch(() => {}));
+    $("#call-decline").addEventListener("click", () => endVoiceCall("decline"));
+    $("#call-hangup").addEventListener("click", () => endVoiceCall("end"));
+    $("#call-mute").addEventListener("click", () => {
+      if (!call.stream) return;
+      call.muted = !call.muted;
+      for (const track of call.stream.getAudioTracks()) track.enabled = !call.muted;
+      $("#call-mute").classList.toggle("muted", call.muted);
+      $("#call-mute").setAttribute("aria-pressed", String(call.muted));
+    });
+    setInterval(() => { checkIncomingCall().catch(() => {}); }, 3000);
     $("#attach-media").addEventListener("click", () => $("#media-input").click());
     $("#media-input").addEventListener("change", (event) => {
       const file = event.target.files && event.target.files[0];
