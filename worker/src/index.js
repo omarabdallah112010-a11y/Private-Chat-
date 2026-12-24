@@ -922,10 +922,55 @@ async function handleListMessages(request, env, conversationId) {
     ).bind(conversationId, limit).all();
   }
   const messages = (result.results || []).reverse();
+  if (messages.length) {
+    const placeholders = messages.map(() => "?").join(",");
+    const reactionRows = await env.DB.prepare(
+      "SELECT message_id AS messageId, user_id AS userId, ciphertext, nonce, crypto_version AS cryptoVersion " +
+      "FROM message_reactions WHERE message_id IN (" + placeholders + ") ORDER BY created_at"
+    ).bind(...messages.map(message => message.id)).all();
+    const byMessage = new Map();
+    for (const reaction of reactionRows.results || []) {
+      if (!byMessage.has(reaction.messageId)) byMessage.set(reaction.messageId, []);
+      byMessage.get(reaction.messageId).push(reaction);
+    }
+    for (const message of messages) message.reactions = byMessage.get(message.id) || [];
+  }
   await env.DB.prepare(
     "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ?"
   ).bind(conversationId, identity.userId).run();
   return json({ ok: true, messages });
+}
+
+async function handleMessageReaction(request, env, conversationId, messageId, remove = false) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!messageId || messageId.length > 80) return json({ error: "INVALID_MESSAGE_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  const message = await env.DB.prepare(
+    "SELECT id FROM encrypted_messages WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL"
+  ).bind(messageId, conversationId).first();
+  if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  if (remove) {
+    await env.DB.prepare("DELETE FROM message_reactions WHERE message_id = ? AND user_id = ?")
+      .bind(messageId, identity.userId).run();
+    return json({ ok: true, removed: true });
+  }
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext : "";
+  const nonce = typeof body.nonce === "string" ? body.nonce : "";
+  const cryptoVersion = Number(body.cryptoVersion);
+  if (!/^[A-Za-z0-9_-]{16,400}$/.test(ciphertext) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1) {
+    return json({ error: "INVALID_ENCRYPTED_PAYLOAD" }, 400);
+  }
+  await env.DB.prepare(
+    "INSERT INTO message_reactions (message_id, user_id, ciphertext, nonce, crypto_version) VALUES (?, ?, ?, ?, ?) " +
+    "ON CONFLICT(message_id, user_id) DO UPDATE SET ciphertext = excluded.ciphertext, nonce = excluded.nonce, " +
+    "crypto_version = excluded.crypto_version, created_at = CURRENT_TIMESTAMP"
+  ).bind(messageId, identity.userId, ciphertext, nonce, cryptoVersion).run();
+  return json({ ok: true, reaction: { messageId, userId: identity.userId, ciphertext, nonce, cryptoVersion } }, 201);
 }
 
 async function handleBlockUser(request, env, privateId, unblock = false) {
@@ -1569,6 +1614,13 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
   if (request.method === "GET" && path === "/v1/blocks") return handleListBlocks(request, env);
   if (request.method === "POST" && path === "/v1/reports/messages") return handleReportMessage(request, env);
+  let reactionMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/reaction$/);
+  if (reactionMatch && request.method === "POST") {
+    return handleMessageReaction(request, env, decodeURIComponent(reactionMatch[1]), decodeURIComponent(reactionMatch[2]), false);
+  }
+  if (reactionMatch && request.method === "DELETE") {
+    return handleMessageReaction(request, env, decodeURIComponent(reactionMatch[1]), decodeURIComponent(reactionMatch[2]), true);
+  }
   let match = path.match(/^\/v1\/conversations\/([^/]+)\/messages$/);
   if (match && request.method === "POST") return handleSendMessage(request, env, decodeURIComponent(match[1]));
   if (match && request.method === "GET") return handleListMessages(request, env, decodeURIComponent(match[1]));

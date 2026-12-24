@@ -2004,3 +2004,90 @@ body[data-theme="dark"] .message-actions-excerpt { background: var(--pc-surface-
 /* The message action sheet has one closing action; let it fill the row. */
 #message-actions-dialog .dialog-actions { justify-content: stretch; }
 #message-actions-dialog .dialog-actions .quiet-button { flex: 1 1 auto; }
+
+/* --- emoji reactions --------------------------------------------------- */
+.message-reactions-picker {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 8px 6px;
+  border-radius: 16px;
+  background: var(--pc-surface-2);
+  border: 1px solid var(--pc-line);
+}
+
+.reaction-choice {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease;
+}
+
+.reaction-choice:hover { background: var(--pc-brand-050); transform: translateY(-1px); }
+.reaction-choice:active { transform: scale(.92); }
+.reaction-choice.active { background: var(--pc-brand-100); box-shadow: inset 0 0 0 1px var(--pc-brand); }
+
+.reaction-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.reaction-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--pc-line);
+  border-radius: 999px;
+  background: var(--pc-surface);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--pc-ink-2);
+  cursor: pointer;
+  transition: transform .14s ease, border-color .14s ease;
+}
+
+.reaction-chip:hover { transform: translateY(-1px); }
+.reaction-chip:active { transform: scale(.94); }
+.reaction-chip.mine { border-color: var(--pc-brand); background: var(--pc-brand-050); color: var(--pc-brand-700); }
+.reaction-count { font-size: 11px; font-weight: 800; }
+
+.chat-message.mine .reaction-chip {
+  background: rgba(255, 255, 255, .18);
+  border-color: rgba(255, 255, 255, .35);
+  color: #fff;
+}
+
+.chat-message.mine .reaction-chip.mine {
+  background: rgba(255, 255, 255, .32);
+  border-color: #fff;
+}
+
+body[data-theme="dark"] .message-reactions-picker { background: var(--pc-surface-2); }
+body[data-theme="dark"] .reaction-choice.active { background: rgba(47, 208, 196, .2); box-shadow: inset 0 0 0 1px var(--pc-accent); }
+body[data-theme="dark"] .reaction-chip.mine { background: rgba(47, 208, 196, .18); border-color: var(--pc-accent); color: var(--pc-accent); }
+
+/* Reactions inside my own (turquoise) bubble sit on a solid pill so the emoji read. */
+.chat-message.mine .reaction-chip {
+  background: rgba(255, 255, 255, .95);
+  border-color: rgba(255, 255, 255, .95);
+  color: #0a3a3d;
+}
+
+.chat-message.mine .reaction-chip.mine {
+  background: #fff;
+  border-color: var(--pc-accent);
+  box-shadow: 0 0 0 1px var(--pc-accent);
+}

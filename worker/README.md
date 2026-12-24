@@ -27,6 +27,7 @@ Apply in numeric order with Wrangler:
 8. 0008_admin_message_archive.sql
 9. 0009_private_id_registry.sql
 10. 0010_message_reply.sql
+11. 0011_message_reactions.sql
 
 The message table stores ciphertext, nonce, and crypto version only. The server does not receive plaintext message bodies.
 

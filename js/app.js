@@ -610,8 +610,9 @@
     }
     const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
     const messages = data.messages || [];
-    const signature = messages.map((message) =>
-      message.id + ":" + message.createdAt + ":" + (message.replyToMessageId || "")).join("|");
+    const signature = messages.map((message) => message.id + ":" + message.createdAt + ":" +
+      (message.replyToMessageId || "") + ":" +
+      (message.reactions || []).map((reaction) => reaction.userId + reaction.ciphertext.slice(0, 8)).join(",")).join("|");
     if (signature === state.lastMessagesSignature) return;
     const shouldScroll = !state.lastMessagesSignature ||
       host.scrollHeight - host.scrollTop - host.clientHeight < 100;
@@ -628,6 +629,12 @@
       let text;
       try { text = await decryptMessage(message, key); }
       catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
+      const reactions = [];
+      for (const reaction of message.reactions || []) {
+        try { reactions.push({ userId: reaction.userId, emoji: await decryptMessage(reaction, key) }); }
+        catch { /* a reaction we cannot read is simply not shown */ }
+      }
+      message.decodedReactions = reactions;
       return { message, text };
     }));
     const textById = new Map(decodedMessages.map(({ message, text }) => [message.id, { text, senderId: message.senderId }]));
@@ -690,10 +697,59 @@
         });
         metaRow.append(reportButton);
       }
+      const chips = buildReactionChips(message);
+      if (chips) bubble.append(chips);
       host.append(bubble);
     }
     state.lastMessagesSignature = signature;
     if (shouldScroll) host.scrollTop = host.scrollHeight;
+  }
+
+  function buildReactionChips(message) {
+    const reactions = message.decodedReactions || [];
+    if (!reactions.length) return null;
+    const counts = new Map();
+    for (const reaction of reactions) {
+      const entry = counts.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false };
+      entry.count += 1;
+      if (reaction.userId === state.user.id) entry.mine = true;
+      counts.set(reaction.emoji, entry);
+    }
+    const row = document.createElement("div");
+    row.className = "reaction-row";
+    for (const entry of counts.values()) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "reaction-chip" + (entry.mine ? " mine" : "");
+      chip.dataset.emoji = entry.emoji;
+      chip.setAttribute("aria-label", entry.emoji + " " + entry.count);
+      chip.append(document.createTextNode(entry.emoji));
+      if (entry.count > 1) {
+        const count = document.createElement("span");
+        count.className = "reaction-count";
+        count.textContent = String(entry.count);
+        chip.append(count);
+      }
+      chip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        reactToMessage(message.id, entry.mine ? null : entry.emoji).catch((error) => status(error.message, true));
+      });
+      row.append(chip);
+    }
+    return row;
+  }
+
+  async function reactToMessage(messageId, emoji) {
+    if (!state.active) return;
+    const base = "/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages/" + encodeURIComponent(messageId) + "/reaction";
+    if (!emoji) {
+      await api(base, { method: "DELETE" });
+    } else {
+      const key = await getConversationKey(state.active);
+      const payload = await encryptMessage(emoji, key);
+      await api(base, { method: "POST", body: JSON.stringify(payload) });
+    }
+    await renderMessages();
   }
 
   function bindMessageActions(bubble, message, text) {
@@ -718,6 +774,12 @@
     const excerpt = $("#message-actions-excerpt");
     const who = message.senderId === state.user.id ? "أنت" : (state.active?.peer?.username || "الطرف الآخر");
     excerpt.textContent = who + ": " + (text.length > 140 ? text.slice(0, 140) + "…" : text);
+    const mine = (message.decodedReactions || []).find((reaction) => reaction.userId === state.user.id);
+    const unreact = $("#message-action-unreact");
+    if (unreact) unreact.hidden = !mine;
+    for (const choice of document.querySelectorAll(".reaction-choice")) {
+      choice.classList.toggle("active", Boolean(mine) && choice.dataset.emoji === mine.emoji);
+    }
     openDialog("#message-actions-dialog");
   }
 
@@ -1818,6 +1880,20 @@
     });
     $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
     $("#message-action-reply").addEventListener("click", startReply);
+    for (const choice of document.querySelectorAll(".reaction-choice")) {
+      choice.addEventListener("click", () => {
+        const pending = state.pendingMessage;
+        if (!pending) return;
+        closeDialog("#message-actions-dialog");
+        reactToMessage(pending.message.id, choice.dataset.emoji).catch((error) => status(error.message, true));
+      });
+    }
+    $("#message-action-unreact").addEventListener("click", () => {
+      const pending = state.pendingMessage;
+      if (!pending) return;
+      closeDialog("#message-actions-dialog");
+      reactToMessage(pending.message.id, null).catch((error) => status(error.message, true));
+    });
     $("#message-actions-close").addEventListener("click", () => closeDialog("#message-actions-dialog"));
     $("#cancel-reply").addEventListener("click", clearReply);
     $("#confirm-logout").addEventListener("click", async () => {

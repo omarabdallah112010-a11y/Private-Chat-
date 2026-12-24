@@ -233,8 +233,17 @@
       <div class="dialog-card">
         <div class="dialog-heading"><h2 id="message-actions-title">خيارات الرسالة</h2></div>
         <p id="message-actions-excerpt" class="message-actions-excerpt"></p>
+        <div id="message-reactions-picker" class="message-reactions-picker" role="group" aria-label="تفاعل على الرسالة">
+          <button class="reaction-choice" type="button" data-emoji="👍" aria-label="إعجاب">👍</button>
+          <button class="reaction-choice" type="button" data-emoji="❤️" aria-label="قلب">❤️</button>
+          <button class="reaction-choice" type="button" data-emoji="😂" aria-label="ضحك">😂</button>
+          <button class="reaction-choice" type="button" data-emoji="😮" aria-label="اندهاش">😮</button>
+          <button class="reaction-choice" type="button" data-emoji="😢" aria-label="حزن">😢</button>
+          <button class="reaction-choice" type="button" data-emoji="😍" aria-label="إعجاب شديد">😍</button>
+        </div>
         <div class="message-actions-list">
           <button id="message-action-reply" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">↩</span><span>رد على الرسالة</span></button>
+          <button id="message-action-unreact" class="message-action" type="button" hidden><span class="message-action-icon" aria-hidden="true">✕</span><span>إزالة تفاعلي</span></button>
         </div>
         <div class="dialog-actions"><button id="message-actions-close" class="quiet-button" type="button">إغلاق</button></div>
       </div>
