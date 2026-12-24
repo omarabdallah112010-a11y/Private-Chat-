@@ -1,50 +1,125 @@
 #!/usr/bin/env python3
-"""Generate legacy and safe-zone-aware adaptive Android launcher assets."""
+"""Generate every Android launcher asset from the approved source artwork.
+
+Source of truth: design/icon-original.png (the artwork the user chose).
+Everything the launcher shows is produced here, so no icon file is ever edited
+by hand:
+
+  * legacy square icons, one per density (mdpi .. xxxhdpi)
+  * legacy round icons, the same artwork masked to a circle
+  * adaptive foregrounds, the artwork at 85% of the 108dp canvas so nothing is
+    clipped by a circular or squircle mask, on the #06202A background
+  * the adaptive XML that ties them together
+
+Run it after `npx cap add android`; PC_ANDROID_RES can point at another
+resource directory for a dry run.
+"""
+import os
 from pathlib import Path
-import cairosvg
-import io
-from PIL import Image
+
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "assets" / "private-chat-icon.svg"
-ANDROID_RES = ROOT / "android" / "app" / "src" / "main" / "res"
+SOURCE = ROOT / "design" / "icon-original.png"
+ANDROID_RES = Path(os.environ.get("PC_ANDROID_RES") or (ROOT / "android" / "app" / "src" / "main" / "res"))
+
+BACKGROUND = (6, 32, 42, 255)  # #06202A
+FOREGROUND_RATIO = 0.85        # artwork as a share of the 108dp adaptive canvas
+ADAPTIVE_DP = 108              # Android's adaptive icon canvas
+DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
+LEGACY_DP = 48
+SUPERSAMPLE = 4                # mask edges are drawn big and scaled down
+
 if not SOURCE.is_file():
     raise SystemExit(f"Launcher icon source not found: {SOURCE}")
-if not ANDROID_RES.is_dir():
-    raise SystemExit(f"Android resources not found: {ANDROID_RES}")
+if not os.environ.get("PC_ANDROID_RES") and not (ROOT / "android").is_dir():
+    raise SystemExit(
+        "Android project not found. Run `npx cap add android` first, "
+        "or set PC_ANDROID_RES to a folder for a dry run."
+    )
+ANDROID_RES.mkdir(parents=True, exist_ok=True)
 
-# Legacy launchers use the complete artwork at each density.
-DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
-for density, size in DENSITIES.items():
+art = Image.open(SOURCE).convert("RGBA")
+if art.width != art.height:
+    raise SystemExit("Launcher icon source must be square")
+
+
+def scaled(size: int) -> Image.Image:
+    return art.resize((size, size), Image.LANCZOS)
+
+
+def rounded_mask(size: int, radius_ratio: float = 0.5) -> Image.Image:
+    """A mask at `size`, drawn at SUPERSAMPLE then shrunk for a clean edge."""
+    big = size * SUPERSAMPLE
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, big - 1, big - 1], radius=int(big * radius_ratio), fill=255
+    )
+    return mask.resize((size, size), Image.LANCZOS)
+
+
+def squircle_mask(size: int) -> Image.Image:
+    """Android-style squircle: a rounded square at 28% corner radius."""
+    return rounded_mask(size, 0.28)
+
+
+def masked(image: Image.Image, mask: Image.Image) -> Image.Image:
+    out = image.copy()
+    out.putalpha(mask)
+    return out
+
+
+for density, factor in DENSITIES.items():
     folder = ANDROID_RES / f"mipmap-{density}"
     folder.mkdir(parents=True, exist_ok=True)
-    png = cairosvg.svg2png(url=str(SOURCE), output_width=size, output_height=size)
-    for filename in ("ic_launcher.png", "ic_launcher_round.png"):
-        (folder / filename).write_bytes(png)
 
-# Adaptive icons are masked by Android launchers. Keep the complete rounded
-# square artwork inside the central safe area so the P, chat bubble and lock
-# are not clipped by circular/squircle masks on device launchers.
-canvas_size = 432
-art_size = 260  # ~60% of canvas, inside Android's 66% adaptive safe zone.
-art = Image.open(io.BytesIO(cairosvg.svg2png(
-    url=str(SOURCE), output_width=art_size, output_height=art_size
-))).convert("RGBA")
-canvas = Image.new("RGBA", (canvas_size, canvas_size), (8, 120, 238, 255))
-canvas.alpha_composite(art, ((canvas_size-art_size)//2, (canvas_size-art_size)//2))
-foreground_dir = ANDROID_RES / "drawable-nodpi"
-foreground_dir.mkdir(parents=True, exist_ok=True)
-canvas.save(foreground_dir / "private_chat_launcher_foreground.png")
+    legacy_size = round(LEGACY_DP * factor)
+    square = scaled(legacy_size)
+    square.save(folder / "ic_launcher.png")
+
+    # Legacy round launchers (pre-Android 8) get the same framing as the
+    # adaptive icon: the artwork at the foreground ratio on the brand background,
+    # so a phone without adaptive icons does not crop the wordmark away.
+    round_art_size = round(legacy_size * FOREGROUND_RATIO)
+    round_canvas = Image.new("RGBA", (legacy_size, legacy_size), BACKGROUND)
+    round_canvas.alpha_composite(scaled(round_art_size), ((legacy_size - round_art_size) // 2,) * 2)
+    round_icon = masked(round_canvas, rounded_mask(legacy_size, 0.5))
+    round_icon.save(folder / "ic_launcher_round.png")
+
+    canvas_size = round(ADAPTIVE_DP * factor)
+    art_size = round(canvas_size * FOREGROUND_RATIO)
+    canvas = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
+    canvas.alpha_composite(scaled(art_size), ((canvas_size - art_size) // 2,) * 2)
+    canvas.save(folder / "ic_launcher_foreground.png")
 
 adaptive_dir = ANDROID_RES / "mipmap-anydpi-v26"
 adaptive_dir.mkdir(parents=True, exist_ok=True)
-adaptive_xml = '''<?xml version="1.0" encoding="utf-8"?>
+adaptive_xml = """<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@android:color/black" />
-    <foreground android:drawable="@drawable/private_chat_launcher_foreground" />
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
 </adaptive-icon>
-'''
+"""
 for filename in ("ic_launcher.xml", "ic_launcher_round.xml"):
     (adaptive_dir / filename).write_text(adaptive_xml, encoding="utf-8")
 
-print("Generated full legacy icons and safe-zone-aware adaptive Private Chat icons.")
+values_dir = ANDROID_RES / "values"
+values_dir.mkdir(parents=True, exist_ok=True)
+colors_file = values_dir / "colors.xml"
+color_entry = '    <color name="ic_launcher_background">#06202A</color>\n'
+if colors_file.is_file():
+    text = colors_file.read_text(encoding="utf-8")
+    if "ic_launcher_background" not in text:
+        text = text.replace("</resources>", color_entry + "</resources>", 1)
+        colors_file.write_text(text, encoding="utf-8")
+else:
+    colors_file.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + color_entry + "</resources>\n",
+        encoding="utf-8",
+    )
+
+print(f"Generated launcher icons from {SOURCE.relative_to(ROOT)} into {ANDROID_RES}")
+print("  legacy square + round: " + ", ".join(f"{d} {round(LEGACY_DP * f)}px" for d, f in DENSITIES.items()))
+print("  adaptive foreground: " + ", ".join(f"{d} {round(ADAPTIVE_DP * f)}px" for d, f in DENSITIES.items()))
+print(f"  adaptive background: #06202A, foreground at {int(FOREGROUND_RATIO * 100)}% of the canvas")
