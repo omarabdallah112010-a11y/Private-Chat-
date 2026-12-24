@@ -854,6 +854,7 @@ async function handleSendMessage(request, env, conversationId) {
   const adminNonce = typeof body.adminNonce === "string" ? body.adminNonce : "";
   const adminSalt = typeof body.adminSalt === "string" ? body.adminSalt : "";
   const adminEphemeralPublicKey = body.adminEphemeralPublicKey;
+  const replyToMessageId = typeof body.replyToMessageId === "string" ? body.replyToMessageId.trim() : "";
   const validAdminPublicKey = adminEphemeralPublicKey &&
     adminEphemeralPublicKey.kty === "EC" && adminEphemeralPublicKey.crv === "P-256" &&
     typeof adminEphemeralPublicKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.x) &&
@@ -865,6 +866,13 @@ async function handleSendMessage(request, env, conversationId) {
       !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminPublicKey) {
     return json({ error: "INVALID_ENCRYPTED_PAYLOAD" }, 400);
   }
+  if (replyToMessageId) {
+    if (replyToMessageId.length > 80) return json({ error: "INVALID_REPLY_TARGET" }, 400);
+    const target = await env.DB.prepare(
+      "SELECT id FROM encrypted_messages WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL"
+    ).bind(replyToMessageId, conversationId).first();
+    if (!target) return json({ error: "REPLY_TARGET_NOT_FOUND" }, 404);
+  }
   const adminUserId = await getPrimaryAdminUserId(env);
   if (!adminUserId) return json({ error: "ADMIN_NOT_CONFIGURED" }, 503);
   const adminKey = await env.DB.prepare(
@@ -874,15 +882,19 @@ async function handleSendMessage(request, env, conversationId) {
   const messageId = crypto.randomUUID();
   await env.DB.prepare(
     "INSERT INTO encrypted_messages " +
-    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
     messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion,
     adminCiphertext, adminNonce, adminSalt,
-    JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] })
+    JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] }),
+    replyToMessageId || null
   ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
-  return json({ ok: true, message: { id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion, createdAt: new Date().toISOString() } }, 201);
+  return json({ ok: true, message: {
+    id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion,
+    replyToMessageId: replyToMessageId || null, createdAt: new Date().toISOString()
+  } }, 201);
 }
 
 async function handleListMessages(request, env, conversationId) {
@@ -896,13 +908,15 @@ async function handleListMessages(request, env, conversationId) {
   let result;
   if (before && before.length <= 40) {
     result = await env.DB.prepare(
-      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
+      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
+      "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
       "ORDER BY created_at DESC, id DESC LIMIT ?"
     ).bind(conversationId, before, limit).all();
   } else {
     result = await env.DB.prepare(
-      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, created_at AS createdAt " +
+      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
+      "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "ORDER BY created_at DESC, id DESC LIMIT ?"
     ).bind(conversationId, limit).all();

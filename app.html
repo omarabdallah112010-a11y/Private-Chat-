@@ -158,8 +158,18 @@
           </header>
           <div id="message-list" class="message-list" aria-live="polite"></div>
           <form id="send-form" class="send-form">
-            <input id="message-input" maxlength="4000" placeholder="اكتب رسالتك..." autocomplete="off" required>
-            <button class="primary-button" type="submit" aria-label="إرسال"><svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg><span class="send-label">إرسال</span></button>
+            <div id="reply-preview" class="reply-preview" hidden>
+              <span class="reply-preview-bar" aria-hidden="true"></span>
+              <div class="reply-preview-body">
+                <span id="reply-preview-label" class="reply-preview-label">رد على</span>
+                <span id="reply-preview-text" class="reply-preview-text"></span>
+              </div>
+              <button id="cancel-reply" class="reply-preview-close" type="button" aria-label="إلغاء الرد">×</button>
+            </div>
+            <div class="send-row">
+              <input id="message-input" maxlength="4000" placeholder="اكتب رسالتك..." autocomplete="off" required>
+              <button class="primary-button" type="submit" aria-label="إرسال"><svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg><span class="send-label">إرسال</span></button>
+            </div>
           </form>
           <p class="chat-disclaimer">تشفير تجريبي يعتمد على مفاتيح الأجهزة. تحقق من بصمة مفتاح الطرف الآخر قبل مشاركة معلومات حساسة. هذه النسخة لم تخضع لمراجعة أمنية مستقلة.</p>
         </div>
@@ -216,6 +226,17 @@
           <button id="cancel-logout" class="quiet-button" type="button">إلغاء</button>
           <button id="confirm-logout" class="primary-button" type="button">تسجيل الخروج</button>
         </div>
+      </div>
+    </dialog>
+
+    <dialog id="message-actions-dialog" class="app-dialog" aria-labelledby="message-actions-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="message-actions-title">خيارات الرسالة</h2></div>
+        <p id="message-actions-excerpt" class="message-actions-excerpt"></p>
+        <div class="message-actions-list">
+          <button id="message-action-reply" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">↩</span><span>رد على الرسالة</span></button>
+        </div>
+        <div class="dialog-actions"><button id="message-actions-close" class="quiet-button" type="button">إغلاق</button></div>
       </div>
     </dialog>
 

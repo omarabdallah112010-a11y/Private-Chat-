@@ -23,7 +23,9 @@
     pollTimer: null,
     pollTick: 0,
     pollBusy: false,
-    lastMessagesSignature: null
+    lastMessagesSignature: null,
+    replyTo: null,
+    pendingMessage: null
   };
   let pendingRegistration = null;
   let adminArchiveContext = null;
@@ -608,7 +610,8 @@
     }
     const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
     const messages = data.messages || [];
-    const signature = messages.map((message) => message.id + ":" + message.createdAt).join("|");
+    const signature = messages.map((message) =>
+      message.id + ":" + message.createdAt + ":" + (message.replyToMessageId || "")).join("|");
     if (signature === state.lastMessagesSignature) return;
     const shouldScroll = !state.lastMessagesSignature ||
       host.scrollHeight - host.scrollTop - host.clientHeight < 100;
@@ -627,9 +630,38 @@
       catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
       return { message, text };
     }));
+    const textById = new Map(decodedMessages.map(({ message, text }) => [message.id, { text, senderId: message.senderId }]));
     for (const { message, text } of decodedMessages) {
       const bubble = document.createElement("article");
       bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
+      bubble.dataset.messageId = message.id;
+      bubble.tabIndex = 0;
+      bubble.setAttribute("role", "button");
+      bubble.setAttribute("aria-label", "خيارات الرسالة");
+      bindMessageActions(bubble, message, text);
+      if (message.replyToMessageId) {
+        const quoted = textById.get(message.replyToMessageId);
+        const quote = document.createElement("div");
+        quote.className = "bubble-quote";
+        const quoteName = document.createElement("span");
+        quoteName.className = "bubble-quote-name";
+        quoteName.textContent = quoted
+          ? (quoted.senderId === state.user.id ? "أنت" : (state.active.peer?.username || state.active.title || "الطرف الآخر"))
+          : "رسالة سابقة";
+        const quoteText = document.createElement("span");
+        quoteText.className = "bubble-quote-text";
+        quoteText.textContent = quoted ? quoted.text : "الرسالة الأصلية غير محمّلة على هذا الجهاز.";
+        quote.append(quoteName, quoteText);
+        quote.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const original = document.querySelector('[data-message-id="' + message.replyToMessageId + '"]');
+          if (!original) return status("الرسالة الأصلية خارج نطاق الرسائل المحمّلة.", true);
+          original.classList.add("bubble-flash");
+          original.scrollIntoView({ block: "center", behavior: "smooth" });
+          setTimeout(() => original.classList.remove("bubble-flash"), 1200);
+        });
+        bubble.append(quote);
+      }
       const content = document.createElement("span");
       content.textContent = text;
       const metaRow = document.createElement("div");
@@ -662,6 +694,55 @@
     }
     state.lastMessagesSignature = signature;
     if (shouldScroll) host.scrollTop = host.scrollHeight;
+  }
+
+  function bindMessageActions(bubble, message, text) {
+    let timer = null;
+    const open = () => openMessageActions(message, text);
+    bubble.addEventListener("pointerdown", (event) => {
+      if (event.button && event.button !== 0) return;
+      timer = setTimeout(open, 420);
+    });
+    const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    for (const type of ["pointerup", "pointerleave", "pointercancel", "pointermove"]) {
+      bubble.addEventListener(type, cancel);
+    }
+    bubble.addEventListener("contextmenu", (event) => { event.preventDefault(); cancel(); open(); });
+    bubble.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
+    });
+  }
+
+  function openMessageActions(message, text) {
+    state.pendingMessage = { message, text };
+    const excerpt = $("#message-actions-excerpt");
+    const who = message.senderId === state.user.id ? "أنت" : (state.active?.peer?.username || "الطرف الآخر");
+    excerpt.textContent = who + ": " + (text.length > 140 ? text.slice(0, 140) + "…" : text);
+    openDialog("#message-actions-dialog");
+  }
+
+  function startReply() {
+    const pending = state.pendingMessage;
+    if (!pending) return;
+    state.replyTo = {
+      id: pending.message.id,
+      text: pending.text,
+      mine: pending.message.senderId === state.user.id
+    };
+    const preview = $("#reply-preview");
+    const label = $("#reply-preview-label");
+    const body = $("#reply-preview-text");
+    if (label) label.textContent = state.replyTo.mine ? "رد على رسالتك" : "رد على " + (state.active?.peer?.username || "الطرف الآخر");
+    if (body) body.textContent = state.replyTo.text.length > 120 ? state.replyTo.text.slice(0, 120) + "…" : state.replyTo.text;
+    if (preview) preview.hidden = false;
+    closeDialog("#message-actions-dialog");
+    $("#message-input")?.focus();
+  }
+
+  function clearReply() {
+    state.replyTo = null;
+    const preview = $("#reply-preview");
+    if (preview) preview.hidden = true;
   }
 
   function setChatAvatar(label) {
@@ -709,6 +790,8 @@
     state.active = conversation;
     state.conversationKey = null;
     state.lastMessagesSignature = null;
+    clearReply();
+    state.pendingMessage = null;
     $("#message-list").replaceChildren();
     $("#messenger").classList.add("mobile-chat-open");
     $("#chat-empty").hidden = true;
@@ -860,10 +943,13 @@
       const key = await getConversationKey(state.active);
       const payload = await encryptMessage(text, key);
       const adminCopy = await encryptForAdmin(text);
+      const body = { ...payload, ...adminCopy };
+      if (state.replyTo?.id) body.replyToMessageId = state.replyTo.id;
       await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
-        method: "POST", body: JSON.stringify({ ...payload, ...adminCopy })
+        method: "POST", body: JSON.stringify(body)
       });
       input.value = "";
+      clearReply();
       await renderMessages();
       await refreshConversations();
     } finally {
@@ -1731,6 +1817,9 @@
       openDialog("#logout-confirm-dialog");
     });
     $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
+    $("#message-action-reply").addEventListener("click", startReply);
+    $("#message-actions-close").addEventListener("click", () => closeDialog("#message-actions-dialog"));
+    $("#cancel-reply").addEventListener("click", clearReply);
     $("#confirm-logout").addEventListener("click", async () => {
       closeDialog("#logout-confirm-dialog");
       await logout();
