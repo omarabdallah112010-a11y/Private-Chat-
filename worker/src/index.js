@@ -949,7 +949,8 @@ async function handleListMessages(request, env, conversationId) {
     for (const message of messages) message.reactions = byMessage.get(message.id) || [];
   }
   await env.DB.prepare(
-    "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ?"
+    "UPDATE conversation_members SET last_read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') " +
+    "WHERE conversation_id = ? AND user_id = ?"
   ).bind(conversationId, identity.userId).run();
   return json({ ok: true, messages, reads, typing });
 }

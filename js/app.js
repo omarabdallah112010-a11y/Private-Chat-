@@ -869,7 +869,8 @@
     const sentAt = parseServerDate(message.createdAt).getTime();
     const readBy = others.filter((read) => {
       if (!read.lastReadAt) return false;
-      return parseServerDate(read.lastReadAt).getTime() >= sentAt;
+      // Older read stamps were stored to the second, so allow that much slack.
+      return parseServerDate(read.lastReadAt).getTime() + 999 >= sentAt;
     });
     const read = readBy.length === others.length;
     return {
