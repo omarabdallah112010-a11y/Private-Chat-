@@ -146,6 +146,8 @@
         GROUP_MEMBER_KEY_NOT_SET: "أحد الأعضاء لم يفتح التطبيق بعد لإعداد مفتاح التشفير الخاص به.",
         INVALID_GROUP_DATA: "بيانات المجموعة غير صحيحة.",
         INVALID_PRIVATE_ID: "معرّف Private ID غير صحيح.",
+        PRIVATE_ID_POOL_EXHAUSTED: "تعذر تجهيز معرّف جديد للحساب. تواصل مع الإدارة.",
+        PRIVATE_ID_REGISTRY_MISSING: "خدمة المعرّفات تحتاج تحديثًا على الخادم قبل إنشاء حسابات جديدة.",
         CANNOT_MESSAGE_SELF: "لا يمكنك بدء محادثة مع حسابك.",
         CANNOT_BLOCK_SELF: "لا يمكنك حظر حسابك.",
         ADMIN_CANNOT_BE_BLOCKED: "لا يمكن حظر حساب الإدارة.",
@@ -735,7 +737,7 @@
   async function createDirect(event) {
     event.preventDefault();
     const privateId = $("#new-chat-private-id").value.trim();
-    if (!/^(?:\d{10}|0)$/.test(privateId)) throw new Error("اكتب Private ID صحيحًا من 10 أرقام أو 0 للأدمن.");
+    if (!/^(?:\d{2,10}|0)$/.test(privateId)) throw new Error("اكتب Private ID صحيحًا: من رقمين إلى 10 أرقام، أو 0 للأدمن.");
     const submit = $("#new-chat-form button[type=submit]");
     submit.disabled = true;
     try {
@@ -760,7 +762,7 @@
     const memberPrivateIds = [...new Set(rawIds.split(/[،,\n]/).map((id) => id.trim()).filter(Boolean))]
       .filter((id) => id !== state.user.privateId);
     if (!title || title.length > 60 || !memberPrivateIds.length ||
-        memberPrivateIds.length > 49 || memberPrivateIds.some((id) => !/^\d{10}$/.test(id))) {
+        memberPrivateIds.length > 49 || memberPrivateIds.some((id) => !/^\d{2,10}$/.test(id))) {
       throw new Error("راجع اسم المجموعة ومعرّفات الأعضاء؛ أضف من 1 إلى 49 معرّفًا صحيحًا.");
     }
     const submit = $("#new-group-form button[type=submit]");
@@ -948,7 +950,10 @@
   function buildAdminAiWorkspace(query) {
     const workspace = state.adminWorkspace;
     const normalized = String(query || "").toLocaleLowerCase("ar");
-    const privateId = normalized.match(/\b\d{10}\b/)?.[0] || "";
+    // Private IDs run from two to ten digits, so a bare number only counts as an
+    // ID when it matches an account in the workspace.
+    const knownPrivateIds = new Set(workspace.users.map(user => String(user.privateId)));
+    const privateId = (normalized.match(/\b\d{2,10}\b/g) || []).find(token => knownPrivateIds.has(token)) || "";
     const words = normalized.split(/[^\p{L}\p{N}_]+/u).filter(word => word.length >= 3).slice(0, 8);
     const score = (value) => {
       const text = String(value || "").toLocaleLowerCase("ar");

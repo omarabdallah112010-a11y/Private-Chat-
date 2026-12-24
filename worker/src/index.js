@@ -5,6 +5,25 @@ const MAX_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 5000;
 const MAX_OUTPUT_TOKENS = 900;
 
+// PRIVATE ID SCHEME (Omar, Dec 2026: "خلي ال ID مؤقتا ... رقمين فقط" then
+// "لو دخل ناس اكتر ابدأ زود علي ال 100"). IDs start at two digits and grow by
+// one digit when a length runs out, so signup never stops. An issued ID is never
+// reused: private_id_registry records every ID ever issued and only unissued IDs
+// are handed out. Validation and routing accept 2 to 10 digits in every mode, so
+// every existing account keeps resolving. To go back to the original format, set
+// PRIVATE_ID_START_LENGTH to 10; nothing else needs to change.
+const PRIVATE_ID_START_LENGTH = 2;
+const PRIVATE_ID_MAX_LENGTH = 10; // the original format, and the ceiling
+// "0" is the admin account's public alias and is never issued to anyone: no
+// generated ID can be it (generation starts at two digits), validation rejects it
+// as a user ID, and a database trigger refuses to store it.
+const ADMIN_PRIVATE_ID = "0";
+const PRIVATE_ID_ENUMERATION_LIMIT = 10000; // above this, probe at random
+
+function isValidPrivateId(value) {
+  return typeof value === "string" && /^\d{2,10}$/.test(value);
+}
+
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -158,16 +177,62 @@ async function readAuthBody(request) {
   return body;
 }
 
-async function createPrivateId(env) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const bytes = new Uint32Array(2);
+function randomBelow(limit) {
+  if (limit <= 0x100000000) {
+    const bytes = new Uint32Array(1);
     crypto.getRandomValues(bytes);
-    const value = (BigInt(bytes[0]) << 32n) | BigInt(bytes[1]);
-    const id = String(1000000000n + (value % 9000000000n));
-    const exists = await env.DB.prepare("SELECT id FROM users WHERE private_id = ?").bind(id).first();
-    if (!exists) return id;
+    return bytes[0] % limit;
   }
-  throw new Error("PRIVATE_ID_GENERATION_FAILED");
+  const bytes = new Uint32Array(2);
+  crypto.getRandomValues(bytes);
+  return Number((((BigInt(bytes[0]) << 32n) | BigInt(bytes[1])) % BigInt(limit)));
+}
+
+function registryUnavailable(error) {
+  if (/no such table/i.test(String(error?.message || ""))) {
+    return new Error("PRIVATE_ID_REGISTRY_MISSING");
+  }
+  return error;
+}
+
+// Claims one unused ID of the given length, or null when that length is full.
+// The claim is a single INSERT OR IGNORE ... RETURNING, so two signups at the
+// same moment can never be given the same ID.
+async function reservePrivateId(env, length) {
+  const min = 10 ** (length - 1);
+  const poolSize = 9 * 10 ** (length - 1);
+  let candidates = [];
+  const enumerate = poolSize <= PRIVATE_ID_ENUMERATION_LIMIT;
+  if (enumerate) {
+    const rows = await env.DB.prepare(
+      "SELECT private_id FROM private_id_registry WHERE length(private_id) = ?"
+    ).bind(length).all().catch(error => { throw registryUnavailable(error); });
+    const taken = new Set((rows.results || []).map(row => String(row.private_id)));
+    for (let n = min; n < min + poolSize; n++) {
+      const value = String(n);
+      if (!taken.has(value)) candidates.push(value);
+    }
+    if (!candidates.length) return null;
+  }
+  const attempts = enumerate ? Math.min(candidates.length, 6) : 12;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const id = enumerate
+      ? candidates.splice(randomBelow(candidates.length), 1)[0]
+      : String(min + randomBelow(poolSize));
+    const claimed = await env.DB.prepare(
+      "INSERT OR IGNORE INTO private_id_registry (private_id) VALUES (?) RETURNING private_id"
+    ).bind(id).first().catch(error => { throw registryUnavailable(error); });
+    if (claimed) return id;
+  }
+  return null;
+}
+
+async function createPrivateId(env) {
+  for (let length = PRIVATE_ID_START_LENGTH; length <= PRIVATE_ID_MAX_LENGTH; length++) {
+    const id = await reservePrivateId(env, length);
+    if (id && id !== ADMIN_PRIVATE_ID) return id;
+  }
+  throw new Error("PRIVATE_ID_POOL_EXHAUSTED");
 }
 
 async function sendEmailVerification(env, email, code) {
@@ -296,6 +361,9 @@ async function handleVerifyEmail(request, env) {
     const user = await env.DB.prepare("SELECT id, private_id, username FROM users WHERE id = ?").bind(userId).first();
     return json({ ok: true, user: { id: user.id, privateId: user.private_id, username: user.username }, ...session }, 201);
   } catch (error) {
+    if (error.message === "PRIVATE_ID_POOL_EXHAUSTED" || error.message === "PRIVATE_ID_REGISTRY_MISSING") {
+      return json({ error: error.message }, 503);
+    }
     if (String(error.message || "").toLowerCase().includes("unique")) {
       return json({ error: "USERNAME_UNAVAILABLE" }, 409);
     }
@@ -618,8 +686,8 @@ async function handleCreateDirect(request, env) {
   try { body = await readJsonBody(request, 8192); }
   catch (error) { return json({ error: error.message }, 400); }
   const privateId = typeof body.privateId === "string" ? body.privateId.trim() : "";
-  if (privateId !== "0" && !/^\d{10}$/.test(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const target = privateId === "0" && adminUserId
+  if (privateId !== ADMIN_PRIVATE_ID && !isValidPrivateId(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = privateId === ADMIN_PRIVATE_ID && adminUserId
     ? await env.DB.prepare("SELECT id, private_id, username FROM users WHERE id = ? AND disabled_at IS NULL").bind(adminUserId).first()
     : await env.DB.prepare(
         "SELECT id, private_id, username FROM users WHERE private_id = ? AND disabled_at IS NULL"
@@ -665,7 +733,7 @@ async function handleCreateGroup(request, env) {
   const privateIds = Array.isArray(body.memberPrivateIds) ? [...new Set(body.memberPrivateIds)] : [];
   const suppliedId = typeof body.conversationId === "string" ? body.conversationId : "";
   if (!title || title.length > 60 || privateIds.length < 1 || privateIds.length > 49 ||
-      privateIds.some(id => typeof id !== "string" || !/^\d{10}$/.test(id)) ||
+      privateIds.some(id => !isValidPrivateId(id)) ||
       (suppliedId && !/^[0-9a-f-]{36}$/i.test(suppliedId))) {
     return json({ error: "INVALID_GROUP_DATA" }, 400);
   }
@@ -849,8 +917,8 @@ async function handleListMessages(request, env, conversationId) {
 async function handleBlockUser(request, env, privateId, unblock = false) {
   const identity = await requireIdentity(request, env);
   const adminUserId = await getPrimaryAdminUserId(env);
-  if (privateId !== "0" && !/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const target = privateId === "0" && adminUserId
+  if (privateId !== ADMIN_PRIVATE_ID && !isValidPrivateId(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const target = privateId === ADMIN_PRIVATE_ID && adminUserId
     ? await env.DB.prepare("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL").bind(adminUserId).first()
     : await env.DB.prepare(
         "SELECT id FROM users WHERE private_id = ? AND disabled_at IS NULL"
@@ -1003,7 +1071,7 @@ async function handleGetIdentityKeys(request, env, url) {
   const rawIds = (url.searchParams.get("ids") || "").split(",").map(value => value.trim()).filter(Boolean);
   const privateIds = [...new Set(rawIds)];
   if (privateIds.length < 1 || privateIds.length > 49 ||
-      privateIds.some(value => !/^\d{10}$/.test(value))) {
+      privateIds.some(value => !isValidPrivateId(value))) {
     return json({ error: "INVALID_GROUP_DATA" }, 400);
   }
   const placeholders = privateIds.map(() => "?").join(",");
@@ -1028,8 +1096,8 @@ async function handleGetIdentityKeys(request, env, url) {
 async function handleGetIdentityKey(request, env, privateId) {
   await requireIdentity(request, env);
   const adminUserId = await getPrimaryAdminUserId(env);
-  if (privateId !== "0" && !/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
-  const key = privateId === "0" && adminUserId
+  if (privateId !== ADMIN_PRIVATE_ID && !isValidPrivateId(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const key = privateId === ADMIN_PRIVATE_ID && adminUserId
     ? await env.DB.prepare(
         "SELECT '0' AS privateId, u.username, k.public_key_jwk AS publicKey, " +
         "k.key_version AS keyVersion, k.updated_at AS updatedAt " +
@@ -1057,7 +1125,7 @@ async function handleStoreGroupEnvelope(request, env, conversationId) {
   const recipientPrivateId = typeof body.recipientPrivateId === "string" ? body.recipientPrivateId : "";
   const envelope = typeof body.envelope === "string" ? body.envelope : "";
   const keyVersion = Number(body.keyVersion || 1);
-  if (!/^\d{10}$/.test(recipientPrivateId) ||
+  if (!isValidPrivateId(recipientPrivateId) ||
       !/^[A-Za-z0-9_-]{40,4096}$/.test(envelope) ||
       !Number.isInteger(keyVersion) || keyVersion < 1 || keyVersion > 1000000) {
     return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
@@ -1093,7 +1161,7 @@ async function handleStoreGroupEnvelopes(request, env, conversationId) {
   const seen = new Set();
   for (const item of envelopes) {
     if (!item || typeof item.recipientPrivateId !== "string" ||
-        !/^\d{10}$/.test(item.recipientPrivateId) || seen.has(item.recipientPrivateId) ||
+        !isValidPrivateId(item.recipientPrivateId) || seen.has(item.recipientPrivateId) ||
         typeof item.envelope !== "string" || !/^[A-Za-z0-9_-]{40,4096}$/.test(item.envelope) ||
         Number(item.keyVersion || 1) !== 1) {
       return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
@@ -1253,7 +1321,7 @@ async function handleAdminUserAction(request, env, privateId, action) {
   const adminUserId = await getPrimaryAdminUserId(env);
   try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
-  if (!/^\d{10}$/.test(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  if (!isValidPrivateId(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
   const target = await env.DB.prepare(
     "SELECT id, private_id FROM users WHERE private_id = ?"
   ).bind(privateId).first();
@@ -1462,9 +1530,9 @@ async function handleAdminRoute(request, env, url) {
   if (archiveMatch && request.method === "POST") return handleAdminConversationMessages(request, env, decodeURIComponent(archiveMatch[1]));
   let match = path.match(/^\/v1\/admin\/reports\/([0-9a-f-]{36})\/status$/i);
   if (match && request.method === "POST") return handleAdminReportStatus(request, env, match[1]);
-  match = path.match(/^\/v1\/admin\/users\/(\d{10})\/(block|disable|role)$/);
+  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable|role)$/);
   if (match && request.method === "POST") return handleAdminUserAction(request, env, match[1], match[2]);
-  match = path.match(/^\/v1\/admin\/users\/(\d{10})\/(block|disable)$/);
+  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable)$/);
   if (match && request.method === "DELETE") return handleAdminUserAction(request, env, match[1], match[2] === "block" ? "unblock" : "enable");
   return null;
 }
@@ -1475,7 +1543,7 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
   if (request.method === "POST" && path === "/v1/me/key/reset") return handleResetIdentityKey(request, env);
   if (path === "/v1/users/keys" && request.method === "GET") return handleGetIdentityKeys(request, env, url);
-  let keyMatch = path.match(/^\/v1\/users\/(\d{10}|0)\/key$/);
+  let keyMatch = path.match(/^\/v1\/users\/(\d{2,10}|0)\/key$/);
   if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
   let envelopeBatchMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelopes$/);
   if (envelopeBatchMatch && request.method === "POST") return handleStoreGroupEnvelopes(request, env, decodeURIComponent(envelopeBatchMatch[1]));
@@ -1490,7 +1558,7 @@ async function handleMessagingRoute(request, env, url) {
   let match = path.match(/^\/v1\/conversations\/([^/]+)\/messages$/);
   if (match && request.method === "POST") return handleSendMessage(request, env, decodeURIComponent(match[1]));
   if (match && request.method === "GET") return handleListMessages(request, env, decodeURIComponent(match[1]));
-  match = path.match(/^\/v1\/users\/(\d{10}|0)\/block$/);
+  match = path.match(/^\/v1\/users\/(\d{2,10}|0)\/block$/);
   if (match && request.method === "POST") return handleBlockUser(request, env, match[1], false);
   if (match && request.method === "DELETE") return handleBlockUser(request, env, match[1], true);
   return null;

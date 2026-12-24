@@ -5,6 +5,7 @@ Cloudflare Worker backend for the Private Chat development application. GitHub P
 ## Implemented API foundations
 
 - Registration, username/Private ID login, profile lookup, logout, PBKDF2 password hashing, and revocable HS256 sessions.
+- Private IDs currently start at two digits and grow a digit at a time as each length fills up (temporary, see PRIVATE_ID_START_LENGTH in src/index.js). private_id_registry records every issued ID so an ID is never reused; validation accepts 2 to 10 digits so every existing account keeps resolving.
 - Direct and group conversation creation, membership-scoped message send/list, and read cursors.
 - Account-private block lists, block/unblock, block enforcement for direct messages, and message reporting.
 - P-256 ECDH public identity-key registration and lookup; encrypted group-key envelope storage and retrieval.
@@ -24,6 +25,7 @@ Apply in numeric order with Wrangler:
 6. 0006_admin_roles_and_audit.sql
 7. 0007_email_verification.sql
 8. 0008_admin_message_archive.sql
+9. 0009_private_id_registry.sql
 
 The message table stores ciphertext, nonce, and crypto version only. The server does not receive plaintext message bodies.
 
