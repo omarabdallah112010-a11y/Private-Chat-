@@ -856,7 +856,7 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 
 .app-page .auth-tab {
   height: 38px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--pc-r-pill);
   background: transparent;
   color: var(--pc-ink-2);
@@ -870,7 +870,8 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 .app-page .auth-tab.active {
   background: var(--pc-surface);
   color: var(--pc-brand-700);
-  box-shadow: var(--pc-shadow-1);
+  border: 1px solid var(--pc-line);
+  box-shadow: var(--pc-shadow-2);
 }
 
 .auth-grid { display: grid; gap: 14px; }
