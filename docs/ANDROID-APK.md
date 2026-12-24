@@ -1,5 +1,22 @@
 # Private Chat Android APK
 
+## حالة التجهيز — ٢٤ ديسمبر ٢٠٢٦
+
+كل ما يمكن تجهيزه من غير تشغيل GitHub Actions جاهز على فرع `design/app-ui-refresh`:
+
+- أيقونة التطبيق الجديدة تُولَّد من `design/icon-original.png` بنسبة ٦٦٪ لكل الكثافات (تقليدي + adaptive)، وخطوة الـworkflow الخاصة بها تعمل.
+- `scripts/prepare-web.mjs` ينسخ `assets` كاملة (منها `assets/emoji` والحالة) إلى `www`، و`capacitor.config.json` يشير إلى `www` بمعرّف `com.privatechat.app`.
+- فحوصات محلية مطابقة لخطوات الـworkflow نجحت: صحة صياغة كل ملفات JS، و١٣٩ عنصر DOM مستخدم في `js/app.js` موجود في `app.html` بلا تكرار، وتطبيق الميجريشنز الـ١٧ على SQLite مع تفعيل المفاتيح الأجنبية (بما فيها cascade جداول الحالات).
+- مسار `design/**` أُضيف إلى مشغّلات الـworkflow حتى لا تُهمَل تغييرات الأيقونة.
+
+**الخطوة الوحيدة المحتاجة تفويض صاحب المشروع:** تشغيل الـworkflow «Build Private Chat Android APK» من تبويب Actions (workflow_dispatch) لإنتاج `Private-Chat-debug-APK`. لا شيء غير ذلك يتبقى من ناحية الكود.
+
+**قبل ذلك يجب نشر الـWorker:** النسخة المنشورة حاليًا قديمة وترجع `404 NOT_FOUND` على `/v1/statuses` و`/v1/calls/incoming` و`/v1/push/devices`، أي أن المكالمات والحالات والإشعارات لن تعمل داخل الـAPK قبل نشر الـWorker وتطبيق الميجريشنز 0014–0017.
+
+**للنسخة الموقّعة (release):** تحتاج أسرار المستودع `ANDROID_KEYSTORE_BASE64` و`ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_ALIAS` و`ANDROID_KEY_PASSWORD`، مع الحفاظ على نفس مفتاح التوقيع ومعرّف الحزمة.
+
+**غير قابل للتحقق من بيئة التطوير هذه:** بناء Gradle نفسه، و`npx cap sync`، وسلوك الإشعارات والمكالمة على جهاز حقيقي، وتوصيل TURN.
+
 ## Build architecture
 
 The project uses Capacitor 8 to package the messenger interface from `app.html` into an Android WebView. The preparation script copies the app assets into `www` and makes the messenger the Android launch page.
