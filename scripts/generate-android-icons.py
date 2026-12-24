@@ -24,7 +24,7 @@ SOURCE = ROOT / "design" / "icon-original.png"
 ANDROID_RES = Path(os.environ.get("PC_ANDROID_RES") or (ROOT / "android" / "app" / "src" / "main" / "res"))
 
 BACKGROUND = (6, 32, 42, 255)  # #06202A
-FOREGROUND_RATIO = 0.85        # artwork as a share of the 108dp adaptive canvas
+FOREGROUND_RATIO = 0.66        # artwork as a share of the 108dp adaptive canvas (Android safe zone)
 ADAPTIVE_DP = 108              # Android's adaptive icon canvas
 DENSITIES = {"mdpi": 1.0, "hdpi": 1.5, "xhdpi": 2.0, "xxhdpi": 3.0, "xxxhdpi": 4.0}
 LEGACY_DP = 48
