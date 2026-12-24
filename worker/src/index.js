@@ -455,7 +455,7 @@ async function callProvider(name, env, messages, systemPrompt = SYSTEM_PROMPT) {
     return openAiCompatible(
       "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       env.GEMINI_API_KEY,
-      env.GEMINI_MODEL || "gemini-3.8-flash",
+      env.GEMINI_MODEL || "gemini-2.5-flash",
       messages,
       systemPrompt
     );

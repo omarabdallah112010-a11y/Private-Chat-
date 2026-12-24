@@ -11,6 +11,7 @@
     identityPublicJwk: null,
     conversations: [],
     aiHistory: [],
+    aiPending: false,
     adminAiHistory: [],
     adminWorkspace: { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false },
     conversationView: "chats",
@@ -335,7 +336,15 @@
         throw new Error("تغير مفتاح تشفير الطرف الآخر. أوقف المحادثة حتى تتحقق من البصمة الجديدة معه عبر وسيلة مستقلة.");
       }
       if (!pinned) await vaultPut("peerKeys", peerId, { keyVersion: peer.keyVersion, fingerprint });
-      $("#chat-subtitle").textContent = "بصمة مفتاح الطرف الآخر: " + fingerprint;
+      const subtitle = $("#chat-subtitle");
+      subtitle.replaceChildren();
+      const subtitleLabel = document.createElement("span");
+      subtitleLabel.textContent = "بصمة المفتاح ";
+      const subtitlePrint = document.createElement("span");
+      subtitlePrint.className = "fingerprint";
+      subtitlePrint.textContent = fingerprint;
+      subtitle.append(subtitleLabel, subtitlePrint);
+      subtitle.title = "بصمة المفتاح: " + fingerprint;
       state.conversationKey = await deriveAesKey(
         state.identityPrivateKey, peer.publicKey, conversation.id, "PrivateChat direct v1"
       );
@@ -566,11 +575,21 @@
       }
       for (const message of state.aiHistory) {
         const bubble = document.createElement("article");
-        bubble.className = "chat-message " + (message.role === "user" ? "mine" : "theirs");
+        bubble.className = "chat-message " + (message.role === "user" ? "mine" : "theirs") + (message.error ? " error" : "");
         const content = document.createElement("span");
         content.textContent = message.content;
         bubble.append(content);
         host.append(bubble);
+      }
+      if (state.aiPending) {
+        const typing = document.createElement("article");
+        typing.className = "chat-message theirs typing";
+        const dots = document.createElement("span");
+        dots.className = "typing-dots";
+        dots.setAttribute("aria-label", "جارٍ الكتابة");
+        dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+        typing.append(dots);
+        host.append(typing);
       }
       host.scrollTop = host.scrollHeight;
       return;
@@ -611,9 +630,12 @@
       bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
       const content = document.createElement("span");
       content.textContent = text;
+      const metaRow = document.createElement("div");
+      metaRow.className = "bubble-meta";
       const meta = document.createElement("small");
       meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
-      bubble.append(content, meta);
+      metaRow.append(meta);
+      bubble.append(content, metaRow);
       if (message.senderId !== state.user.id) {
         const reportButton = document.createElement("button");
         reportButton.type = "button";
@@ -632,12 +654,20 @@
             status(error.message, true);
           }
         });
-        bubble.append(reportButton);
+        metaRow.append(reportButton);
       }
       host.append(bubble);
     }
     state.lastMessagesSignature = signature;
     if (shouldScroll) host.scrollTop = host.scrollHeight;
+  }
+
+  function setChatAvatar(label) {
+    const avatar = $("#chat-avatar");
+    if (!avatar) return;
+    const text = String(label || "").trim();
+    avatar.textContent = text ? text.slice(0, 1).toUpperCase() : "";
+    avatar.hidden = !text;
   }
 
   function openAiConversation() {
@@ -650,6 +680,7 @@
     $("#active-chat").hidden = false;
     $("#chat-title").textContent = "Private Chat AI";
     $("#chat-subtitle").textContent = "المساعد الذكي";
+    setChatAvatar("AI");
     $("#block-peer").hidden = true;
     renderConversations();
     renderMessages();
@@ -684,6 +715,7 @@
       ? (conversation.peer?.username || conversation.peer?.privateId || "محادثة فردية")
       : (conversation.title || "مجموعة");
     $("#chat-subtitle").textContent = conversation.type === "group" ? "مجموعة مشفّرة تجريبيًا" : "محادثة فردية";
+    setChatAvatar($("#chat-title").textContent);
     $("#block-peer").hidden = conversation.type !== "direct";
     renderConversations();
     try { await renderMessages(); }
@@ -805,15 +837,22 @@
       if (state.active.type === "virtual-ai") {
         input.value = "";
         state.aiHistory.push({ role: "user", content: text });
+        state.aiPending = true;
         await renderMessages();
-        const result = await api("/v1/ai/chat", {
-          method: "POST",
-          body: JSON.stringify({ messages: state.aiHistory.slice(-12) })
-        });
-        if (!result.assistant?.content) throw new Error("لم يصل رد من Private Chat AI.");
-        state.aiHistory.push({ role: "assistant", content: result.assistant.content });
-        await renderMessages();
-        if (result.usage) status("Private Chat AI · الاستخدام اليومي: " + result.usage.usedToday + "/" + result.usage.dailyLimit);
+        try {
+          const result = await api("/v1/ai/chat", {
+            method: "POST",
+            body: JSON.stringify({ messages: state.aiHistory.slice(-12) })
+          });
+          if (!result.assistant?.content) throw new Error("لم يصل رد من Private Chat AI.");
+          state.aiHistory.push({ role: "assistant", content: result.assistant.content });
+          if (result.usage) status("Private Chat AI · الاستخدام اليومي: " + result.usage.usedToday + "/" + result.usage.dailyLimit);
+        } catch (error) {
+          state.aiHistory.push({ role: "assistant", content: "تعذر الحصول على رد الآن. " + error.message, error: true });
+        } finally {
+          state.aiPending = false;
+          await renderMessages();
+        }
         return;
       }
       const key = await getConversationKey(state.active);

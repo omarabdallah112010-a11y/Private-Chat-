@@ -10,28 +10,48 @@
   <title>Private Chat | التطبيق</title>
   <link rel="icon" type="image/svg+xml" href="assets/private-chat-icon.svg?v=20261220-picon1">
   <link rel="stylesheet" href="css/styles.css?v=20261220-finalnav1">
-  <link rel="stylesheet" href="css/app.css?v=20261220-approved-blue1">
-  <script src="js/theme.js?v=20261220-settings1" defer></script>
+  <link rel="stylesheet" href="css/app.css?v=20261224-design1">
+  <script src="js/theme.js?v=20261224-design1" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
-  <script src="js/app.js?v=20261220-finalnav1" defer></script>
+  <script src="js/app.js?v=20261224-design1" defer></script>
   <meta name="robots" content="noindex, follow">
 </head>
 <body class="app-page">
+  <svg class="pc-sprite" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a7.2 7.2 0 1 0 11.1 11.1z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4.5 5.5h15v10.2h-9.2L4.5 20z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9.5" cy="8.5" r="3.2"/><path d="M3.5 19.5c0-3.2 2.7-4.8 6-4.8s6 1.6 6 4.8"/><path d="M16.2 6.2a2.6 2.6 0 0 1 0 5"/><path d="M17.6 14.9c2.1.6 3.4 2.2 3.4 4.6"/></symbol>
+    <symbol id="i-status" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="3.2"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M7 4.5l3.2 3.2-2 2.4c1 2.6 3.1 4.7 5.7 5.7l2.4-2 3.2 3.2-2.3 2.4c-6.4 1-13.7-6.3-12.6-12.6z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.1 5.1l1.9 1.9M17 17l1.9 1.9M18.9 5.1L17 7M7 17l-1.9 1.9"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M6.2 17.8L17.8 6.2"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8.2a1 1 0 0 1-1 1h-4.6v-6h-4.8v6H5a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14.5 4h3.5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3.5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h8.5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5.8c0 4-3 7.2-7 9.2-4-2-7-5.2-7-9.2V6z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12.5l15-8-5.6 8 5.6 8z"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c0-3.7 3.1-5.6 7-5.6s7 1.9 7 5.6"/></symbol>
+  </svg>
+
   <header class="app-header">
     <a class="brand" href="index.html"><img class="logo" src="assets/private-chat-icon.svg?v=20261220-picon1" alt="Private Chat P icon"><span>Private <b>Chat</b></span></a>
     <div class="app-header-actions">
       <span id="account-label" class="account-label"></span>
-      <button id="theme-toggle" class="quiet-button theme-control" type="button" aria-label="تفعيل الوضع الليلي" aria-pressed="false"><span aria-hidden="true">🌙</span><span>المظهر</span></button>
-      <button id="app-menu-toggle" class="quiet-button app-menu-toggle" type="button" aria-expanded="false" aria-controls="app-menu"><span aria-hidden="true">☰</span><span>القائمة</span></button>
+      <button id="theme-toggle" class="quiet-button theme-control" type="button" aria-label="تفعيل الوضع الليلي" aria-pressed="false"><svg class="icon theme-moon" aria-hidden="true"><use href="#i-moon"></use></svg><svg class="icon theme-sun" aria-hidden="true"><use href="#i-sun"></use></svg><span class="theme-label">المظهر</span></button>
+      <button id="app-menu-toggle" class="quiet-button app-menu-toggle" type="button" aria-expanded="false" aria-controls="app-menu" aria-label="القائمة"><svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg><span class="menu-label">القائمة</span></button>
       <nav id="app-menu" class="app-menu" aria-label="قائمة التنقل" hidden>
-        <button id="menu-open-conversations" type="button">💬 <span>المحادثات</span></button>
-        <button id="menu-new-direct" type="button">＋ <span>محادثة جديدة</span></button>
-        <button id="menu-new-group" type="button">👥 <span>إنشاء مجموعة</span></button>
-        <button id="menu-show-settings" type="button">⚙️ <span>الإعدادات</span></button>
-        <button id="menu-show-blocks" type="button">🚫 <span>قائمة الحظر</span></button>
-        <button id="open-admin" type="button" hidden>⚙ <span>لوحة الإدارة</span></button>
-        <a href="index.html">⌂ <span>الصفحة الرئيسية</span></a>
-        <button id="logout-button" type="button" hidden>↪ <span>تسجيل الخروج</span></button>
+        <button id="menu-open-conversations" type="button"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span>المحادثات</span></button>
+        <button id="menu-new-direct" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span>محادثة جديدة</span></button>
+        <button id="menu-new-group" type="button"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg><span>إنشاء مجموعة</span></button>
+        <button id="menu-show-settings" type="button"><svg class="icon" aria-hidden="true"><use href="#i-gear"></use></svg><span>الإعدادات</span></button>
+        <button id="menu-show-blocks" type="button"><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span>قائمة الحظر</span></button>
+        <button id="open-admin" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><span>لوحة الإدارة</span></button>
+        <a href="index.html"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg><span>الصفحة الرئيسية</span></a>
+        <button id="logout-button" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg><span>تسجيل الخروج</span></button>
       </nav>
     </div>
   </header>
@@ -52,7 +72,7 @@
       <div class="auth-grid">
         <form id="login-form" class="auth-card" aria-labelledby="auth-login-tab">
           <h2>تسجيل الدخول</h2>
-          <label for="login-identifier">البريد الإلكتروني أو اسم المستخدم أو Private ID</label>
+          <label for="login-identifier">البريد الإلكتروني أو اسم المستخدم أو <span class="nowrap" dir="ltr">Private ID</span></label>
           <input id="login-identifier" required maxlength="64" autocomplete="username" placeholder="اكتب بريدك أو اسم المستخدم أو المعرّف">
           <label for="login-password">كلمة المرور</label>
           <input id="login-password" type="password" required maxlength="128" autocomplete="current-password" placeholder="كلمة مرور حسابك">
@@ -103,15 +123,15 @@
         <div class="sidebar-title">
           <div><span class="tag">محادثاتك</span><h2>الرسائل</h2></div>
           <div class="new-actions">
-            <button id="new-direct" class="icon-button" title="محادثة جديدة" aria-label="محادثة جديدة"><span class="action-symbol">＋</span><span class="action-label">محادثة جديدة</span></button>
-            <button id="new-group" class="icon-button" title="إنشاء مجموعة" aria-label="إنشاء مجموعة"><span class="action-symbol">◎</span><span class="action-label">مجموعة جديدة</span></button>
+            <button id="new-direct" class="icon-button" title="محادثة جديدة" aria-label="محادثة جديدة"><span class="action-symbol"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span><span class="action-label">محادثة جديدة</span></button>
+            <button id="new-group" class="icon-button" title="إنشاء مجموعة" aria-label="إنشاء مجموعة"><span class="action-symbol"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg></span><span class="action-label">مجموعة جديدة</span></button>
           </div>
         </div>
         <nav class="section-tabs" aria-label="أقسام Private Chat">
-          <button class="section-tab active" id="view-chats" type="button" data-view="chats" aria-pressed="true"><span aria-hidden="true">💬</span><span>الدردشات</span></button>
-          <button class="section-tab" id="view-groups" type="button" data-view="groups" aria-pressed="false"><span aria-hidden="true">👥</span><span>المجموعات</span></button>
-          <button class="section-tab" id="view-status" type="button" data-view="status" aria-pressed="false"><span aria-hidden="true">◉</span><span>الحالات</span></button>
-          <button class="section-tab" id="view-calls" type="button" data-view="calls" aria-pressed="false"><span aria-hidden="true">☎</span><span>المكالمات</span></button>
+          <button class="section-tab active" id="view-chats" type="button" data-view="chats" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span>الدردشات</span></button>
+          <button class="section-tab" id="view-groups" type="button" data-view="groups" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg><span>المجموعات</span></button>
+          <button class="section-tab" id="view-status" type="button" data-view="status" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-status"></use></svg><span>الحالات</span></button>
+          <button class="section-tab" id="view-calls" type="button" data-view="calls" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span>المكالمات</span></button>
         </nav>
         <div class="sidebar-tools">
           <input id="conversation-search" type="search" placeholder="ابحث في المحادثات">
@@ -122,7 +142,7 @@
         </div>
       </aside>
 
-      <nav class="mobile-bottom-nav" aria-label="التنقل الرئيسي"><button class="bottom-nav-tab active" type="button" data-view="chats" aria-pressed="true">💬<span>المحادثات</span></button><button class="bottom-nav-tab" type="button" data-view="groups" aria-pressed="false">👥<span>المجموعات</span></button><button class="bottom-nav-tab" type="button" data-view="status" aria-pressed="false">◉<span>الحالات</span></button><button class="bottom-nav-tab" type="button" data-view="calls" aria-pressed="false">☎<span>المكالمات</span></button></nav>
+      <nav class="mobile-bottom-nav" aria-label="التنقل الرئيسي"><button class="bottom-nav-tab active" type="button" data-view="chats" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span>المحادثات</span></button><button class="bottom-nav-tab" type="button" data-view="groups" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg><span>المجموعات</span></button><button class="bottom-nav-tab" type="button" data-view="status" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-status"></use></svg><span>الحالات</span></button><button class="bottom-nav-tab" type="button" data-view="calls" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span>المكالمات</span></button></nav>
       <section class="chat-panel">
         <div id="chat-empty" class="chat-empty">
           <div class="empty-symbol"><img src="assets/private-chat-icon.svg?v=20261220-picon1" alt="" width="75" height="75"></div>
@@ -131,14 +151,14 @@
         </div>
         <div id="active-chat" class="active-chat" hidden>
           <header class="chat-header">
-            <button id="chat-back" class="quiet-button chat-back" type="button" aria-label="العودة إلى المحادثات">‹</button>
-            <div><h2 id="chat-title">المحادثة</h2><small id="chat-subtitle"></small></div>
-            <div class="chat-tools"><button id="block-peer" class="quiet-button" hidden>حظر الحساب</button><button id="refresh-messages" class="quiet-button">تحديث</button></div>
+            <button id="chat-back" class="quiet-button chat-back" type="button" aria-label="العودة إلى المحادثات"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg></button>
+            <span id="chat-avatar" class="chat-avatar" aria-hidden="true"></span><div class="chat-title-block"><h2 id="chat-title">المحادثة</h2><small id="chat-subtitle"></small></div>
+            <div class="chat-tools"><button id="block-peer" class="quiet-button" hidden aria-label="حظر الحساب"><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="tool-label">حظر الحساب</span></button><button id="refresh-messages" class="quiet-button" aria-label="تحديث الرسائل"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span class="tool-label">تحديث</span></button></div>
           </header>
           <div id="message-list" class="message-list" aria-live="polite"></div>
           <form id="send-form" class="send-form">
             <input id="message-input" maxlength="4000" placeholder="اكتب رسالتك..." autocomplete="off" required>
-            <button class="primary-button" type="submit">إرسال</button>
+            <button class="primary-button" type="submit" aria-label="إرسال"><svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg><span class="send-label">إرسال</span></button>
           </form>
           <p class="chat-disclaimer">تشفير تجريبي يعتمد على مفاتيح الأجهزة. تحقق من بصمة مفتاح الطرف الآخر قبل مشاركة معلومات حساسة. هذه النسخة لم تخضع لمراجعة أمنية مستقلة.</p>
         </div>
@@ -155,7 +175,7 @@
           <h3>الملف الشخصي</h3>
           <div class="profile-photo-row">
             <img id="profile-avatar-preview" class="profile-avatar" alt="صورة الملف الشخصي" hidden>
-            <div id="profile-avatar-placeholder" class="profile-avatar-placeholder" aria-hidden="true">👤</div>
+            <div id="profile-avatar-placeholder" class="profile-avatar-placeholder" aria-hidden="true"><svg class="icon" style="width:32px;height:32px"><use href="#i-person"></use></svg></div>
             <div class="profile-photo-actions">
               <label class="quiet-button profile-upload-label" for="profile-avatar-input">اختيار صورة</label>
               <input id="profile-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>

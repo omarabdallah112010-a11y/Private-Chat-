@@ -8,7 +8,7 @@ AI_PROVIDER_ORDER = "gemini,groq,openrouter,cloudflare"
 DAILY_REQUEST_LIMIT = "20"
 PER_MINUTE_REQUEST_LIMIT = "30"
 GROQ_MODEL = "llama-3.3-70b-versatile"
-GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_MODEL = "gemini-2.5-flash"
 OPENROUTER_MODEL = "openrouter/free"
 CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct"
 

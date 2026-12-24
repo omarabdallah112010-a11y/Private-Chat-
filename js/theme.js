@@ -30,13 +30,14 @@ document.addEventListener("DOMContentLoaded", () => {
      */
     function applyTheme(theme) {
         body.dataset.theme = theme;
+        document.documentElement.dataset.theme = theme;
 
         if (!themeToggle) return;
 
         const isDark = theme === "dark";
 
-        themeToggle.textContent = isDark ? "☀️" : "🌙";
-
+        // The button keeps its icon markup; the stylesheet swaps the moon/sun
+        // glyph, so the label and accessible name stay intact.
         themeToggle.setAttribute(
             "aria-label",
             isDark ? "تفعيل الوضع النهاري" : "تفعيل الوضع الليلي"
@@ -60,7 +61,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (themeToggle) {
         themeToggle.addEventListener("click", () => {
-            const currentTheme = body.dataset.theme;
+            const currentTheme = body.dataset.theme || document.documentElement.dataset.theme;
             const newTheme = currentTheme === "dark" ? "light" : "dark";
 
             applyTheme(newTheme);
