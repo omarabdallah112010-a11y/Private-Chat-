@@ -613,7 +613,8 @@
     }
     const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
     const messages = data.messages || [];
-    const signature = messages.map((message) => message.id + ":" + message.createdAt + ":" +
+    const readsSignature = (data.reads || []).map((read) => read.userId + "@" + (read.lastReadAt || "")).join(",");
+    const signature = readsSignature + "|" + messages.map((message) => message.id + ":" + message.createdAt + ":" +
       (message.replyToMessageId || "") + ":" +
       (message.reactions || []).map((reaction) => reaction.userId + reaction.ciphertext.slice(0, 8)).join(",")).join("|");
     if (signature === state.lastMessagesSignature) return;
@@ -679,6 +680,21 @@
       const meta = document.createElement("small");
       meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
       metaRow.append(meta);
+      if (message.senderId === state.user.id) {
+        const readState = readStateFor(message, data.reads || []);
+        const ticks = document.createElement("span");
+        ticks.className = "read-ticks" + (readState.read ? " read" : "");
+        ticks.setAttribute("aria-label", readState.label);
+        ticks.title = readState.label;
+        ticks.textContent = readState.read ? "✓✓" : "✓";
+        if (readState.count > 1) {
+          const count = document.createElement("span");
+          count.className = "read-count";
+          count.textContent = String(readState.count);
+          ticks.append(count);
+        }
+        metaRow.append(ticks);
+      }
       bubble.append(content, metaRow);
       if (message.senderId !== state.user.id) {
         const reportButton = document.createElement("button");
@@ -841,6 +857,26 @@
     state.replyTo = null;
     const preview = $("#reply-preview");
     if (preview) preview.hidden = true;
+  }
+
+  // A message counts as read when every other member's read stamp is at or past
+  // its timestamp. In a group the tick also carries how many people have read it.
+  function readStateFor(message, reads) {
+    const others = reads.filter((read) => read.userId !== state.user.id);
+    if (!others.length) return { read: false, count: 0, label: "لم يتم إرسالها بعد" };
+    const sentAt = parseServerDate(message.createdAt).getTime();
+    const readBy = others.filter((read) => {
+      if (!read.lastReadAt) return false;
+      return parseServerDate(read.lastReadAt).getTime() >= sentAt;
+    });
+    const read = readBy.length === others.length;
+    return {
+      read,
+      count: readBy.length,
+      label: read
+        ? (others.length > 1 ? "قرأها الجميع" : "تم القراءة")
+        : (readBy.length ? "قرأها " + readBy.length : "تم الإرسال")
+    };
   }
 
   function setChatAvatar(label) {

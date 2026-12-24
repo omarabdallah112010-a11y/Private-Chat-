@@ -924,6 +924,12 @@ async function handleListMessages(request, env, conversationId) {
     ).bind(conversationId, identity.userId, limit).all();
   }
   const messages = (result.results || []).reverse();
+  // Read state of the other members, captured before this fetch marks me as read.
+  const memberReads = await env.DB.prepare(
+    "SELECT user_id AS userId, last_read_at AS lastReadAt FROM conversation_members " +
+    "WHERE conversation_id = ? AND left_at IS NULL"
+  ).bind(conversationId).all();
+  const reads = (memberReads.results || []).filter(row => row.userId !== identity.userId);
   if (messages.length) {
     const placeholders = messages.map(() => "?").join(",");
     const reactionRows = await env.DB.prepare(
@@ -940,7 +946,7 @@ async function handleListMessages(request, env, conversationId) {
   await env.DB.prepare(
     "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ?"
   ).bind(conversationId, identity.userId).run();
-  return json({ ok: true, messages });
+  return json({ ok: true, messages, reads });
 }
 
 async function handleDeleteMessage(request, env, conversationId, messageId, url) {

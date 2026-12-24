@@ -2118,3 +2118,20 @@ body[data-theme="dark"] .message-action.danger .message-action-icon { background
 .reaction-chip .reaction-emoji { width: 15px; height: 15px; }
 
 .message-action-icon .reaction-emoji { width: 17px; height: 17px; }
+
+/* --- read receipts ------------------------------------------------------ */
+.read-ticks {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: 6px;
+  font-size: 11px;
+  letter-spacing: -2px;
+  color: var(--pc-muted);
+  opacity: .85;
+}
+
+.chat-message.mine .read-ticks { color: rgba(255, 255, 255, .72); }
+.read-ticks.read { color: var(--pc-brand); letter-spacing: -2px; }
+.chat-message.mine .read-ticks.read { color: #b9f6ee; }
+.read-count { font-size: 10px; font-weight: 800; letter-spacing: 0; margin-inline-start: 2px; }
