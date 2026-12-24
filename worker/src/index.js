@@ -1280,11 +1280,11 @@ async function handleCreateStatus(request, env) {
 
   const audience = await loadStatusAudience(env, identity.userId);
   const allowed = new Map();
-  for (const row of audience) allowed.set(row.userId, row);
+  for (const row of audience) allowed.set(String(row.privateId), row);
   const rawEnvelopes = Array.isArray(body.envelopes) ? body.envelopes.slice(0, MAX_STATUS_ENVELOPES) : [];
   const envelopes = [];
   for (const entry of rawEnvelopes) {
-    const recipient = allowed.get(entry && entry.recipientId);
+    const recipient = allowed.get(entry && String(entry.recipientPrivateId));
     const envelope = statusEnvelope(entry);
     if (!recipient || !envelope) return json({ error: "INVALID_STATUS_RECIPIENT" }, 400);
     envelopes.push({ recipientId: recipient.userId, ...envelope });
@@ -1302,7 +1302,15 @@ async function handleCreateStatus(request, env) {
     const chunks = Array.isArray(raw.chunks) ? raw.chunks : [];
     const admin = raw.admin && typeof raw.admin === "object" ? raw.admin : {};
     const adminChunks = Array.isArray(admin.chunks) ? admin.chunks : [];
-    const adminEnvelopeOk = adminChunks.length > 0 && statusEnvelope({ ...admin, wrappedKey: admin.wrappedKey });
+    const adminSalt = typeof admin.salt === "string" ? admin.salt : "";
+    const adminNonce = typeof admin.nonce === "string" ? admin.nonce : "";
+    const adminKey = admin.ephemeralPublicKey;
+    const adminKeyOk = adminKey && adminKey.kty === "EC" && adminKey.crv === "P-256" &&
+      typeof adminKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.x) &&
+      typeof adminKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.y);
+    const adminEnvelopeOk = adminChunks.length > 0 && adminKeyOk &&
+      /^[A-Za-z0-9_-]{16,64}$/.test(adminSalt) && /^[A-Za-z0-9_-]{12,32}$/.test(adminNonce)
+      ? { salt: adminSalt, nonce: adminNonce, ephemeralPublicKey: JSON.stringify(adminKey) } : null;
     const chunkOk = value => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value) && value.length <= MAX_ATTACHMENT_CHUNK_CHARS;
     if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mime) ||
         !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||

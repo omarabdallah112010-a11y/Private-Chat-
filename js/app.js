@@ -17,6 +17,11 @@
     conversationView: "chats",
     localProfile: { displayName: "", bio: "", avatar: "" },
     active: null,
+    statuses: { mine: [], contacts: [] },
+    statusKeys: new Map(),
+    statusMediaUrls: new Map(),
+    statusView: null,
+    statusDraft: null,
     conversationKey: null,
     statusTimer: null,
     adminRole: null,
@@ -553,20 +558,23 @@
     const host = $("#conversation-list");
     const query = $("#conversation-search").value.trim().toLowerCase();
     host.replaceChildren();
-    if (state.conversationView === "status" || state.conversationView === "calls") {
+    if (state.conversationView === "status") {
+      renderStatusList();
+      fetchStatuses().catch(() => {});
+      return;
+    }
+    if (state.conversationView === "calls") {
       const panel = document.createElement("div");
       panel.className = "section-placeholder";
       const symbol = document.createElement("span");
       symbol.className = "section-placeholder-icon";
-      symbol.textContent = state.conversationView === "status" ? "◉" : "☎";
+      symbol.textContent = "☎";
       const title = document.createElement("strong");
-      title.textContent = state.conversationView === "status" ? "الحالات" : "المكالمات";
+      title.textContent = "المكالمات";
       const message = document.createElement("p");
-      message.textContent = state.conversationView === "status"
-        ? "قسم الحالات قيد التطوير. سنضيف مشاركة الحالات ومشاهدتها بعد تجهيزها."
-        : "المكالمات الصوتية قيد التطوير، ولم يتم تفعيل الاتصال بعد.";
+      message.textContent = "المكالمات الصوتية تبدأ من داخل المحادثة: افتح محادثة واضغط أيقونة الهاتف في أعلاها.";
       const note = document.createElement("small");
-      note.textContent = "هذه الواجهة لا تنفّذ إرسال حالات أو إجراء مكالمات حاليًا.";
+      note.textContent = "سجل المكالمات الأخيرة لم يُضف بعد.";
       panel.append(symbol, title, message, note);
       host.append(panel);
       return;
@@ -1175,6 +1183,408 @@
       $("#call-avatar").textContent = (data.call.callerName || "?").slice(0, 1).toUpperCase();
       startCallPolling();
     } catch { /* polling again shortly */ }
+  }
+
+  // --- statuses (24 hour stories) ---------------------------------------
+  const STATUS_BACKGROUNDS = ["turquoise", "teal", "night", "sand"];
+
+  async function wrapStatusKey(publicJwk, rawKey) {
+    const publicKey = await crypto.subtle.importKey(
+      "jwk", publicJwk, { name: "ECDH", namedCurve: "P-256" }, false, []
+    );
+    const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: publicKey }, ephemeral.privateKey, 256);
+    const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const wrappingKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("PrivateChat status v1") },
+      material, { name: "AES-GCM", length: 256 }, false, ["encrypt"]
+    );
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const wrapped = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, wrappingKey, rawKey);
+    const jwk = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
+    return {
+      salt: b64(salt),
+      nonce: b64(nonce),
+      wrappedKey: b64(new Uint8Array(wrapped)),
+      ephemeralPublicKey: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }
+    };
+  }
+
+  async function unwrapStatusKey(envelope) {
+    const ephemeral = await crypto.subtle.importKey(
+      "jwk", envelope.ephemeralPublicKey, { name: "ECDH", namedCurve: "P-256" }, false, []
+    );
+    const shared = await crypto.subtle.deriveBits(
+      { name: "ECDH", public: ephemeral }, state.identityPrivateKey, 256
+    );
+    const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const wrappingKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: unb64(envelope.salt), info: encoder.encode("PrivateChat status v1") },
+      material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
+    );
+    const raw = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(envelope.nonce) }, wrappingKey, unb64(envelope.wrappedKey)
+    );
+    return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"]);
+  }
+
+  async function statusContentKey(status) {
+    if (state.statusKeys.has(status.id)) return state.statusKeys.get(status.id);
+    if (!status.key) throw new Error("مفتاح الحالة غير متاح.");
+    const key = await unwrapStatusKey(status.key);
+    state.statusKeys.set(status.id, key);
+    return key;
+  }
+
+  async function decryptStatusText(status) {
+    if (!status.ciphertext) return "";
+    const key = await statusContentKey(status);
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(status.nonce) }, key, unb64(status.ciphertext)
+    );
+    return decoder.decode(plain);
+  }
+
+  async function decryptStatusImage(status) {
+    if (state.statusMediaUrls.has(status.id)) return state.statusMediaUrls.get(status.id);
+    const data = await api("/v1/statuses/" + encodeURIComponent(status.id) + "/media");
+    const key = await statusContentKey(status);
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(data.media.nonce) }, key, unb64((data.media.chunks || []).join(""))
+    );
+    const url = URL.createObjectURL(new Blob([plain], { type: data.media.mime }));
+    state.statusMediaUrls.set(status.id, url);
+    return url;
+  }
+
+  async function fetchStatuses() {
+    if (!state.token) return;
+    const data = await api("/v1/statuses");
+    state.statuses = { mine: data.mine || [], contacts: data.contacts || [] };
+    if (state.conversationView === "status" && !state.active) renderStatusList();
+  }
+
+  function statusAgeLabel(iso) {
+    const then = Date.parse(iso);
+    if (!then) return "";
+    const minutes = Math.max(0, Math.round((Date.now() - then) / 60000));
+    if (minutes < 1) return "الآن";
+    if (minutes < 60) return "قبل " + minutes + " دقيقة";
+    return "قبل " + Math.round(minutes / 60) + " ساعة";
+  }
+
+  function renderStatusList() {
+    const host = $("#conversation-list");
+    host.replaceChildren();
+    const wrap = document.createElement("div");
+    wrap.className = "status-list";
+
+    const mine = state.statuses.mine || [];
+    const myRow = document.createElement("div");
+    myRow.className = "status-row mine";
+    const myRing = document.createElement("span");
+    myRing.className = "status-ring" + (mine.length ? "" : " seen");
+    const myInitial = document.createElement("span");
+    myInitial.className = "status-ring-inner";
+    myInitial.textContent = (state.user?.username || "?").slice(0, 1).toUpperCase();
+    myRing.append(myInitial);
+    if (!mine.length) {
+      const badge = document.createElement("span");
+      badge.className = "status-add-badge";
+      badge.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>';
+      myRing.append(badge);
+    }
+    const myCopy = document.createElement("span");
+    myCopy.className = "status-row-copy";
+    const myTitle = document.createElement("strong");
+    myTitle.textContent = "حالتي";
+    const myNote = document.createElement("small");
+    myNote.textContent = mine.length ? mine.length + " حالة · " + statusAgeLabel(mine[mine.length - 1].createdAt) : "أضف حالة تختفي بعد ٢٤ ساعة";
+    myCopy.append(myTitle, myNote);
+    const myOpen = document.createElement("button");
+    myOpen.type = "button";
+    myOpen.className = "status-row-open";
+    myOpen.style.cssText = "display:flex;align-items:center;gap:12px;flex:1;background:none;border:0;cursor:pointer;color:inherit;padding:0;text-align:start";
+    myOpen.append(myRing, myCopy);
+    myOpen.addEventListener("click", () => {
+      if (mine.length) openStatusViewer({ username: state.user?.username || "أنا", mine: true, statuses: mine }, 0);
+      else openStatusComposer();
+    });
+    const addButton = document.createElement("button");
+    addButton.type = "button";
+    addButton.className = "status-add";
+    addButton.setAttribute("aria-label", "إضافة حالة");
+    addButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>';
+    addButton.addEventListener("click", openStatusComposer);
+    myRow.append(myOpen, addButton);
+    wrap.append(myRow);
+
+    const contacts = state.statuses.contacts || [];
+    if (!contacts.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "لا توجد حالات من جهات اتصالك الآن.";
+      wrap.append(empty);
+    }
+    for (const group of contacts) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "status-row";
+      const ring = document.createElement("span");
+      ring.className = "status-ring" + (group.allViewed ? " seen" : "");
+      const inner = document.createElement("span");
+      inner.className = "status-ring-inner";
+      inner.textContent = (group.username || "?").slice(0, 1).toUpperCase();
+      ring.append(inner);
+      const copy = document.createElement("span");
+      copy.className = "status-row-copy";
+      const title = document.createElement("strong");
+      title.textContent = group.username || group.privateId || "جهة اتصال";
+      const note = document.createElement("small");
+      const newest = group.statuses[group.statuses.length - 1];
+      note.textContent = group.allViewed
+        ? "شوهدت · " + statusAgeLabel(newest?.createdAt)
+        : group.statuses.filter((item) => !item.viewed).length + " حالة جديدة";
+      copy.append(title, note);
+      row.append(ring, copy);
+      row.addEventListener("click", () => {
+        const firstUnseen = group.statuses.findIndex((item) => !item.viewed);
+        openStatusViewer({ username: group.username || group.privateId, mine: false, statuses: group.statuses }, Math.max(0, firstUnseen));
+      });
+      wrap.append(row);
+    }
+    host.append(wrap);
+  }
+
+  function closeStatusViewer() {
+    if (state.statusView?.timer) clearTimeout(state.statusView.timer);
+    state.statusView = null;
+    $("#status-viewer").hidden = true;
+  }
+
+  async function openStatusViewer(group, startIndex) {
+    state.statusView = { group, index: startIndex, timer: null };
+    $("#status-viewer").hidden = false;
+    await showStatusAt(startIndex);
+  }
+
+  async function showStatusAt(index) {
+    const view = state.statusView;
+    if (!view) return;
+    const items = view.group.statuses;
+    if (index < 0) index = 0;
+    if (index >= items.length) return closeStatusViewer();
+    view.index = index;
+    if (view.timer) clearTimeout(view.timer);
+    const item = items[index];
+
+    const progress = $("#status-progress");
+    progress.replaceChildren();
+    items.forEach((_, position) => {
+      const bar = document.createElement("span");
+      if (position < index) bar.className = "done";
+      if (position === index) bar.className = "active";
+      bar.append(document.createElement("i"));
+      progress.append(bar);
+    });
+
+    $("#status-viewer-avatar").textContent = (view.group.username || "?").slice(0, 1).toUpperCase();
+    $("#status-viewer-name").textContent = view.group.username || "الحالة";
+    $("#status-viewer-time").textContent = statusAgeLabel(item.createdAt);
+    const viewer = $("#status-viewer");
+    viewer.dataset.background = item.background || (item.kind === "image" ? "night" : "turquoise");
+
+    const body = $("#status-body");
+    body.replaceChildren();
+    const placeholder = document.createElement("p");
+    placeholder.textContent = "…";
+    body.append(placeholder);
+    try {
+      const caption = await decryptStatusText(item);
+      if (item.kind === "image") {
+        const url = await decryptStatusImage(item);
+        body.replaceChildren();
+        const image = document.createElement("img");
+        image.src = url;
+        image.alt = "صورة الحالة";
+        body.append(image);
+        if (caption) {
+          const captionNode = document.createElement("p");
+          captionNode.textContent = caption;
+          body.append(captionNode);
+        }
+      } else {
+        body.replaceChildren();
+        const text = document.createElement("p");
+        text.textContent = caption;
+        body.append(text);
+      }
+    } catch {
+      body.replaceChildren();
+      const failed = document.createElement("p");
+      failed.textContent = "تعذر فتح هذه الحالة على هذا الجهاز.";
+      body.append(failed);
+    }
+
+    $("#status-owner-bar").hidden = !view.group.mine;
+    if (view.group.mine) {
+      $("#status-views-count").textContent = String(item.viewCount || 0);
+      $("#status-views-button").dataset.statusId = item.id;
+      $("#status-delete").dataset.statusId = item.id;
+    }
+
+    if (!view.group.mine && !item.viewed) {
+      item.viewed = true;
+      api("/v1/statuses/" + encodeURIComponent(item.id) + "/view", { method: "POST", body: "{}" }).catch(() => {});
+    }
+    view.timer = setTimeout(() => {
+      if (state.statusView && state.statusView.index === index) showStatusAt(index + 1).catch(() => {});
+    }, 6000);
+  }
+
+  async function openStatusViews() {
+    const statusId = $("#status-views-button").dataset.statusId;
+    if (!statusId) return;
+    const list = $("#status-views-list");
+    list.replaceChildren();
+    const loading = document.createElement("li");
+    loading.textContent = "جارٍ التحميل…";
+    list.append(loading);
+    openDialog("#status-views-dialog");
+    try {
+      const data = await api("/v1/statuses/" + encodeURIComponent(statusId) + "/views");
+      list.replaceChildren();
+      if (!(data.viewers || []).length) {
+        const empty = document.createElement("li");
+        empty.textContent = "لم تشاهد الحالة أي جهة اتصال بعد.";
+        list.append(empty);
+        return;
+      }
+      for (const viewer of data.viewers) {
+        const row = document.createElement("li");
+        const avatar = document.createElement("span");
+        avatar.className = "views-avatar";
+        avatar.textContent = (viewer.username || "?").slice(0, 1).toUpperCase();
+        const name = document.createElement("span");
+        name.textContent = viewer.username || viewer.privateId || "جهة اتصال";
+        const when = document.createElement("small");
+        when.textContent = statusAgeLabel(viewer.viewedAt);
+        row.append(avatar, name, when);
+        list.append(row);
+      }
+    } catch (error) {
+      list.replaceChildren();
+      const failed = document.createElement("li");
+      failed.textContent = error.message || "تعذر تحميل القائمة.";
+      list.append(failed);
+    }
+  }
+
+  function openStatusComposer() {
+    state.statusDraft = { background: "turquoise", file: null };
+    $("#status-text").value = "";
+    $("#status-compose-preview").dataset.background = "turquoise";
+    $("#status-compose-text-preview").textContent = "";
+    const preview = $("#status-image-preview");
+    preview.hidden = true;
+    preview.removeAttribute("src");
+    $("#status-clear-image").hidden = true;
+    for (const swatch of document.querySelectorAll(".status-swatch")) {
+      const active = swatch.dataset.background === "turquoise";
+      swatch.classList.toggle("active", active);
+      swatch.setAttribute("aria-pressed", String(active));
+    }
+    openDialog("#status-compose-dialog");
+    $("#status-text").focus();
+  }
+
+  async function publishStatus() {
+    const text = $("#status-text").value.trim();
+    const file = state.statusDraft?.file || null;
+    if (!text && !file) return status("اكتب نصًا أو اختر صورة للحالة.", true);
+    const button = $("#status-publish");
+    button.disabled = true;
+    try {
+      status("جارٍ نشر الحالة…");
+      const contentKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+      const rawKey = await crypto.subtle.exportKey("raw", contentKey);
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = text
+        ? new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, contentKey, encoder.encode(text)))
+        : new Uint8Array();
+
+      const audience = await api("/v1/statuses/audience");
+      const envelopes = [];
+      for (const contact of audience.contacts || []) {
+        if (!contact.publicKey || !contact.privateId) continue;
+        const wrapped = await wrapStatusKey(contact.publicKey, rawKey);
+        envelopes.push({ recipientPrivateId: contact.privateId, ...wrapped });
+      }
+      const selfEnvelope = await wrapStatusKey(state.identityPublicJwk, rawKey);
+      let adminEnvelope = null;
+      try {
+        const admin = await api("/v1/users/0/key");
+        adminEnvelope = await wrapStatusKey(admin.publicKey, rawKey);
+      } catch { adminEnvelope = null; }
+
+      let media = null;
+      if (file) {
+        const blob = await compressImage(file);
+        if (blob.size > MEDIA_MAX_BYTES) throw new Error("حجم الصورة أكبر من 2 ميجابايت.");
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const mediaNonce = crypto.getRandomValues(new Uint8Array(12));
+        const sealedMedia = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: mediaNonce }, contentKey, bytes));
+        const adminCopy = await encryptBytesForAdmin(bytes);
+        media = {
+          mime: blob.type || file.type || "image/jpeg",
+          byteSize: bytes.length,
+          nonce: b64(mediaNonce),
+          chunks: splitBase64(b64(sealedMedia), MEDIA_CHUNK_CHARS),
+          admin: adminCopy ? {
+            chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS),
+            salt: adminCopy.salt,
+            nonce: adminCopy.nonce,
+            ephemeralPublicKey: adminCopy.ephemeralPublicKey
+          } : { chunks: [] }
+        };
+      }
+
+      await api("/v1/statuses", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: file ? "image" : "text",
+          background: file ? "" : (state.statusDraft?.background || "turquoise"),
+          nonce: b64(nonce),
+          ciphertext: b64(sealed),
+          envelopes,
+          selfEnvelope,
+          adminEnvelope,
+          media
+        })
+      });
+      closeDialog("#status-compose-dialog");
+      state.statusDraft = null;
+      status("تم نشر الحالة.");
+      await fetchStatuses();
+    } catch (error) {
+      status("تعذر نشر الحالة: " + (error.message || "خطأ غير معروف"), true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function deleteCurrentStatus() {
+    const statusId = $("#status-delete").dataset.statusId;
+    if (!statusId) return;
+    try {
+      await api("/v1/statuses/" + encodeURIComponent(statusId), { method: "DELETE" });
+      closeStatusViewer();
+      status("تم حذف الحالة.");
+      await fetchStatuses();
+    } catch (error) {
+      status("تعذر حذف الحالة: " + (error.message || "خطأ غير معروف"), true);
+    }
   }
 
   async function registerPushDevice() {
@@ -2512,6 +2922,51 @@
       });
     }
     $("#send-form").addEventListener("submit", (event) => sendMessage(event).catch((error) => status(error.message, true)));
+    $("#status-close").addEventListener("click", closeStatusViewer);
+    $("#status-next").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) + 1).catch(() => {}));
+    $("#status-prev").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) - 1).catch(() => {}));
+    $("#status-views-button").addEventListener("click", () => openStatusViews().catch((error) => status(error.message, true)));
+    $("#status-delete").addEventListener("click", () => deleteCurrentStatus().catch((error) => status(error.message, true)));
+    $("#close-status-views").addEventListener("click", () => closeDialog("#status-views-dialog"));
+    $("#close-status-compose").addEventListener("click", () => closeDialog("#status-compose-dialog"));
+    $("#status-publish").addEventListener("click", () => publishStatus().catch((error) => status(error.message, true)));
+    $("#status-pick-image").addEventListener("click", () => $("#status-image-input").click());
+    $("#status-text").addEventListener("input", () => {
+      $("#status-compose-text-preview").textContent = $("#status-text").value;
+    });
+    for (const swatch of document.querySelectorAll(".status-swatch")) {
+      swatch.addEventListener("click", () => {
+        if (!state.statusDraft) state.statusDraft = { background: "turquoise", file: null };
+        state.statusDraft.background = swatch.dataset.background;
+        $("#status-compose-preview").dataset.background = swatch.dataset.background;
+        for (const other of document.querySelectorAll(".status-swatch")) {
+          const active = other === swatch;
+          other.classList.toggle("active", active);
+          other.setAttribute("aria-pressed", String(active));
+        }
+      });
+    }
+    $("#status-image-input").addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      if (!file.type.startsWith("image/")) return status("اختر صورة فقط.", true);
+      if (!state.statusDraft) state.statusDraft = { background: "turquoise", file: null };
+      state.statusDraft.file = file;
+      const preview = $("#status-image-preview");
+      preview.src = URL.createObjectURL(file);
+      preview.hidden = false;
+      $("#status-compose-text-preview").hidden = true;
+      $("#status-clear-image").hidden = false;
+    });
+    $("#status-clear-image").addEventListener("click", () => {
+      if (state.statusDraft) state.statusDraft.file = null;
+      const preview = $("#status-image-preview");
+      preview.hidden = true;
+      preview.removeAttribute("src");
+      $("#status-compose-text-preview").hidden = false;
+      $("#status-clear-image").hidden = true;
+    });
     $("#refresh-messages").addEventListener("click", () => renderMessages().catch((error) => status(error.message, true)));
     $("#block-peer").addEventListener("click", () => blockCurrentPeer().catch((error) => status(error.message, true)));
     $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
