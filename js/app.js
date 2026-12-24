@@ -720,6 +720,8 @@
       if (chips) bubble.append(chips);
       host.append(bubble);
     }
+    state.typingUsers = data.typing || [];
+    renderTyping();
     state.lastMessagesSignature = signature;
     if (shouldScroll) host.scrollTop = host.scrollHeight;
   }
@@ -877,6 +879,22 @@
         ? (others.length > 1 ? "قرأها الجميع" : "تم القراءة")
         : (readBy.length ? "قرأها " + readBy.length : "تم الإرسال")
     };
+  }
+
+  function renderTyping() {
+    const subtitle = $("#chat-subtitle");
+    if (!subtitle || !state.active) return;
+    const base = state.active.type === "group" ? "مجموعة مشفّرة تجريبيًا" : "محادثة فردية";
+    const count = (state.typingUsers || []).length;
+    if (!count) {
+      subtitle.textContent = base;
+      subtitle.classList.remove("typing-live");
+      return;
+    }
+    subtitle.textContent = state.active.type === "group"
+      ? (count === 1 ? "أحد الأعضاء يكتب…" : count + " أعضاء يكتبون…")
+      : "يكتب…";
+    subtitle.classList.add("typing-live");
   }
 
   function setChatAvatar(label) {
@@ -1989,6 +2007,14 @@
     });
     $("#message-actions-close").addEventListener("click", () => closeDialog("#message-actions-dialog"));
     $("#cancel-reply").addEventListener("click", clearReply);
+    $("#message-input").addEventListener("input", () => {
+      if (!state.active || state.active.type === "virtual-ai") return;
+      const now = Date.now();
+      if (now - (state.lastTypingPing || 0) < 3000) return;
+      state.lastTypingPing = now;
+      api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/typing", { method: "POST", body: "{}" })
+        .catch(() => { /* a missed typing ping is not worth telling anyone about */ });
+    });
     $("#confirm-logout").addEventListener("click", async () => {
       closeDialog("#logout-confirm-dialog");
       await logout();

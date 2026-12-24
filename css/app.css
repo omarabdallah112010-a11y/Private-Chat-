@@ -2135,3 +2135,15 @@ body[data-theme="dark"] .message-action.danger .message-action-icon { background
 .read-ticks.read { color: var(--pc-brand); letter-spacing: -2px; }
 .chat-message.mine .read-ticks.read { color: #b9f6ee; }
 .read-count { font-size: 10px; font-weight: 800; letter-spacing: 0; margin-inline-start: 2px; }
+
+/* --- typing indicator --------------------------------------------------- */
+.chat-title-block small.typing-live {
+  color: #b9f6ee;
+  font-weight: 800;
+  animation: pc-typing-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pc-typing-pulse {
+  0%, 100% { opacity: .65; }
+  50% { opacity: 1; }
+}

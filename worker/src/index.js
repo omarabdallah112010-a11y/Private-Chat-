@@ -930,6 +930,11 @@ async function handleListMessages(request, env, conversationId) {
     "WHERE conversation_id = ? AND left_at IS NULL"
   ).bind(conversationId).all();
   const reads = (memberReads.results || []).filter(row => row.userId !== identity.userId);
+  const typingRows = await env.DB.prepare(
+    "SELECT user_id AS userId FROM conversation_typing " +
+    "WHERE conversation_id = ? AND user_id <> ? AND updated_at >= datetime('now', '-8 seconds')"
+  ).bind(conversationId, identity.userId).all();
+  const typing = (typingRows.results || []).map(row => row.userId);
   if (messages.length) {
     const placeholders = messages.map(() => "?").join(",");
     const reactionRows = await env.DB.prepare(
@@ -946,7 +951,18 @@ async function handleListMessages(request, env, conversationId) {
   await env.DB.prepare(
     "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ?"
   ).bind(conversationId, identity.userId).run();
-  return json({ ok: true, messages, reads });
+  return json({ ok: true, messages, reads, typing });
+}
+
+async function handleTyping(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  await env.DB.prepare(
+    "INSERT INTO conversation_typing (conversation_id, user_id, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) " +
+    "ON CONFLICT(conversation_id, user_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP"
+  ).bind(conversationId, identity.userId).run();
+  return json({ ok: true });
 }
 
 async function handleDeleteMessage(request, env, conversationId, messageId, url) {
@@ -1650,6 +1666,8 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
   if (request.method === "GET" && path === "/v1/blocks") return handleListBlocks(request, env);
   if (request.method === "POST" && path === "/v1/reports/messages") return handleReportMessage(request, env);
+  let typingMatch = path.match(/^\/v1\/conversations\/([^/]+)\/typing$/);
+  if (typingMatch && request.method === "POST") return handleTyping(request, env, decodeURIComponent(typingMatch[1]));
   let deleteMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)$/);
   if (deleteMatch && request.method === "DELETE") {
     return handleDeleteMessage(request, env, decodeURIComponent(deleteMatch[1]), decodeURIComponent(deleteMatch[2]), url);
