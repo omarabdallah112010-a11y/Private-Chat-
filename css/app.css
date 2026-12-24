@@ -721,16 +721,16 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 .chat-message.theirs { border-end-start-radius: 6px; }
 
 .app-page .chat-message .quiet-button {
-  height: 24px;
+  height: 20px;
   min-height: 24px;
   margin-top: 2px;
   padding: 0 8px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--pc-muted);
   background: transparent;
   border-color: transparent;
-  opacity: .85;
+  opacity: .7;
 }
 
 .app-page .chat-message .quiet-button:hover { background: var(--pc-surface-3); color: var(--pc-ink-2); opacity: 1; }
@@ -1137,12 +1137,17 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 /* ---------- 10. Dialogs, status ---------- */
 .app-dialog {
   width: min(420px, calc(100vw - 32px));
+  max-height: min(86dvh, 720px);
+  margin: auto;
   padding: 0;
   border: 0;
   border-radius: var(--pc-r-xl);
   background: transparent;
   color: var(--pc-ink);
+  overflow: visible;
 }
+
+.app-dialog[open] { animation: pc-pop .18s ease both; }
 
 .app-dialog::backdrop { background: rgba(4, 30, 32, .45); backdrop-filter: blur(3px); }
 
@@ -1150,6 +1155,8 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
   display: grid;
   gap: 10px;
   padding: 20px;
+  max-height: min(86dvh, 720px);
+  overflow-y: auto;
   background: var(--pc-surface);
   border: 1px solid var(--pc-line);
   border-radius: var(--pc-r-xl);
@@ -1193,6 +1200,13 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 @keyframes pc-bubble {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* dark theme: avatars keep enough contrast for their letter */
+body[data-theme="dark"] .conversation-avatar,
+body[data-theme="dark"] .chat-header .chat-avatar {
+  background: linear-gradient(145deg, #12807e, #0a5a60);
+  color: #eafffd;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1261,7 +1275,9 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 
   .messenger.mobile-chat-open .mobile-bottom-nav { display: none; }
 
-  .sidebar-title { padding: 12px 12px 8px; }
+  .section-tabs { display: none; }
+  .sidebar-title .tag { display: none; }
+  .sidebar-title { padding: 14px 12px 10px; }
   .app-page .icon-button { width: 40px; padding: 0; }
   .app-page .icon-button .action-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .app-page .chat-tools .quiet-button { width: 34px; min-height: 34px; height: 34px; padding: 0; border-radius: 11px; }
