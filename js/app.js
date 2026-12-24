@@ -27,7 +27,8 @@
     replyTo: null,
     pendingMessage: null,
     mediaUrls: new Map(),
-    mediaPayloads: new Map()
+    mediaPayloads: new Map(),
+    pushRegistered: false
   };
 
   // Media caps agreed with the product owner: 2 MB per item, images and files,
@@ -761,6 +762,7 @@
     renderTyping();
     state.lastMessagesSignature = signature;
     if (shouldScroll) host.scrollTop = host.scrollHeight;
+    registerPushDevice();
   }
 
   // Reactions ship their own artwork so they look the same on every device
@@ -917,6 +919,35 @@
         ? (others.length > 1 ? "قرأها الجميع" : "تم القراءة")
         : (readBy.length ? "قرأها " + readBy.length : "تم الإرسال")
     };
+  }
+
+  // Push registration. Only the Android build has the plugin; in a browser this
+  // quietly does nothing, so the same code runs everywhere.
+  async function registerPushDevice() {
+    const push = window.Capacitor?.Plugins?.PushNotifications;
+    if (!push || !state.token || state.pushRegistered) return;
+    state.pushRegistered = true;
+    try {
+      let permission = await push.checkPermissions();
+      if (permission.receive !== "granted") permission = await push.requestPermissions();
+      if (permission.receive !== "granted") return;
+      await push.removeAllListeners();
+      push.addListener("registration", (token) => {
+        api("/v1/push/devices", {
+          method: "POST",
+          body: JSON.stringify({ token: token.value, platform: "android", deviceLabel: navigator.userAgent.slice(0, 60) })
+        }).catch(() => { /* registration is best effort */ });
+      });
+      push.addListener("registrationError", () => { /* nothing to show the user */ });
+      push.addListener("pushNotificationActionPerformed", (action) => {
+        const conversationId = action?.notification?.data?.conversationId;
+        if (!conversationId) return;
+        const target = state.conversations.find((item) => item.id === conversationId);
+        if (target) openConversation(target).catch(() => {});
+        else refreshConversations().catch(() => {});
+      });
+      await push.register();
+    } catch { /* a phone without push still works */ }
   }
 
   function renderTyping() {

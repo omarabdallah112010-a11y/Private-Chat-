@@ -891,6 +891,15 @@ async function handleSendMessage(request, env, conversationId) {
     replyToMessageId || null
   ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
+  const recipientRows = await env.DB.prepare(
+    "SELECT user_id AS userId FROM conversation_members WHERE conversation_id = ? AND user_id <> ? AND left_at IS NULL"
+  ).bind(conversationId, identity.userId).all();
+  const recipients = (recipientRows.results || []).map(row => row.userId);
+  await notifyUsers(env, recipients, {
+    title: "رسالة جديدة من " + (identity.username || "Private Chat"),
+    body: "افتح التطبيق لقراءتها",
+    data: { conversationId }
+  }).catch(() => null);
   return json({ ok: true, message: {
     id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion,
     replyToMessageId: replyToMessageId || null, createdAt: new Date().toISOString()
@@ -1049,6 +1058,102 @@ async function handleGetAttachments(request, env, conversationId, messageId) {
     item.adminChunks.push(row.adminCiphertext);
   }
   return json({ ok: true, attachments: [...byId.values()] });
+}
+
+// --- push notifications --------------------------------------------------
+// The server never holds message plaintext, so a notification can say who wrote
+// and nothing about what. That is the price of end-to-end encryption, and it is
+// the same trade WhatsApp makes when it shows only "new message".
+async function fcmAccessToken(env) {
+  if (!env.FCM_SERVICE_ACCOUNT) return null;
+  let account;
+  try { account = JSON.parse(env.FCM_SERVICE_ACCOUNT); }
+  catch { return null; }
+  if (!account.client_email || !account.private_key) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: account.client_email,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now, exp: now + 3600
+  };
+  const encode = (value) => btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode(claims);
+  const pem = account.private_key.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(pem), char => char.charCodeAt(0));
+  const key = await crypto.subtle.importKey(
+    "pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned)
+  ));
+  const assertion = unsigned + "." + btoa(String.fromCharCode(...signature))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=" + assertion
+  });
+  if (!response.ok) return null;
+  const data = await response.json().catch(() => ({}));
+  return data.access_token || null;
+}
+
+async function notifyUsers(env, userIds, payload) {
+  if (!env.FCM_SERVICE_ACCOUNT || !env.FCM_PROJECT_ID || !userIds.length) return { sent: 0, skipped: true };
+  const accessToken = await fcmAccessToken(env);
+  if (!accessToken) return { sent: 0, skipped: true };
+  const placeholders = userIds.map(() => "?").join(",");
+  const rows = await env.DB.prepare(
+    "SELECT token FROM push_devices WHERE user_id IN (" + placeholders + ")"
+  ).bind(...userIds).all();
+  let sent = 0;
+  for (const row of rows.results || []) {
+    const response = await fetch(
+      "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(env.FCM_PROJECT_ID) + "/messages:send",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + accessToken, "content-type": "application/json" },
+        body: JSON.stringify({
+          message: {
+            token: row.token,
+            notification: { title: payload.title, body: payload.body },
+            data: payload.data || {},
+            android: { priority: "high", notification: { channel_id: "messages" } }
+          }
+        })
+      }
+    );
+    if (response.ok) sent += 1;
+    else if (response.status === 404 || response.status === 400) {
+      await env.DB.prepare("DELETE FROM push_devices WHERE token = ?").bind(row.token).run();
+    }
+  }
+  return { sent, skipped: false };
+}
+
+async function handleRegisterPushDevice(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+  const platform = body.platform === "web" ? "web" : "android";
+  const label = typeof body.deviceLabel === "string" ? body.deviceLabel.trim().slice(0, 60) : "";
+  if (token.length < 20 || token.length > 4096) return json({ error: "INVALID_PUSH_TOKEN" }, 400);
+  await env.DB.prepare(
+    "INSERT INTO push_devices (token, user_id, platform, device_label) VALUES (?, ?, ?, ?) " +
+    "ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, " +
+    "device_label = excluded.device_label, last_seen_at = CURRENT_TIMESTAMP"
+  ).bind(token, identity.userId, platform, label).run();
+  return json({ ok: true, pushConfigured: Boolean(env.FCM_SERVICE_ACCOUNT && env.FCM_PROJECT_ID) });
+}
+
+async function handleRemovePushDevice(request, env, token) {
+  const identity = await requireIdentity(request, env);
+  await env.DB.prepare("DELETE FROM push_devices WHERE token = ? AND user_id = ?")
+    .bind(decodeURIComponent(token || ""), identity.userId).run();
+  return json({ ok: true });
 }
 
 async function handleTyping(request, env, conversationId) {
@@ -1770,6 +1875,9 @@ async function handleMessagingRoute(request, env, url) {
   if (attachmentMatch && request.method === "GET") {
     return handleGetAttachments(request, env, decodeURIComponent(attachmentMatch[1]), decodeURIComponent(attachmentMatch[2]));
   }
+  if (path === "/v1/push/devices" && request.method === "POST") return handleRegisterPushDevice(request, env);
+  let pushMatch = path.match(/^\/v1\/push\/devices\/([^/]+)$/);
+  if (pushMatch && request.method === "DELETE") return handleRemovePushDevice(request, env, pushMatch[1]);
   let typingMatch = path.match(/^\/v1\/conversations\/([^/]+)\/typing$/);
   if (typingMatch && request.method === "POST") return handleTyping(request, env, decodeURIComponent(typingMatch[1]));
   let deleteMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)$/);
