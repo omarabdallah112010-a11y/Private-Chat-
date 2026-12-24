@@ -911,15 +911,17 @@ async function handleListMessages(request, env, conversationId) {
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
       "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
+      "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, id DESC LIMIT ?"
-    ).bind(conversationId, before, limit).all();
+    ).bind(conversationId, before, identity.userId, limit).all();
   } else {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
       "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
+      "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, id DESC LIMIT ?"
-    ).bind(conversationId, limit).all();
+    ).bind(conversationId, identity.userId, limit).all();
   }
   const messages = (result.results || []).reverse();
   if (messages.length) {
@@ -939,6 +941,34 @@ async function handleListMessages(request, env, conversationId) {
     "UPDATE conversation_members SET last_read_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ?"
   ).bind(conversationId, identity.userId).run();
   return json({ ok: true, messages });
+}
+
+async function handleDeleteMessage(request, env, conversationId, messageId, url) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!messageId || messageId.length > 80) return json({ error: "INVALID_MESSAGE_ID" }, 400);
+  const scope = (url.searchParams.get("scope") || "").trim();
+  if (!["me", "all"].includes(scope)) return json({ error: "INVALID_DELETE_SCOPE" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const message = await env.DB.prepare(
+    "SELECT id, sender_id FROM encrypted_messages WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL"
+  ).bind(messageId, conversationId).first();
+  if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  if (scope === "me") {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO message_deletions (message_id, user_id) VALUES (?, ?)"
+    ).bind(messageId, identity.userId).run();
+    return json({ ok: true, scope: "me" });
+  }
+  // Delete for everyone is the sender's call only. The row and the admin copy
+  // stay; users simply stop seeing it.
+  if (message.sender_id !== identity.userId) return json({ error: "NOT_MESSAGE_SENDER" }, 403);
+  await env.DB.prepare(
+    "UPDATE encrypted_messages SET deleted_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL"
+  ).bind(messageId).run();
+  await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
+  await writeSecurityEvent(env, identity.userId, "message_deleted_for_everyone");
+  return json({ ok: true, scope: "all" });
 }
 
 async function handleMessageReaction(request, env, conversationId, messageId, remove = false) {
@@ -1438,13 +1468,13 @@ async function handleAdminConversations(request, env) {
   const offset = Number.isFinite(offsetValue) ? Math.max(0, Math.min(1000000, offsetValue)) : 0;
   const result = await env.DB.prepare(
     "SELECT c.id, c.conversation_type AS type, c.title, c.created_at AS createdAt, c.updated_at AS updatedAt, " +
-    "(SELECT COUNT(*) FROM encrypted_messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL) AS messageCount, " +
+    "(SELECT COUNT(*) FROM encrypted_messages m WHERE m.conversation_id = c.id AND m.admin_ciphertext IS NOT NULL) AS messageCount, " +
     "(SELECT GROUP_CONCAT(u.username, '، ') FROM conversation_members cm JOIN users u ON u.id = cm.user_id " +
     "WHERE cm.conversation_id = c.id AND cm.left_at IS NULL) AS participants, " +
     "(SELECT GROUP_CONCAT(u.private_id, ',') FROM conversation_members cm JOIN users u ON u.id = cm.user_id " +
     "WHERE cm.conversation_id = c.id AND cm.left_at IS NULL) AS participantPrivateIds " +
     "FROM conversations c WHERE EXISTS (" +
-    "SELECT 1 FROM encrypted_messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) " +
+    "SELECT 1 FROM encrypted_messages m WHERE m.conversation_id = c.id) " +
     "ORDER BY COALESCE(c.updated_at, c.created_at) DESC LIMIT 101 OFFSET ?"
   ).bind(offset).all();
   const rows = result.results || [];
@@ -1465,17 +1495,17 @@ async function handleAdminConversationMessages(request, env, conversationId) {
   let result;
   const select = "SELECT m.id, m.sender_id AS senderId, u.username AS senderUsername, u.private_id AS senderPrivateId, " +
     "m.admin_ciphertext AS adminCiphertext, m.admin_nonce AS adminNonce, m.admin_salt AS adminSalt, " +
-    "m.admin_ephemeral_public_key AS adminEphemeralPublicKey, m.created_at AS createdAt " +
+    "m.admin_ephemeral_public_key AS adminEphemeralPublicKey, m.created_at AS createdAt, m.deleted_at AS deletedAt " +
     "FROM encrypted_messages m JOIN users u ON u.id = m.sender_id ";
   if (beforeCreatedAt && beforeId) {
     result = await env.DB.prepare(
-      select + "WHERE m.conversation_id = ? AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL " +
+      select + "WHERE m.conversation_id = ? AND m.admin_ciphertext IS NOT NULL " +
       "AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?)) " +
       "ORDER BY m.created_at DESC, m.id DESC LIMIT 100"
     ).bind(conversationId, beforeCreatedAt, beforeCreatedAt, beforeId).all();
   } else {
     result = await env.DB.prepare(
-      select + "WHERE m.conversation_id = ? AND m.deleted_at IS NULL AND m.admin_ciphertext IS NOT NULL " +
+      select + "WHERE m.conversation_id = ? AND m.admin_ciphertext IS NOT NULL " +
       "ORDER BY m.created_at DESC, m.id DESC LIMIT 100"
     ).bind(conversationId).all();
   }
@@ -1614,6 +1644,10 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
   if (request.method === "GET" && path === "/v1/blocks") return handleListBlocks(request, env);
   if (request.method === "POST" && path === "/v1/reports/messages") return handleReportMessage(request, env);
+  let deleteMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)$/);
+  if (deleteMatch && request.method === "DELETE") {
+    return handleDeleteMessage(request, env, decodeURIComponent(deleteMatch[1]), decodeURIComponent(deleteMatch[2]), url);
+  }
   let reactionMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/reaction$/);
   if (reactionMatch && request.method === "POST") {
     return handleMessageReaction(request, env, decodeURIComponent(reactionMatch[1]), decodeURIComponent(reactionMatch[2]), false);

@@ -2091,3 +2091,16 @@ body[data-theme="dark"] .reaction-chip.mine { background: rgba(47, 208, 196, .18
   border-color: var(--pc-accent);
   box-shadow: 0 0 0 1px var(--pc-accent);
 }
+
+/* --- delete ------------------------------------------------------------- */
+.message-action.danger { color: #b3261e; border-color: rgba(179, 38, 30, .22); }
+.message-action.danger .message-action-icon { background: rgba(179, 38, 30, .1); color: #b3261e; }
+.message-action.danger:hover { background: rgba(179, 38, 30, .07); border-color: rgba(179, 38, 30, .35); }
+
+.primary-button.danger-button {
+  background: linear-gradient(140deg, #e0574c, #b3261e 65%);
+  box-shadow: 0 12px 26px -14px rgba(179, 38, 30, .9);
+}
+
+body[data-theme="dark"] .message-action.danger { color: #ff9b90; border-color: rgba(255, 155, 144, .28); }
+body[data-theme="dark"] .message-action.danger .message-action-icon { background: rgba(255, 155, 144, .12); color: #ff9b90; }

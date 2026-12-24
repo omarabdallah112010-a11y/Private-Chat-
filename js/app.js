@@ -150,6 +150,9 @@
         INVALID_PRIVATE_ID: "معرّف Private ID غير صحيح.",
         PRIVATE_ID_POOL_EXHAUSTED: "تعذر تجهيز معرّف جديد للحساب. تواصل مع الإدارة.",
         PRIVATE_ID_REGISTRY_MISSING: "خدمة المعرّفات تحتاج تحديثًا على الخادم قبل إنشاء حسابات جديدة.",
+        MESSAGE_NOT_FOUND: "الرسالة غير موجودة أو تم حذفها.",
+        NOT_MESSAGE_SENDER: "الحذف للجميع متاح لصاحب الرسالة فقط.",
+        INVALID_DELETE_SCOPE: "نوع الحذف غير صحيح.",
         CANNOT_MESSAGE_SELF: "لا يمكنك بدء محادثة مع حسابك.",
         CANNOT_BLOCK_SELF: "لا يمكنك حظر حسابك.",
         ADMIN_CANNOT_BE_BLOCKED: "لا يمكن حظر حساب الإدارة.",
@@ -739,6 +742,18 @@
     return row;
   }
 
+  async function deleteMessage(messageId, scope) {
+    if (!state.active) return;
+    const path = "/v1/conversations/" + encodeURIComponent(state.active.id) +
+      "/messages/" + encodeURIComponent(messageId) + "?scope=" + scope;
+    await api(path, { method: "DELETE" });
+    state.pendingMessage = null;
+    state.lastMessagesSignature = null;
+    await renderMessages();
+    await refreshConversations();
+    status(scope === "all" ? "تم حذف الرسالة للجميع." : "تم حذف الرسالة من عندك.");
+  }
+
   async function reactToMessage(messageId, emoji) {
     if (!state.active) return;
     const base = "/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages/" + encodeURIComponent(messageId) + "/reaction";
@@ -777,6 +792,8 @@
     const mine = (message.decodedReactions || []).find((reaction) => reaction.userId === state.user.id);
     const unreact = $("#message-action-unreact");
     if (unreact) unreact.hidden = !mine;
+    const deleteAll = $("#message-action-delete-all");
+    if (deleteAll) deleteAll.hidden = message.senderId !== state.user.id;
     for (const choice of document.querySelectorAll(".reaction-choice")) {
       choice.classList.toggle("active", Boolean(mine) && choice.dataset.emoji === mine.emoji);
     }
@@ -1880,6 +1897,24 @@
     });
     $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
     $("#message-action-reply").addEventListener("click", startReply);
+    $("#message-action-delete-me").addEventListener("click", () => {
+      const pending = state.pendingMessage;
+      if (!pending) return;
+      closeDialog("#message-actions-dialog");
+      deleteMessage(pending.message.id, "me").catch((error) => status(error.message, true));
+    });
+    $("#message-action-delete-all").addEventListener("click", () => {
+      if (!state.pendingMessage) return;
+      closeDialog("#message-actions-dialog");
+      openDialog("#delete-confirm-dialog");
+    });
+    $("#cancel-delete").addEventListener("click", () => closeDialog("#delete-confirm-dialog"));
+    $("#confirm-delete").addEventListener("click", () => {
+      const pending = state.pendingMessage;
+      closeDialog("#delete-confirm-dialog");
+      if (!pending) return;
+      deleteMessage(pending.message.id, "all").catch((error) => status(error.message, true));
+    });
     for (const choice of document.querySelectorAll(".reaction-choice")) {
       choice.addEventListener("click", () => {
         const pending = state.pendingMessage;

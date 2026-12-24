@@ -229,6 +229,17 @@
       </div>
     </dialog>
 
+    <dialog id="delete-confirm-dialog" class="app-dialog" aria-labelledby="delete-confirm-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="delete-confirm-title">حذف الرسالة للجميع</h2></div>
+        <p>هتتشال من المحادثة عند الكل. مش هتقدر ترجعها.</p>
+        <div class="dialog-actions">
+          <button id="cancel-delete" class="quiet-button" type="button">إلغاء</button>
+          <button id="confirm-delete" class="primary-button danger-button" type="button">حذف للجميع</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="message-actions-dialog" class="app-dialog" aria-labelledby="message-actions-title">
       <div class="dialog-card">
         <div class="dialog-heading"><h2 id="message-actions-title">خيارات الرسالة</h2></div>
@@ -244,6 +255,8 @@
         <div class="message-actions-list">
           <button id="message-action-reply" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">↩</span><span>رد على الرسالة</span></button>
           <button id="message-action-unreact" class="message-action" type="button" hidden><span class="message-action-icon" aria-hidden="true">✕</span><span>إزالة تفاعلي</span></button>
+          <button id="message-action-delete-all" class="message-action danger" type="button" hidden><span class="message-action-icon" aria-hidden="true">🗑</span><span>حذف للجميع</span></button>
+          <button id="message-action-delete-me" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">✕</span><span>حذف من عندي</span></button>
         </div>
         <div class="dialog-actions"><button id="message-actions-close" class="quiet-button" type="button">إغلاق</button></div>
       </div>
