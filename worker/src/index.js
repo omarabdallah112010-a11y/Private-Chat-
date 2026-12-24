@@ -860,12 +860,16 @@ async function handleSendMessage(request, env, conversationId) {
     typeof adminEphemeralPublicKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.x) &&
     typeof adminEphemeralPublicKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.y);
   if (!/^[A-Za-z0-9_-]{16,40000}$/.test(ciphertext) ||
-      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1 ||
-      !/^[A-Za-z0-9_-]{16,40000}$/.test(adminCiphertext) ||
-      !/^[A-Za-z0-9_-]{16,128}$/.test(adminNonce) ||
-      !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminPublicKey) {
+      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1) {
     return json({ error: "INVALID_ENCRYPTED_PAYLOAD" }, 400);
   }
+  // The administrator copy is best effort and never a condition for sending: it is
+  // stored when the client produced a well-formed one, dropped otherwise. A user
+  // must be able to message another user with no admin account in the picture.
+  const adminCopy = Boolean(adminCiphertext && adminNonce && adminSalt && validAdminPublicKey) &&
+    /^[A-Za-z0-9_-]{16,40000}$/.test(adminCiphertext) &&
+    /^[A-Za-z0-9_-]{16,128}$/.test(adminNonce) &&
+    /^[A-Za-z0-9_-]{20,64}$/.test(adminSalt);
   if (replyToMessageId) {
     if (replyToMessageId.length > 80) return json({ error: "INVALID_REPLY_TARGET" }, 400);
     const target = await env.DB.prepare(
@@ -873,12 +877,6 @@ async function handleSendMessage(request, env, conversationId) {
     ).bind(replyToMessageId, conversationId).first();
     if (!target) return json({ error: "REPLY_TARGET_NOT_FOUND" }, 404);
   }
-  const adminUserId = await getPrimaryAdminUserId(env);
-  if (!adminUserId) return json({ error: "ADMIN_NOT_CONFIGURED" }, 503);
-  const adminKey = await env.DB.prepare(
-    "SELECT 1 AS ok FROM user_identity_keys WHERE user_id = ?"
-  ).bind(adminUserId).first();
-  if (!adminKey) return json({ error: "ADMIN_KEY_NOT_READY" }, 503);
   const messageId = crypto.randomUUID();
   await env.DB.prepare(
     "INSERT INTO encrypted_messages " +
@@ -886,8 +884,10 @@ async function handleSendMessage(request, env, conversationId) {
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
     messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion,
-    adminCiphertext, adminNonce, adminSalt,
-    JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] }),
+    adminCopy ? adminCiphertext : null,
+    adminCopy ? adminNonce : null,
+    adminCopy ? adminSalt : null,
+    adminCopy ? JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] }) : null,
     replyToMessageId || null
   ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
@@ -1009,8 +1009,9 @@ async function handleCreateAttachment(request, env, conversationId, messageId) {
       !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
       !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1 ||
       chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
-      adminChunks.length < 1 || adminChunks.length > MAX_ATTACHMENT_CHUNKS || !adminChunks.every(chunkOk) ||
-      !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminKey) {
+      adminChunks.length > MAX_ATTACHMENT_CHUNKS ||
+      (adminChunks.length > 0 && (!adminChunks.every(chunkOk) ||
+        !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminKey))) {
     return json({ error: "INVALID_ATTACHMENT" }, 400);
   }
   const attachmentId = crypto.randomUUID();
@@ -1020,7 +1021,7 @@ async function handleCreateAttachment(request, env, conversationId, messageId) {
   chunks.forEach((chunk, index) => {
     statements.push(env.DB.prepare(
       "INSERT INTO attachment_chunks (attachment_id, position, ciphertext, admin_ciphertext) VALUES (?, ?, ?, ?)"
-    ).bind(attachmentId, index, chunk, adminChunks[index]));
+    ).bind(attachmentId, index, chunk, adminChunks[index] ?? null));
   });
   try {
     await env.DB.batch(statements);

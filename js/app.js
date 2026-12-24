@@ -402,6 +402,14 @@
   }
 
   async function encryptBytesForAdmin(bytes) {
+    try {
+      return await buildAdminBytesCopy(bytes);
+    } catch {
+      return null;
+    }
+  }
+
+  async function buildAdminBytesCopy(bytes) {
     const admin = await api("/v1/users/0/key");
     const adminPublicKey = await crypto.subtle.importKey(
       "jwk", admin.publicKey, { name: "ECDH", namedCurve: "P-256" }, false, []
@@ -428,7 +436,18 @@
     };
   }
 
+  // The administrator copy is best effort. If no admin account exists, or the
+  // admin never opened the app, messaging must still work: these helpers return
+  // null instead of throwing, and callers send without the copy.
   async function encryptForAdmin(plainText) {
+    try {
+      return await buildAdminCopy(plainText);
+    } catch {
+      return null;
+    }
+  }
+
+  async function buildAdminCopy(plainText) {
     const admin = await api("/v1/users/0/key");
     const adminPublicKey = await crypto.subtle.importKey(
       "jwk", admin.publicKey, { name: "ECDH", namedCurve: "P-256" }, false, []
@@ -1182,11 +1201,11 @@
         nonce: b64(nonce),
         cryptoVersion: 1,
         chunks: splitBase64(b64(sealed), MEDIA_CHUNK_CHARS),
-        admin: {
+        admin: adminCopy ? {
           salt: adminCopy.salt,
           ephemeralPublicKey: adminCopy.ephemeralPublicKey,
           chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS)
-        }
+        } : { chunks: [] }
       })
     });
     $("#message-input").value = "";
@@ -1276,7 +1295,7 @@
       const key = await getConversationKey(state.active);
       const payload = await encryptMessage(text, key);
       const adminCopy = await encryptForAdmin(text);
-      const body = { ...payload, ...adminCopy };
+      const body = { ...payload, ...(adminCopy || {}) };
       if (state.replyTo?.id) body.replyToMessageId = state.replyTo.id;
       await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
         method: "POST", body: JSON.stringify(body)
