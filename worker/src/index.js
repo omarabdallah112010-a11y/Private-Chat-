@@ -1061,6 +1061,142 @@ async function handleGetAttachments(request, env, conversationId, messageId) {
   return json({ ok: true, attachments: [...byId.values()] });
 }
 
+// --- voice calls ---------------------------------------------------------
+// Signaling only. The audio path is peer to peer (DTLS-SRTP); the server keeps a
+// mailbox of offer, answer and ICE candidates and nothing else.
+const CALL_RING_SECONDS = 45;
+
+async function loadCall(env, callId, userId) {
+  const call = await env.DB.prepare(
+    "SELECT id, conversation_id AS conversationId, caller_id AS callerId, callee_id AS calleeId, " +
+    "status, created_at AS createdAt, answered_at AS answeredAt, ended_at AS endedAt " +
+    "FROM calls WHERE id = ?"
+  ).bind(callId).first();
+  if (!call) return null;
+  if (call.callerId !== userId && call.calleeId !== userId) return null;
+  return call;
+}
+
+async function expireStaleCalls(env, userId) {
+  await env.DB.prepare(
+    "UPDATE calls SET status = 'missed', ended_at = CURRENT_TIMESTAMP " +
+    "WHERE callee_id = ? AND status = 'ringing' AND created_at < datetime('now', ?)"
+  ).bind(userId, "-" + CALL_RING_SECONDS + " seconds").run();
+}
+
+async function handleStartCall(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const conversationId = typeof body.conversationId === "string" ? body.conversationId.trim() : "";
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  const conversation = await env.DB.prepare(
+    "SELECT id, conversation_type AS type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (conversation.type !== "direct") return json({ error: "CALLS_DIRECT_ONLY" }, 400);
+  const member = await env.DB.prepare(
+    "SELECT 1 AS ok FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+  ).bind(conversationId, identity.userId).first();
+  if (!member) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const peer = await env.DB.prepare(
+    "SELECT user_id AS userId FROM conversation_members WHERE conversation_id = ? AND user_id <> ? AND left_at IS NULL LIMIT 1"
+  ).bind(conversationId, identity.userId).first();
+  if (!peer) return json({ error: "CALL_PEER_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) {
+    return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  }
+  // Reuse a call that is still ringing instead of stacking duplicates.
+  const existing = await env.DB.prepare(
+    "SELECT id FROM calls WHERE conversation_id = ? AND status = 'ringing' " +
+    "AND created_at >= datetime('now', ?) ORDER BY created_at DESC LIMIT 1"
+  ).bind(conversationId, "-" + CALL_RING_SECONDS + " seconds").first();
+  if (existing) return json({ ok: true, callId: existing.id, existing: true }, 200);
+  const callId = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO calls (id, conversation_id, caller_id, callee_id) VALUES (?, ?, ?, ?)"
+  ).bind(callId, conversationId, identity.userId, peer.userId).run();
+  await notifyUsers(env, [peer.userId], {
+    title: "مكالمة صوتية من " + (identity.username || "Private Chat"),
+    body: "افتح التطبيق للرد",
+    data: { callId, conversationId }
+  }).catch(() => null);
+  return json({ ok: true, callId, existing: false, calleeId: peer.userId }, 201);
+}
+
+async function handleIncomingCall(request, env) {
+  const identity = await requireIdentity(request, env);
+  await expireStaleCalls(env, identity.userId);
+  const call = await env.DB.prepare(
+    "SELECT c.id, c.conversation_id AS conversationId, c.caller_id AS callerId, c.created_at AS createdAt, " +
+    "u.username AS callerName, u.private_id AS callerPrivateId " +
+    "FROM calls c JOIN users u ON u.id = c.caller_id " +
+    "WHERE c.callee_id = ? AND c.status = 'ringing' ORDER BY c.created_at DESC LIMIT 1"
+  ).bind(identity.userId).first();
+  return json({ ok: true, call: call || null });
+}
+
+async function handleGetCall(request, env, callId, url) {
+  const identity = await requireIdentity(request, env);
+  const call = await loadCall(env, callId, identity.userId);
+  if (!call) return json({ error: "CALL_NOT_FOUND" }, 404);
+  const after = Math.max(0, Number.parseInt(url.searchParams.get("after") || "0", 10) || 0);
+  const rows = await env.DB.prepare(
+    "SELECT seq, from_user AS fromUser, kind, payload FROM call_signals " +
+    "WHERE call_id = ? AND seq > ? ORDER BY seq LIMIT 100"
+  ).bind(callId, after).all();
+  return json({ ok: true, call, signals: rows.results || [] });
+}
+
+async function handlePostSignal(request, env, callId) {
+  const identity = await requireIdentity(request, env);
+  const call = await loadCall(env, callId, identity.userId);
+  if (!call) return json({ error: "CALL_NOT_FOUND" }, 404);
+  if (!["ringing", "accepted"].includes(call.status)) return json({ error: "CALL_NOT_ACTIVE" }, 409);
+  let body;
+  try { body = await readJsonBody(request, 40000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const kind = typeof body.kind === "string" ? body.kind : "";
+  const payload = typeof body.payload === "string" ? body.payload : "";
+  if (!["offer", "answer", "ice"].includes(kind)) return json({ error: "INVALID_SIGNAL" }, 400);
+  if (payload.length < 2 || payload.length > 20000) return json({ error: "INVALID_SIGNAL" }, 400);
+  const next = await env.DB.prepare(
+    "SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM call_signals WHERE call_id = ?"
+  ).bind(callId).first();
+  const seq = Number(next?.seq || 1);
+  await env.DB.prepare(
+    "INSERT INTO call_signals (call_id, seq, from_user, kind, payload) VALUES (?, ?, ?, ?, ?)"
+  ).bind(callId, seq, identity.userId, kind, payload).run();
+  return json({ ok: true, seq }, 201);
+}
+
+async function handleCallStatus(request, env, callId, action) {
+  const identity = await requireIdentity(request, env);
+  const call = await loadCall(env, callId, identity.userId);
+  if (!call) return json({ error: "CALL_NOT_FOUND" }, 404);
+  if (action === "answer") {
+    if (call.calleeId !== identity.userId) return json({ error: "CALL_NOT_CALLEE" }, 403);
+    if (call.status !== "ringing") return json({ error: "CALL_NOT_RINGING" }, 409);
+    await env.DB.prepare(
+      "UPDATE calls SET status = 'accepted', answered_at = CURRENT_TIMESTAMP WHERE id = ?"
+    ).bind(callId).run();
+    return json({ ok: true, status: "accepted" });
+  }
+  if (action === "decline") {
+    if (call.calleeId !== identity.userId) return json({ error: "CALL_NOT_CALLEE" }, 403);
+    await env.DB.prepare(
+      "UPDATE calls SET status = 'declined', ended_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'ringing'"
+    ).bind(callId).run();
+    return json({ ok: true, status: "declined" });
+  }
+  const status = call.status === "ringing" ? "missed" : "ended";
+  await env.DB.prepare(
+    "UPDATE calls SET status = ?, ended_at = CURRENT_TIMESTAMP WHERE id = ? AND ended_at IS NULL"
+  ).bind(status, callId).run();
+  return json({ ok: true, status });
+}
+
 // --- push notifications --------------------------------------------------
 // The server never holds message plaintext, so a notification can say who wrote
 // and nothing about what. That is the price of end-to-end encryption, and it is
@@ -1875,6 +2011,16 @@ async function handleMessagingRoute(request, env, url) {
   }
   if (attachmentMatch && request.method === "GET") {
     return handleGetAttachments(request, env, decodeURIComponent(attachmentMatch[1]), decodeURIComponent(attachmentMatch[2]));
+  }
+  if (path === "/v1/calls" && request.method === "POST") return handleStartCall(request, env);
+  if (path === "/v1/calls/incoming" && request.method === "GET") return handleIncomingCall(request, env);
+  let callMatch = path.match(/^\/v1\/calls\/([^/]+)$/);
+  if (callMatch && request.method === "GET") return handleGetCall(request, env, decodeURIComponent(callMatch[1]), url);
+  let signalMatch = path.match(/^\/v1\/calls\/([^/]+)\/signals$/);
+  if (signalMatch && request.method === "POST") return handlePostSignal(request, env, decodeURIComponent(signalMatch[1]));
+  let statusMatch = path.match(/^\/v1\/calls\/([^/]+)\/(answer|decline|end)$/);
+  if (statusMatch && request.method === "POST") {
+    return handleCallStatus(request, env, decodeURIComponent(statusMatch[1]), statusMatch[2]);
   }
   if (path === "/v1/push/devices" && request.method === "POST") return handleRegisterPushDevice(request, env);
   let pushMatch = path.match(/^\/v1\/push\/devices\/([^/]+)$/);
