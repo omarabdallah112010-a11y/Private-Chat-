@@ -2866,3 +2866,11 @@ body[data-theme="dark"] .group-member-remove {
 .forward-row small { font-size: 11.5px; color: var(--pc-muted); }
 
 .send-form.editing .reply-preview-label { color: var(--pc-brand-700); }
+
+/* Admin archive: the versions an edited message replaced */
+.admin-edit-history-wrap { margin-top: 6px; }
+.admin-edit-history-toggle { font-size: 12px; padding: 4px 10px; }
+.admin-edit-history { margin-top: 6px; padding-inline-start: 10px; border-inline-start: 2px solid var(--border, #dfe6e9); }
+.admin-edit-version { padding: 6px 0; }
+.admin-edit-version small { display: block; color: var(--muted, #6b7a86); font-size: 11px; }
+.admin-edit-version p { margin: 2px 0 0; white-space: pre-wrap; }

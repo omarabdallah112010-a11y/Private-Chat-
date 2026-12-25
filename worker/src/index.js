@@ -799,7 +799,11 @@ async function handleCreateGroup(request, env) {
       "VALUES " + envelopeValues
     ).bind(...envelopeParams));
   }
-  // The group, memberships, and all member key envelopes commit together.
+  groupStatements.push(env.DB.prepare(
+    "INSERT OR IGNORE INTO conversation_key_versions (conversation_id, key_version, created_by, reason) " +
+    "VALUES (?, 1, ?, 'initial')"
+  ).bind(conversationId, identity.userId));
+  // The group, memberships, all member key envelopes and the version row commit together.
   await env.DB.batch(groupStatements);
   const count = await env.DB.prepare(
     "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
@@ -892,6 +896,7 @@ async function handleAddGroupMembers(request, env, conversationId) {
   ).bind(conversationId).all()).results?.map(row => row.userId) || []);
   const fresh = (found.results || []).filter(member => !currentIds.has(member.id));
   if (Number(total?.total || 0) + fresh.length > MAX_GROUP_MEMBERS) return json({ error: "GROUP_FULL" }, 409);
+  const currentGroupVersion = await maxGroupKeyVersion(env, conversationId);
   if (!fresh.length) return json({ error: "ALREADY_A_MEMBER" }, 409);
   const statements = [];
   for (const member of fresh) {
@@ -900,10 +905,12 @@ async function handleAddGroupMembers(request, env, conversationId) {
       "VALUES (?, ?, 'member', CURRENT_TIMESTAMP, NULL) " +
       "ON CONFLICT(conversation_id, user_id) DO UPDATE SET left_at = NULL, joined_at = CURRENT_TIMESTAMP, member_role = 'member'"
     ).bind(conversationId, member.id));
+    // A member added later gets the version the group is on now: they can read
+    // from here on, not the history from before they joined.
     statements.push(env.DB.prepare(
       "INSERT OR REPLACE INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
-      "VALUES (?, ?, ?, ?, 1)"
-    ).bind(conversationId, member.id, identity.userId, byPrivateId.get(member.privateId)));
+      "VALUES (?, ?, ?, ?, ?)"
+    ).bind(conversationId, member.id, identity.userId, byPrivateId.get(member.privateId), currentGroupVersion));
   }
   await env.DB.batch(statements);
   await writeSecurityEvent(env, identity.userId, "group_members_added");
@@ -937,7 +944,11 @@ async function handleRemoveGroupMember(request, env, conversationId, privateId) 
     // A removed member must not be able to fetch the group key again.
     env.DB.prepare(
       "DELETE FROM conversation_key_envelopes WHERE conversation_id = ? AND recipient_id = ?"
-    ).bind(conversationId, target.id)
+    ).bind(conversationId, target.id),
+    // They still hold the key on their device until the group rotates.
+    env.DB.prepare(
+      "UPDATE conversations SET key_rotation_pending = 1 WHERE id = ?"
+    ).bind(conversationId)
   ]);
   await writeSecurityEvent(env, identity.userId, "group_member_removed");
   return json({ ok: true, conversationId, removed: privateId });
@@ -967,7 +978,10 @@ async function handleLeaveGroup(request, env, conversationId) {
     ).bind(conversationId, identity.userId),
     env.DB.prepare(
       "DELETE FROM conversation_key_envelopes WHERE conversation_id = ? AND recipient_id = ?"
-    ).bind(conversationId, identity.userId)
+    ).bind(conversationId, identity.userId),
+    env.DB.prepare(
+      "UPDATE conversations SET key_rotation_pending = 1 WHERE id = ?"
+    ).bind(conversationId)
   ];
   if (successor) {
     statements.push(env.DB.prepare(
@@ -1091,6 +1105,21 @@ async function handleSendMessage(request, env, conversationId) {
     /^[A-Za-z0-9_-]{16,40000}$/.test(adminCiphertext) &&
     /^[A-Za-z0-9_-]{16,128}$/.test(adminNonce) &&
     /^[A-Za-z0-9_-]{20,64}$/.test(adminSalt);
+  const requestedKeyVersion = body.keyVersion === undefined || body.keyVersion === null
+    ? null : Number(body.keyVersion);
+  if (requestedKeyVersion !== null &&
+      (!Number.isInteger(requestedKeyVersion) || requestedKeyVersion < 1 || requestedKeyVersion > MAX_GROUP_KEY_VERSION)) {
+    return json({ error: "INVALID_KEY_VERSION" }, 400);
+  }
+  // A message goes out on the active version of the group key. A client still on
+  // an older version is told which one to use instead of writing an unreadable
+  // message, and an older client that sends no version at all gets the active one.
+  const currentKeyVersion = await maxGroupKeyVersion(env, conversationId);
+  const activeKeyVersion = await activeGroupKeyVersion(env, conversationId);
+  const sendKeyVersion = activeKeyVersion || currentKeyVersion;
+  if (requestedKeyVersion !== null && requestedKeyVersion !== sendKeyVersion) {
+    return json({ error: "KEY_VERSION_MISMATCH", keyVersion: sendKeyVersion }, 409);
+  }
   if (replyToMessageId) {
     if (replyToMessageId.length > 80) return json({ error: "INVALID_REPLY_TARGET" }, 400);
     const target = await env.DB.prepare(
@@ -1106,8 +1135,8 @@ async function handleSendMessage(request, env, conversationId) {
   const createdAt = new Date().toISOString().replace("T", " ").replace("Z", "");
   await env.DB.prepare(
     "INSERT INTO encrypted_messages " +
-    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id, created_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id, key_version, created_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
     messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion,
     adminCopy ? adminCiphertext : null,
@@ -1115,6 +1144,7 @@ async function handleSendMessage(request, env, conversationId) {
     adminCopy ? adminSalt : null,
     adminCopy ? JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] }) : null,
     replyToMessageId || null,
+    sendKeyVersion,
     createdAt
   ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
@@ -1151,7 +1181,8 @@ async function handleListMessages(request, env, conversationId) {
     // page could skip a message that shares its timestamp with the last one returned.
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, status_id AS statusId, edited_at AS editedAt, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, key_version AS keyVersion, " +
+    "edited_at AS editedAt, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "AND (created_at < ? OR (created_at = ? AND rowid < (SELECT rowid FROM encrypted_messages WHERE id = ? AND conversation_id = ?))) " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
@@ -1160,7 +1191,8 @@ async function handleListMessages(request, env, conversationId) {
   } else if (before && before.length <= 40) {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, status_id AS statusId, edited_at AS editedAt, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, key_version AS keyVersion, " +
+    "edited_at AS editedAt, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, rowid DESC LIMIT ?"
@@ -1168,7 +1200,8 @@ async function handleListMessages(request, env, conversationId) {
   } else {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, status_id AS statusId, edited_at AS editedAt, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, key_version AS keyVersion, " +
+    "edited_at AS editedAt, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, rowid DESC LIMIT ?"
@@ -2010,10 +2043,12 @@ async function handleReplyToStatus(request, env, statusId) {
   const conversationId = await ensureDirectConversation(env, identity, status.userId);
   const messageId = crypto.randomUUID();
   const createdAt = new Date().toISOString().replace("T", " ").replace("Z", "");
+  const replyKeyVersion = (await activeGroupKeyVersion(env, conversationId)) ||
+    (await maxGroupKeyVersion(env, conversationId));
   await env.DB.prepare(
     "INSERT INTO encrypted_messages " +
-    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id, status_id, created_at) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)"
+    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id, status_id, key_version, created_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)"
   ).bind(
     messageId, conversationId, identity.userId, payload.ciphertext, payload.nonce, payload.cryptoVersion,
     payload.adminCopy ? payload.adminCiphertext : null,
@@ -2021,6 +2056,7 @@ async function handleReplyToStatus(request, env, statusId) {
     payload.adminCopy ? payload.adminSalt : null,
     payload.adminCopy ? payload.adminEphemeralPublicKey : null,
     statusId,
+    replyKeyVersion,
     createdAt
   ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
@@ -2075,6 +2111,8 @@ function parseEncryptedPayload(body) {
   const adminNonce = typeof body.adminNonce === "string" ? body.adminNonce : "";
   const adminSalt = typeof body.adminSalt === "string" ? body.adminSalt : "";
   const adminEphemeralPublicKey = body.adminEphemeralPublicKey;
+  const requestedKeyVersion = body.keyVersion === undefined || body.keyVersion === null
+    ? null : Number(body.keyVersion);
   const validAdminPublicKey = adminEphemeralPublicKey &&
     adminEphemeralPublicKey.kty === "EC" && adminEphemeralPublicKey.crv === "P-256" &&
     typeof adminEphemeralPublicKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.x) &&
@@ -2087,7 +2125,12 @@ function parseEncryptedPayload(body) {
     /^[A-Za-z0-9_-]{16,40000}$/.test(adminCiphertext) &&
     /^[A-Za-z0-9_-]{16,128}$/.test(adminNonce) &&
     /^[A-Za-z0-9_-]{20,64}$/.test(adminSalt);
+  if (requestedKeyVersion !== null &&
+      (!Number.isInteger(requestedKeyVersion) || requestedKeyVersion < 1 || requestedKeyVersion > 1000)) {
+    return { error: "INVALID_KEY_VERSION" };
+  }
   return {
+    keyVersion: requestedKeyVersion,
     ciphertext, nonce, cryptoVersion, adminCopy,
     adminCiphertext, adminNonce, adminSalt,
     adminEphemeralPublicKey: adminCopy
@@ -2565,6 +2608,138 @@ async function handleGetIdentityKey(request, env, privateId) {
   return json({ ok: true, ...key });
 }
 
+// The group key carries a version. Every message records the version it was
+// encrypted with, so a member removed from a group cannot read anything sent
+// after the key was rotated, while everything sent before stays readable.
+const MAX_GROUP_KEY_VERSION = 1000;
+
+async function maxGroupKeyVersion(env, conversationId) {
+  const row = await env.DB.prepare(
+    "SELECT MAX(key_version) AS version FROM conversation_key_versions WHERE conversation_id = ?"
+  ).bind(conversationId).first();
+  const version = Number(row?.version || 0);
+  return version >= 1 ? version : 1;
+}
+
+// A version is active once its envelopes cover every current member. Until then
+// the group keeps sending on the previous version, so a rotation that fails
+// halfway leaves everyone able to read rather than splitting the group.
+async function activeGroupKeyVersion(env, conversationId) {
+  const members = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
+  ).bind(conversationId).first();
+  const total = Number(members?.total || 0);
+  if (!total) return null;
+  const rows = await env.DB.prepare(
+    "SELECT key_version AS version, COUNT(DISTINCT recipient_id) AS covered " +
+    "FROM conversation_key_envelopes WHERE conversation_id = ? GROUP BY key_version ORDER BY key_version DESC"
+  ).bind(conversationId).all();
+  for (const row of rows.results || []) {
+    if (Number(row.covered) >= total) return Number(row.version);
+  }
+  return null;
+}
+
+// True when a member left or was removed after the last rotation: the group is
+// still readable by someone who should not be reading it, and the owner has to
+// be told so they can rotate.
+async function groupRotationPending(env, conversationId) {
+  const conversation = await env.DB.prepare(
+    "SELECT conversation_type AS type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.type !== "group") return false;
+  // The flag is raised the moment someone leaves and lowered only when a
+  // rotation covers the group. It is a fact about the group, not a comparison of
+  // two timestamps, so a removal and a rotation in the same second cannot hide it.
+  const row = await env.DB.prepare(
+    "SELECT key_rotation_pending AS pending FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  return Number(row?.pending || 0) === 1;
+}
+
+// Rotating the group key: the version number comes from the server so two admins
+// rotating at the same moment cannot both win. The new version only becomes
+// active once its envelopes cover every member.
+async function handleRotateGroupKey(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  const role = await conversationRole(env, conversationId, identity.userId);
+  if (!role) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const conversation = await env.DB.prepare(
+    "SELECT conversation_type AS type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.type !== "group") return json({ error: "GROUP_NOT_FOUND" }, 404);
+  if (!["owner", "admin"].includes(role)) return json({ error: "GROUP_KEY_PERMISSION_DENIED" }, 403);
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const expected = Number(body.expectedCurrentVersion);
+  const current = await maxGroupKeyVersion(env, conversationId);
+  if (!Number.isInteger(expected) || expected !== current) {
+    return json({ error: "KEY_VERSION_CONFLICT", keyVersion: current }, 409);
+  }
+  const next = current + 1;
+  if (next > MAX_GROUP_KEY_VERSION) return json({ error: "KEY_VERSION_EXHAUSTED" }, 409);
+  const reason = typeof body.reason === "string" && body.reason.trim()
+    ? body.reason.trim().slice(0, 40) : "member_removed";
+  try {
+    await env.DB.prepare(
+      "INSERT INTO conversation_key_versions (conversation_id, key_version, created_by, reason) VALUES (?, ?, ?, ?)"
+    ).bind(conversationId, next, identity.userId, reason).run();
+  } catch {
+    // Another admin took this number first.
+    return json({ error: "KEY_VERSION_CONFLICT", keyVersion: await maxGroupKeyVersion(env, conversationId) }, 409);
+  }
+  await writeSecurityEvent(env, identity.userId, "group_key_rotated");
+  return json({
+    ok: true, keyVersion: next,
+    activeKeyVersion: await activeGroupKeyVersion(env, conversationId)
+  }, 201);
+}
+
+// What the group is on, and whether a member left without a rotation after them.
+async function handleGetGroupKeyState(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const lastRotation = await env.DB.prepare(
+    "SELECT key_version AS keyVersion, created_at AS createdAt, reason FROM conversation_key_versions " +
+    "WHERE conversation_id = ? ORDER BY key_version DESC LIMIT 1"
+  ).bind(conversationId).first();
+  const pending = await groupRotationPending(env, conversationId);
+  const left = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NOT NULL"
+  ).bind(conversationId).first();
+  return json({
+    ok: true,
+    keyVersion: await maxGroupKeyVersion(env, conversationId),
+    activeKeyVersion: await activeGroupKeyVersion(env, conversationId),
+    rotationPending: pending,
+    leftMemberCount: Number(left?.total || 0),
+    lastRotation: lastRotation || null
+  });
+}
+
+// Every envelope version this member is entitled to, oldest first, so a device
+// that was offline during a rotation can catch up instead of losing the thread.
+async function handleListGroupEnvelopes(request, env, conversationId, url) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const since = Number(url.searchParams.get("since") || 1);
+  if (!Number.isInteger(since) || since < 1) return json({ error: "INVALID_KEY_VERSION" }, 400);
+  const rows = await env.DB.prepare(
+    "SELECT envelope, key_version AS keyVersion, sender_id AS senderId, created_at AS createdAt " +
+    "FROM conversation_key_envelopes WHERE conversation_id = ? AND recipient_id = ? AND key_version >= ? " +
+    "ORDER BY key_version ASC LIMIT 50"
+  ).bind(conversationId, identity.userId, since).all();
+  return json({
+    ok: true,
+    keyVersion: await maxGroupKeyVersion(env, conversationId),
+    envelopes: rows.results || []
+  });
+}
+
 async function handleStoreGroupEnvelope(request, env, conversationId) {
   const identity = await requireIdentity(request, env);
   let body;
@@ -2572,10 +2747,10 @@ async function handleStoreGroupEnvelope(request, env, conversationId) {
   catch (error) { return json({ error: error.message }, 400); }
   const recipientPrivateId = typeof body.recipientPrivateId === "string" ? body.recipientPrivateId : "";
   const envelope = typeof body.envelope === "string" ? body.envelope : "";
-  const keyVersion = Number(body.keyVersion || 1);
+  const requestedVersion = Number(body.keyVersion || 1);
   if (!isValidPrivateId(recipientPrivateId) ||
       !/^[A-Za-z0-9_-]{40,4096}$/.test(envelope) ||
-      !Number.isInteger(keyVersion) || keyVersion < 1 || keyVersion > 1000000) {
+      !Number.isInteger(requestedVersion) || requestedVersion < 1 || requestedVersion > MAX_GROUP_KEY_VERSION) {
     return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
   }
   const conversation = await env.DB.prepare(
@@ -2591,12 +2766,21 @@ async function handleStoreGroupEnvelope(request, env, conversationId) {
     "WHERE u.private_id = ? AND m.conversation_id = ? AND m.left_at IS NULL AND u.disabled_at IS NULL"
   ).bind(recipientPrivateId, conversationId).first();
   if (!recipient) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  // An envelope is always wrapped for the version the group is on right now.
+  const currentVersion = await maxGroupKeyVersion(env, conversationId);
+  if (requestedVersion !== currentVersion) {
+    return json({ error: "KEY_VERSION_MISMATCH", keyVersion: currentVersion }, 409);
+  }
   await env.DB.prepare(
     "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
     "VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id, recipient_id, key_version) DO UPDATE SET " +
     "sender_id = excluded.sender_id, envelope = excluded.envelope, created_at = CURRENT_TIMESTAMP"
-  ).bind(conversationId, recipient.id, identity.userId, envelope, keyVersion).run();
-  return json({ ok: true, stored: true });
+  ).bind(conversationId, recipient.id, identity.userId, envelope, currentVersion).run();
+  const singleActive = await activeGroupKeyVersion(env, conversationId);
+  if (singleActive === currentVersion) {
+    await env.DB.prepare("UPDATE conversations SET key_rotation_pending = 0 WHERE id = ?").bind(conversationId).run();
+  }
+  return json({ ok: true, stored: true, keyVersion: currentVersion, activeKeyVersion: singleActive });
 }
 
 async function handleStoreGroupEnvelopes(request, env, conversationId) {
@@ -2605,15 +2789,19 @@ async function handleStoreGroupEnvelopes(request, env, conversationId) {
   try { body = await readJsonBody(request, 64000); }
   catch (error) { return json({ error: error.message }, 400); }
   const envelopes = Array.isArray(body.envelopes) ? body.envelopes : [];
-  if (envelopes.length < 1 || envelopes.length > 49) return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+  if (envelopes.length < 1 || envelopes.length > 99) return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
   const seen = new Set();
+  let batchVersion = null;
   for (const item of envelopes) {
+    const version = Number(item?.keyVersion || 1);
     if (!item || typeof item.recipientPrivateId !== "string" ||
         !isValidPrivateId(item.recipientPrivateId) || seen.has(item.recipientPrivateId) ||
         typeof item.envelope !== "string" || !/^[A-Za-z0-9_-]{40,4096}$/.test(item.envelope) ||
-        Number(item.keyVersion || 1) !== 1) {
+        !Number.isInteger(version) || version < 1 || version > MAX_GROUP_KEY_VERSION ||
+        (batchVersion !== null && version !== batchVersion)) {
       return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
     }
+    batchVersion = version;
     seen.add(item.recipientPrivateId);
   }
   const conversation = await env.DB.prepare(
@@ -2633,13 +2821,25 @@ async function handleStoreGroupEnvelopes(request, env, conversationId) {
   ).bind(...privateIds, conversationId).all();
   const memberByPrivateId = new Map((members.results || []).map(item => [item.private_id, item.id]));
   if (memberByPrivateId.size !== privateIds.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  const currentVersion = await maxGroupKeyVersion(env, conversationId);
+  if ((batchVersion || 1) !== currentVersion) {
+    return json({ error: "KEY_VERSION_MISMATCH", keyVersion: currentVersion }, 409);
+  }
+  // One batch: either every member gets the new key or nobody does. A partial
+  // write would leave the group split, so it is never allowed to happen.
   const statements = envelopes.map(item => env.DB.prepare(
     "INSERT INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
-    "VALUES (?, ?, ?, ?, 1) ON CONFLICT(conversation_id, recipient_id, key_version) DO UPDATE SET " +
+    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id, recipient_id, key_version) DO UPDATE SET " +
     "sender_id = excluded.sender_id, envelope = excluded.envelope, created_at = CURRENT_TIMESTAMP"
-  ).bind(conversationId, memberByPrivateId.get(item.recipientPrivateId), identity.userId, item.envelope));
+  ).bind(conversationId, memberByPrivateId.get(item.recipientPrivateId), identity.userId, item.envelope, currentVersion));
   await env.DB.batch(statements);
-  return json({ ok: true, stored: envelopes.length });
+  const active = await activeGroupKeyVersion(env, conversationId);
+  // Once the new version covers the whole group, the departed member's key is
+  // no longer the live one and the warning comes down.
+  if (active === currentVersion) {
+    await env.DB.prepare("UPDATE conversations SET key_rotation_pending = 0 WHERE id = ?").bind(conversationId).run();
+  }
+  return json({ ok: true, stored: envelopes.length, keyVersion: currentVersion, activeKeyVersion: active });
 }
 
 async function handleGetGroupEnvelope(request, env, conversationId) {
@@ -3033,6 +3233,13 @@ async function handleMessagingRoute(request, env, url) {
   if (path === "/v1/users/keys" && request.method === "GET") return handleGetIdentityKeys(request, env, url);
   let keyMatch = path.match(/^\/v1\/users\/(\d{2,10}|0)\/key$/);
   if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);
+  let keyVersionMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-version$/);
+  if (keyVersionMatch && request.method === "POST") return handleRotateGroupKey(request, env, decodeURIComponent(keyVersionMatch[1]));
+  if (keyVersionMatch && request.method === "GET") return handleGetGroupKeyState(request, env, decodeURIComponent(keyVersionMatch[1]));
+  let envelopeListMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelopes$/);
+  if (envelopeListMatch && request.method === "GET") {
+    return handleListGroupEnvelopes(request, env, decodeURIComponent(envelopeListMatch[1]), url);
+  }
   let envelopeBatchMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelopes$/);
   if (envelopeBatchMatch && request.method === "POST") return handleStoreGroupEnvelopes(request, env, decodeURIComponent(envelopeBatchMatch[1]));
   let envelopeMatch = path.match(/^\/v1\/conversations\/([^/]+)\/key-envelope$/);

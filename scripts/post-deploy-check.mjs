@@ -45,6 +45,9 @@ const NEW_ENDPOINTS = [
   ["GET", `/v1/conversations/${FAKE_ID}/read-receipts`],
   ["POST", `/v1/conversations/${FAKE_ID}/messages/${FAKE_ID}/edit`],
   ["POST", `/v1/conversations/${FAKE_ID}/clear`],
+  ["POST", `/v1/conversations/${FAKE_ID}/key-version`],
+  ["GET", `/v1/conversations/${FAKE_ID}/key-version`],
+  ["GET", `/v1/conversations/${FAKE_ID}/key-envelopes`],
   ["POST", `/v1/statuses/${FAKE_ID}/reply`],
   ["POST", `/v1/admin/conversations/${FAKE_ID}/messages/${FAKE_ID}/edits`]
 ];

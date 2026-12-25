@@ -3478,6 +3478,59 @@
     await loadAdminConversationPage(false);
   }
 
+  // An edited message can never quietly rewrite the record: the admin can open
+  // the versions that were replaced and read them with the same archive key.
+  function buildAdminEditHistory(context, message) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "admin-edit-history-wrap";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "quiet-button admin-edit-history-toggle";
+    const count = Number(message.editCount || 0);
+    button.textContent = count > 1 ? `سجل التعديل (${count})` : "سجل التعديل";
+    const host = document.createElement("div");
+    host.className = "admin-edit-history";
+    host.hidden = true;
+    button.addEventListener("click", async () => {
+      if (!host.hidden) { host.hidden = true; return; }
+      host.hidden = false;
+      if (host.dataset.loaded) return;
+      button.disabled = true;
+      try {
+        const data = await api("/v1/admin/conversations/" + encodeURIComponent(context.conversationId) +
+          "/messages/" + encodeURIComponent(message.id) + "/edits", {
+          method: "POST", body: JSON.stringify({ reason: context.reason })
+        });
+        const rows = data.edits || [];
+        if (!rows.length) {
+          const empty = document.createElement("p");
+          empty.className = "empty-state";
+          empty.textContent = "لا توجد نسخ سابقة محفوظة لهذه الرسالة.";
+          host.append(empty);
+        }
+        for (const row of rows) {
+          const version = document.createElement("div");
+          version.className = "admin-edit-version";
+          const when = document.createElement("small");
+          when.textContent = "قبل التعديل · " + parseServerDate(row.editedAt).toLocaleString("ar-EG");
+          const text = document.createElement("p");
+          try { text.textContent = await decryptAdminMessage(row); }
+          catch { text.textContent = "تعذر فك تشفير هذه النسخة بالمفتاح الإداري."; }
+          version.append(when, text);
+          host.append(version);
+        }
+        host.dataset.loaded = "1";
+      } catch (error) {
+        host.hidden = true;
+        status(error.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    wrapper.append(button, host);
+    return wrapper;
+  }
+
   async function loadAdminConversationPage(older) {
     if (!adminArchiveContext) return;
     const context = adminArchiveContext;
@@ -3510,7 +3563,9 @@
       }
       const meta = document.createElement("small");
       meta.textContent = parseServerDate(message.createdAt).toLocaleString("ar-EG");
+      if (message.editedAt) meta.textContent += " · تم التعديل";
       bubble.append(sender, content, meta);
+      if (message.editedAt) bubble.append(buildAdminEditHistory(context, message));
       fragment.append(bubble);
     }
     if (older && list.firstChild) list.insertBefore(fragment, list.firstChild);
