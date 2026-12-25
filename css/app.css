@@ -2819,3 +2819,50 @@ body[data-theme="dark"] .group-member-remove {
 }
 
 .settings-toggle input { width: 18px; height: 18px; accent-color: var(--pc-brand); }
+
+/* --- forward sheet and the edit banner ---------------------------------- */
+.forward-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.forward-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--pc-r-md);
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.forward-row:hover { background: rgba(10, 133, 134, .08); }
+
+.forward-row .conversation-avatar {
+  width: 38px;
+  height: 38px;
+  flex-basis: 38px;
+  font-size: 15px;
+}
+
+.forward-row strong {
+  font-size: 14px;
+  color: var(--pc-ink);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.forward-row small { font-size: 11.5px; color: var(--pc-muted); }
+
+.send-form.editing .reply-preview-label { color: var(--pc-brand-700); }

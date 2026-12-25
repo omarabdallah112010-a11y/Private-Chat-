@@ -23,6 +23,7 @@
     statusView: null,
     statusDraft: null,
     replyToStatus: null,
+    editing: null,
     readReceipts: true,
     calls: [],
     voiceAudio: null,
@@ -829,7 +830,8 @@
       const metaRow = document.createElement("div");
       metaRow.className = "bubble-meta";
       const meta = document.createElement("small");
-      meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+      meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }) +
+        (message.editedAt ? " · تم التعديل" : "");
       metaRow.append(meta);
       const receiptsHidden = state.readReceipts === false || state.active?.readReceipts === false;
       if (message.senderId === state.user.id && !receiptsHidden) {
@@ -984,10 +986,136 @@
     if (unreact) unreact.hidden = !mine;
     const deleteAll = $("#message-action-delete-all");
     if (deleteAll) deleteAll.hidden = message.senderId !== state.user.id;
+    const edit = $("#message-action-edit");
+    if (edit) edit.hidden = message.senderId !== state.user.id || Boolean(message.statusId) ||
+      (message.attachments || []).length > 0;
     for (const choice of document.querySelectorAll(".reaction-choice")) {
       choice.classList.toggle("active", Boolean(mine) && choice.dataset.emoji === mine.emoji);
     }
     openDialog("#message-actions-dialog");
+  }
+
+  function startEdit() {
+    const pending = state.pendingMessage;
+    if (!pending) return;
+    state.editing = { id: pending.message.id, original: pending.text };
+    closeDialog("#message-actions-dialog");
+    const input = $("#message-input");
+    input.value = pending.text;
+    $("#send-form").classList.add("editing");
+    $("#edit-preview")?.remove();
+    const banner = document.createElement("div");
+    banner.id = "edit-preview";
+    banner.className = "reply-preview";
+    const bar = document.createElement("span");
+    bar.className = "reply-preview-bar";
+    const body = document.createElement("div");
+    body.className = "reply-preview-body";
+    const label = document.createElement("span");
+    label.className = "reply-preview-label";
+    label.textContent = "بتعدّل الرسالة";
+    const text = document.createElement("span");
+    text.className = "reply-preview-text";
+    text.textContent = pending.text.length > 90 ? pending.text.slice(0, 90) + "…" : pending.text;
+    body.append(label, text);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "reply-preview-close";
+    cancel.textContent = "×";
+    cancel.addEventListener("click", cancelEdit);
+    banner.append(bar, body, cancel);
+    $("#send-form").prepend(banner);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  function cancelEdit() {
+    state.editing = null;
+    $("#edit-preview")?.remove();
+    $("#send-form").classList.remove("editing");
+    $("#message-input").value = "";
+  }
+
+  async function submitEdit(text) {
+    const editing = state.editing;
+    if (!editing || !state.active) return false;
+    const key = await getConversationKey(state.active);
+    const payload = await encryptMessage(text, key);
+    const adminCopy = await encryptForAdmin(text);
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) +
+      "/messages/" + encodeURIComponent(editing.id) + "/edit", {
+      method: "POST", body: JSON.stringify({ ...payload, ...(adminCopy || {}) })
+    });
+    state.editing = null;
+    $("#edit-preview")?.remove();
+    $("#send-form").classList.remove("editing");
+    state.lastMessagesSignature = null;
+    await renderMessages();
+    status("تم تعديل الرسالة.");
+    return true;
+  }
+
+  function startForward() {
+    const pending = state.pendingMessage;
+    if (!pending) return;
+    closeDialog("#message-actions-dialog");
+    const list = $("#forward-list");
+    list.replaceChildren();
+    $("#forward-excerpt").textContent = pending.text.length > 140 ? pending.text.slice(0, 140) + "…" : pending.text;
+    const targets = state.conversations.filter((item) => item.type === "direct" || item.type === "group");
+    if (!targets.length) {
+      const empty = document.createElement("li");
+      empty.textContent = "مفيش محادثات تانية تبعتها عليها.";
+      list.append(empty);
+    }
+    for (const item of targets) {
+      const title = item.type === "direct"
+        ? (item.peer?.displayName || item.peer?.username || item.peer?.privateId || "محادثة")
+        : (item.title || "مجموعة");
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "forward-row";
+      const avatar = document.createElement("span");
+      avatar.className = "conversation-avatar";
+      avatar.textContent = title.slice(0, 1).toUpperCase();
+      const name = document.createElement("strong");
+      name.textContent = title;
+      const note = document.createElement("small");
+      note.textContent = item.type === "group" ? "مجموعة" : "محادثة فردية";
+      button.append(avatar, name, note);
+      button.addEventListener("click", () => {
+        forwardTo(item, pending.text).catch((error) => status(error.message, true));
+      });
+      row.append(button);
+      list.append(row);
+    }
+    openDialog("#forward-dialog");
+  }
+
+  // Forwarding re-encrypts the text for the target conversation: the server never
+  // sees the words, so it cannot move a message between chats on its own.
+  async function forwardTo(conversation, text) {
+    const key = await getConversationKey(conversation);
+    const payload = await encryptMessage(text, key);
+    const adminCopy = await encryptForAdmin(text);
+    await api("/v1/conversations/" + encodeURIComponent(conversation.id) + "/messages", {
+      method: "POST", body: JSON.stringify({ ...payload, ...(adminCopy || {}) })
+    });
+    closeDialog("#forward-dialog");
+    await refreshConversations();
+    status("تمت إعادة التوجيه إلى " + (conversation.title || conversation.peer?.displayName || conversation.peer?.username || "المحادثة") + ".");
+  }
+
+  async function clearConversation() {
+    if (!state.active) return;
+    if (!confirm("مسح كل رسائل هذه المحادثة من عندك؟ مش هتتأثر نسخة الطرف الآخر.")) return;
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/clear", { method: "POST", body: "{}" });
+    closeDialog("#chat-menu-dialog");
+    state.lastMessagesSignature = null;
+    await renderMessages();
+    await refreshConversations();
+    status("تم مسح المحادثة من عندك.");
   }
 
   function startReply() {
@@ -2916,6 +3044,12 @@
         }
         return;
       }
+      if (state.editing) {
+        if (await submitEdit(text)) {
+          input.value = "";
+          return;
+        }
+      }
       const key = await getConversationKey(state.active);
       const payload = await encryptMessage(text, key);
       const adminCopy = await encryptForAdmin(text);
@@ -3869,6 +4003,10 @@
     });
     $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
     $("#message-action-reply").addEventListener("click", startReply);
+    $("#message-action-edit").addEventListener("click", startEdit);
+    $("#message-action-forward").addEventListener("click", startForward);
+    $("#close-forward").addEventListener("click", () => closeDialog("#forward-dialog"));
+    $("#clear-conversation").addEventListener("click", () => clearConversation().catch((error) => status(error.message, true)));
     $("#message-action-delete-me").addEventListener("click", () => {
       const pending = state.pendingMessage;
       if (!pending) return;

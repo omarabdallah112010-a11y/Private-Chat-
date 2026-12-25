@@ -318,6 +318,7 @@
         <button id="toggle-pin" class="chat-menu-row" type="button"><span class="chat-menu-label">تثبيت المحادثة</span><span class="chat-menu-state" id="pin-state">غير مثبتة</span></button>
         <button id="toggle-mute" class="chat-menu-row" type="button"><span class="chat-menu-label">كتم الإشعارات</span><span class="chat-menu-state" id="mute-state">غير مكتومة</span></button>
         <button id="toggle-read-receipts" class="chat-menu-row" type="button"><span class="chat-menu-label">علامات القراءة</span><span class="chat-menu-state" id="read-receipts-state">ظاهرة</span></button>
+        <button id="clear-conversation" class="chat-menu-row danger" type="button"><span class="chat-menu-label">مسح المحادثة من عندي</span></button>
         <p class="field-hint">التثبيت بيفضل المحادثة في أعلى القائمة، والكتم بيوقف إشعارات هذه المحادثة بس.</p>
         <div class="chat-menu-separator" role="separator" aria-hidden="true"></div>
         <button id="leave-group" class="chat-menu-row danger" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg><span class="chat-menu-label">خروج من المجموعة</span></button>
@@ -409,11 +410,21 @@
         </div>
         <div class="message-actions-list">
           <button id="message-action-reply" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">↩</span><span>رد على الرسالة</span></button>
+          <button id="message-action-edit" class="message-action" type="button" hidden><span class="message-action-icon" aria-hidden="true">✎</span><span>تعديل الرسالة</span></button>
+          <button id="message-action-forward" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">➦</span><span>إعادة توجيه</span></button>
           <button id="message-action-unreact" class="message-action" type="button" hidden><span class="message-action-icon" aria-hidden="true">✕</span><span>إزالة تفاعلي</span></button>
           <button id="message-action-delete-all" class="message-action danger" type="button" hidden><span class="message-action-icon" aria-hidden="true">🗑</span><span>حذف للجميع</span></button>
           <button id="message-action-delete-me" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">✕</span><span>حذف من عندي</span></button>
         </div>
         <div class="dialog-actions"><button id="message-actions-close" class="quiet-button" type="button">إغلاق</button></div>
+      </div>
+    </dialog>
+
+    <dialog id="forward-dialog" class="app-dialog" aria-labelledby="forward-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="forward-title">إعادة توجيه إلى</h2><button id="close-forward" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <p id="forward-excerpt" class="message-actions-excerpt"></p>
+        <ul id="forward-list" class="forward-list"></ul>
       </div>
     </dialog>
 

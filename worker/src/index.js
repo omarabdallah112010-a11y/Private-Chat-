@@ -1151,7 +1151,7 @@ async function handleListMessages(request, env, conversationId) {
     // page could skip a message that shares its timestamp with the last one returned.
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, status_id AS statusId, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, edited_at AS editedAt, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "AND (created_at < ? OR (created_at = ? AND rowid < (SELECT rowid FROM encrypted_messages WHERE id = ? AND conversation_id = ?))) " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
@@ -1160,7 +1160,7 @@ async function handleListMessages(request, env, conversationId) {
   } else if (before && before.length <= 40) {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, status_id AS statusId, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, edited_at AS editedAt, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, rowid DESC LIMIT ?"
@@ -1168,7 +1168,7 @@ async function handleListMessages(request, env, conversationId) {
   } else {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, status_id AS statusId, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, edited_at AS editedAt, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, rowid DESC LIMIT ?"
@@ -2213,6 +2213,65 @@ async function handleTyping(request, env, conversationId) {
   return json({ ok: true });
 }
 
+// Editing replaces the ciphertext of your own message and stamps edited_at. The
+// original words are not kept: the server never had them, and the client sends the
+// replacement encrypted with the same conversation key.
+async function handleEditMessage(request, env, conversationId, messageId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!messageId || messageId.length > 80) return json({ error: "INVALID_MESSAGE_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  const message = await env.DB.prepare(
+    "SELECT id, sender_id AS senderId, deleted_at AS deletedAt FROM encrypted_messages WHERE id = ? AND conversation_id = ?"
+  ).bind(messageId, conversationId).first();
+  if (!message || message.deletedAt) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  if (message.senderId !== identity.userId) return json({ error: "NOT_MESSAGE_SENDER" }, 403);
+  let body;
+  try { body = await readJsonBody(request, 48000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const payload = parseEncryptedPayload(body);
+  if (payload.error) return json({ error: payload.error }, 400);
+  await env.DB.prepare(
+    "UPDATE encrypted_messages SET ciphertext = ?, nonce = ?, crypto_version = ?, " +
+    "admin_ciphertext = COALESCE(?, admin_ciphertext), admin_nonce = COALESCE(?, admin_nonce), " +
+    "admin_salt = COALESCE(?, admin_salt), admin_ephemeral_public_key = COALESCE(?, admin_ephemeral_public_key), " +
+    "edited_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = ?"
+  ).bind(
+    payload.ciphertext, payload.nonce, payload.cryptoVersion,
+    payload.adminCopy ? payload.adminCiphertext : null,
+    payload.adminCopy ? payload.adminNonce : null,
+    payload.adminCopy ? payload.adminSalt : null,
+    payload.adminCopy ? payload.adminEphemeralPublicKey : null,
+    messageId
+  ).run();
+  const saved = await env.DB.prepare(
+    "SELECT edited_at AS editedAt FROM encrypted_messages WHERE id = ?"
+  ).bind(messageId).first();
+  return json({ ok: true, message: {
+    id: messageId, conversationId, ciphertext: payload.ciphertext, nonce: payload.nonce,
+    cryptoVersion: payload.cryptoVersion, editedAt: saved?.editedAt || null
+  } });
+}
+
+// Clearing a chat removes every message from this member's view without touching
+// anyone else's copy. It is the "مسح المحادثة" people expect from a messenger.
+async function handleClearConversation(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const rows = await env.DB.prepare(
+    "SELECT id FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL"
+  ).bind(conversationId).all();
+  const ids = (rows.results || []).map(row => row.id);
+  if (!ids.length) return json({ ok: true, cleared: 0 });
+  const statements = ids.map(id => env.DB.prepare(
+    "INSERT OR IGNORE INTO message_deletions (message_id, user_id) VALUES (?, ?)"
+  ).bind(id, identity.userId));
+  await env.DB.batch(statements);
+  return json({ ok: true, cleared: ids.length });
+}
+
 async function handleDeleteMessage(request, env, conversationId, messageId, url) {
   const identity = await requireIdentity(request, env);
   if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
@@ -2966,6 +3025,12 @@ async function handleMessagingRoute(request, env, url) {
   if (pushMatch && request.method === "DELETE") return handleRemovePushDevice(request, env, pushMatch[1]);
   let typingMatch = path.match(/^\/v1\/conversations\/([^/]+)\/typing$/);
   if (typingMatch && request.method === "POST") return handleTyping(request, env, decodeURIComponent(typingMatch[1]));
+  let editMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/edit$/);
+  if (editMatch && request.method === "POST") {
+    return handleEditMessage(request, env, decodeURIComponent(editMatch[1]), decodeURIComponent(editMatch[2]));
+  }
+  let clearMatch = path.match(/^\/v1\/conversations\/([^/]+)\/clear$/);
+  if (clearMatch && request.method === "POST") return handleClearConversation(request, env, decodeURIComponent(clearMatch[1]));
   let deleteMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)$/);
   if (deleteMatch && request.method === "DELETE") {
     return handleDeleteMessage(request, env, decodeURIComponent(deleteMatch[1]), decodeURIComponent(deleteMatch[2]), url);
