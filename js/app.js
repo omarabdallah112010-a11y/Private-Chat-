@@ -787,6 +787,27 @@
       note.className = "empty-state";
       note.textContent = error.message;
       host.append(note);
+      // A thread whose current key this device never received still needs a way
+      // forward, not just a sentence: offer the same catch-up the bubbles offer.
+      if (state.active.type === "group") {
+        const catchUp = document.createElement("button");
+        catchUp.type = "button";
+        catchUp.id = "keys-catchup-error";
+        catchUp.className = "primary-button";
+        catchUp.textContent = "لحق المفاتيح";
+        catchUp.addEventListener("click", async () => {
+          catchUp.disabled = true;
+          try {
+            await fetchGroupKeyVersions(state.active, 1);
+            state.lastMessagesSignature = "";
+            await renderMessages();
+          } catch (fetchError) {
+            catchUp.disabled = false;
+            status(fetchError.message, true);
+          }
+        });
+        host.append(catchUp);
+      }
       return;
     }
     const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
