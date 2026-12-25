@@ -189,7 +189,15 @@
         DIRECT_MESSAGE_BLOCKED: "لا يمكن بدء هذه المحادثة بسبب إعدادات الحظر.",
         DAILY_LIMIT_REACHED: "انتهى وقت استخدام Private Chat AI."
       };
-      throw new Error(messages[data.error] || data.message || data.error || "حدث خطأ في الخادم (" + response.status + ").");
+      // A server code that has no Arabic wording yet must never reach the screen
+      // as a bare English token like NOT_FOUND.
+      const known = messages[data.error];
+      const code = typeof data.error === "string" ? data.error : "";
+      if (known) throw new Error(known);
+      if (/^[A-Z][A-Z0-9_]{2,}$/.test(code)) {
+        throw new Error("حصل خطأ غير متوقع (" + code + "). جرّب تاني، ولو اتكرر ابعت الرمز ده للدعم.");
+      }
+      throw new Error(data.message || code || "حدث خطأ في الخادم (" + response.status + ").");
     }
     return data;
   }
