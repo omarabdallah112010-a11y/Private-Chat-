@@ -22,6 +22,7 @@
     statusMediaUrls: new Map(),
     statusView: null,
     statusDraft: null,
+    voiceAudio: null,
     conversationKey: null,
     statusTimer: null,
     adminRole: null,
@@ -1815,6 +1816,187 @@
     return blob && blob.size < file.size ? blob : file;
   }
 
+  // --- voice messages ---------------------------------------------------
+  // A voice note is recorded with MediaRecorder, encrypted with the conversation
+  // key exactly like any other attachment, and stored as an attachment whose mime
+  // starts with audio/. The bubble plays it in place; nothing new is needed on the
+  // server beyond the attachment path that already exists.
+  const voice = { recorder: null, chunks: [], startedAt: 0, timer: null, stream: null };
+  const VOICE_MAX_SECONDS = 120;
+
+  function formatVoiceTime(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+  }
+
+  function updateVoiceTimer() {
+    if (!voice.recorder) return;
+    const seconds = (Date.now() - voice.startedAt) / 1000;
+    $("#voice-timer").textContent = formatVoiceTime(seconds);
+    if (seconds >= VOICE_MAX_SECONDS) stopVoiceRecording(true).catch(() => {});
+  }
+
+  async function startVoiceRecording() {
+    if (voice.recorder) return;
+    if (!state.active || state.active.type === "virtual-ai") return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      return status("هذا الجهاز لا يدعم تسجيل الصوت.", true);
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferred = "audio/webm;codecs=opus";
+      const mimeType = typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(preferred) ? preferred : "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      voice.stream = stream;
+      voice.recorder = recorder;
+      voice.chunks = [];
+      recorder.addEventListener("dataavailable", (event) => {
+        if (event.data && event.data.size > 0) voice.chunks.push(event.data);
+      });
+      recorder.start();
+      voice.startedAt = Date.now();
+      $("#voice-recorder").hidden = false;
+      $("#message-input").disabled = true;
+      $("#voice-timer").textContent = "0:00";
+      $("#record-voice").classList.add("recording");
+      voice.timer = setInterval(updateVoiceTimer, 250);
+    } catch (error) {
+      status("تعذر بدء التسجيل: " + (error.message || "تحقق من صلاحية الميكروفون"), true);
+      await stopVoiceRecording(false);
+    }
+  }
+
+  async function stopVoiceRecording(send) {
+    const recorder = voice.recorder;
+    if (!recorder) return;
+    const seconds = (Date.now() - voice.startedAt) / 1000;
+    const stopped = new Promise((resolve) => recorder.addEventListener("stop", resolve, { once: true }));
+    try { recorder.stop(); } catch { /* already stopped */ }
+    await stopped;
+    if (voice.timer) clearInterval(voice.timer);
+    voice.timer = null;
+    for (const track of voice.stream?.getTracks() || []) track.stop();
+    voice.recorder = null;
+    voice.stream = null;
+    $("#voice-recorder").hidden = true;
+    $("#message-input").disabled = false;
+    $("#record-voice").classList.remove("recording");
+    const blob = new Blob(voice.chunks, { type: voice.chunks[0]?.type || "audio/webm" });
+    voice.chunks = [];
+    if (!send) {
+      status("تم إلغاء التسجيل.");
+      return;
+    }
+    if (seconds < 0.7 || blob.size < 1000) {
+      status("التسجيل قصير جدًا، جرّب تاني.", true);
+      return;
+    }
+    await sendVoiceNote(blob, seconds);
+  }
+
+  async function sendVoiceNote(blob, seconds) {
+    if (!state.active) return;
+    if (blob.size > MEDIA_MAX_BYTES) {
+      return status("التسجيل أطول من الحد المسموح. جرّب تسجيل أقصر.", true);
+    }
+    status("جارٍ إرسال الرسالة الصوتية…");
+    const key = await getConversationKey(state.active);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, bytes));
+    const adminCopy = await encryptBytesForAdmin(bytes);
+    // The bubble shows the duration itself; an empty caption keeps the archive and
+    // the search index clean instead of repeating the number as message text.
+    const caption = "";
+    const payload = await encryptMessage(caption, key);
+    const adminText = await encryptForAdmin(caption);
+    const sent = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
+      method: "POST", body: JSON.stringify({ ...payload, ...adminText })
+    });
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages/" +
+      encodeURIComponent(sent.message.id) + "/attachments", {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "file",
+        // The codec parameters are kept for playback but the stored type stays simple.
+        mime: (blob.type || "audio/webm").split(";")[0].trim(),
+        byteSize: bytes.length,
+        nonce: b64(nonce),
+        cryptoVersion: 1,
+        chunks: splitBase64(b64(sealed), MEDIA_CHUNK_CHARS),
+        admin: adminCopy ? {
+          salt: adminCopy.salt,
+          ephemeralPublicKey: adminCopy.ephemeralPublicKey,
+          chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS)
+        } : { chunks: [] }
+      })
+    });
+    clearReply();
+    status("تم إرسال الرسالة الصوتية.");
+    await renderMessages();
+    await refreshConversations();
+  }
+
+  function renderVoiceBubble(holder, url, attachment) {
+    holder.classList.add("is-voice");
+    const audio = new Audio(url);
+    audio.preload = "metadata";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "voice-play";
+    button.setAttribute("aria-label", "تشغيل الرسالة الصوتية");
+    const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.4v13.2L19 12z"/></svg>';
+    const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5h3.2v14H7.5zM13.3 5h3.2v14h-3.2z"/></svg>';
+    button.innerHTML = PLAY;
+    const bars = document.createElement("span");
+    bars.className = "voice-bars";
+    const barCount = 26;
+    for (let index = 0; index < barCount; index += 1) {
+      const bar = document.createElement("i");
+      bar.style.height = (28 + ((index * 41) % 64)) + "%";
+      bars.append(bar);
+    }
+    const time = document.createElement("span");
+    time.className = "voice-time";
+    time.textContent = "0:00";
+    const paint = (ratio) => {
+      const filled = Math.round(ratio * barCount);
+      [...bars.children].forEach((bar, index) => bar.classList.toggle("played", index < filled));
+    };
+    audio.addEventListener("loadedmetadata", () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) time.textContent = formatVoiceTime(audio.duration);
+    });
+    audio.addEventListener("timeupdate", () => {
+      time.textContent = formatVoiceTime(audio.currentTime);
+      paint(audio.duration ? audio.currentTime / audio.duration : 0);
+    });
+    audio.addEventListener("ended", () => {
+      button.classList.remove("playing");
+      button.innerHTML = PLAY;
+      paint(0);
+      time.textContent = Number.isFinite(audio.duration) ? formatVoiceTime(audio.duration) : time.textContent;
+    });
+    audio.addEventListener("pause", () => {
+      button.classList.remove("playing");
+      button.innerHTML = PLAY;
+    });
+    audio.addEventListener("play", () => {
+      button.classList.add("playing");
+      button.innerHTML = PAUSE;
+    });
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (audio.paused) {
+        if (state.voiceAudio && state.voiceAudio !== audio) state.voiceAudio.pause();
+        state.voiceAudio = audio;
+        audio.play().catch(() => status("تعذر تشغيل التسجيل على هذا الجهاز.", true));
+      } else {
+        audio.pause();
+      }
+    });
+    holder.append(button, bars, time);
+  }
+
   async function sendMediaFile(file) {
     if (!state.active || state.active.type === "virtual-ai") return;
     if (file.type.startsWith("video/")) {
@@ -1883,6 +2065,10 @@
     bubble.insertBefore(holder, before);
     loadMedia(message, attachment).then((url) => {
       holder.replaceChildren();
+      if (attachment.kind !== "image" && (attachment.mime || "").startsWith("audio/")) {
+        renderVoiceBubble(holder, url, attachment);
+        return;
+      }
       if (attachment.kind === "image") {
         holder.classList.add("is-image");
         const image = document.createElement("img");
@@ -2922,6 +3108,12 @@
       });
     }
     $("#send-form").addEventListener("submit", (event) => sendMessage(event).catch((error) => status(error.message, true)));
+    $("#record-voice").addEventListener("click", () => {
+      if (voice.recorder) stopVoiceRecording(true).catch(() => {});
+      else startVoiceRecording().catch(() => {});
+    });
+    $("#voice-send").addEventListener("click", () => stopVoiceRecording(true).catch(() => {}));
+    $("#voice-cancel").addEventListener("click", () => stopVoiceRecording(false).catch(() => {}));
     $("#status-close").addEventListener("click", closeStatusViewer);
     $("#status-next").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) + 1).catch(() => {}));
     $("#status-prev").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) - 1).catch(() => {}));
