@@ -23,6 +23,9 @@
     statusView: null,
     statusDraft: null,
     voiceAudio: null,
+    messageIndex: new Map(),
+    searchMatches: [],
+    searchIndex: 0,
     conversationKey: null,
     statusTimer: null,
     adminRole: null,
@@ -592,11 +595,18 @@
         return title.toLowerCase().includes(query);
       })
     ];
+    const messageQuery = normalizeSearch(query);
+    const showMessageResults = messageQuery.length >= 2 &&
+      (state.conversationView === "chats" || state.conversationView === "groups");
     if (!list.length) {
-      const empty = document.createElement("p");
-      empty.className = "empty-state";
-      empty.textContent = "لا توجد محادثات مطابقة.";
-      host.append(empty);
+      // A query can miss every chat title and still match messages inside them.
+      if (!showMessageResults || !searchIndexedMessages(messageQuery).length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "لا توجد محادثات مطابقة.";
+        host.append(empty);
+      }
+      if (showMessageResults) renderMessageSearchResults(host, messageQuery);
       return;
     }
     for (const item of list) {
@@ -631,6 +641,7 @@
       });
       host.append(button);
     }
+    if (showMessageResults) renderMessageSearchResults(host, messageQuery);
   }
 
   async function renderMessages() {
@@ -706,6 +717,7 @@
       message.decodedReactions = reactions;
       return { message, text };
     }));
+    indexConversation(state.active.id, decodedMessages.map(({ message, text }) => ({ id: message.id, text, ts: message.createdAt })));
     const textById = new Map(decodedMessages.map(({ message, text }) => [message.id, { text, senderId: message.senderId }]));
     for (const { message, text } of decodedMessages) {
       const bubble = document.createElement("article");
@@ -1644,6 +1656,7 @@
     state.conversationKey = null;
     state.lastMessagesSignature = null;
     $("#message-list").replaceChildren();
+    closeChatSearch();
     $("#messenger").classList.add("mobile-chat-open");
     $("#chat-empty").hidden = true;
     $("#active-chat").hidden = false;
@@ -1670,6 +1683,211 @@
     const conversation = state.conversations.find((item) => item.id === created.conversationId);
     if (!conversation) throw new Error("تعذر تجهيز محادثة الدعم الفني. تأكد من إعداد حساب الإدارة.");
     await openConversation(conversation);
+  }
+
+  // --- search -----------------------------------------------------------
+  // Messages are end-to-end encrypted, so the server cannot search them. Search
+  // runs on this device: inside the open conversation over the rendered bubbles,
+  // and across conversations through an in-memory index of what has been opened
+  // in this session (nothing is written to disk).
+  const ARABIC_DIACRITICS = /[\u064B-\u0652\u0670\u0640]/g;
+
+  function normalizeSearch(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(ARABIC_DIACRITICS, "")
+      .replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627")
+      .replace(/\u0649/g, "\u064A")
+      .replace(/\u0629/g, "\u0647")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function indexConversation(conversationId, items) {
+    state.messageIndex.set(conversationId, items.slice(-200));
+  }
+
+  function clearSearchHighlights(host) {
+    for (const mark of host.querySelectorAll("mark.search-hit")) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      parent.replaceChild(document.createTextNode(mark.textContent), mark);
+      parent.normalize();
+    }
+  }
+
+  function highlightNode(root, query) {
+    if (!query) return 0;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        if (node.parentElement?.closest("mark.search-hit, .bubble-meta, .voice-time")) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    const targets = [];
+    while (walker.nextNode()) targets.push(walker.currentNode);
+    let count = 0;
+    for (const node of targets) {
+      const text = node.nodeValue;
+      const haystack = normalizeSearch(text);
+      let from = 0;
+      const pieces = [];
+      let found = haystack.indexOf(query, from);
+      while (found !== -1 && count < 200) {
+        // The normalized index can differ in length from the raw text, so match on
+        // the raw string when possible and fall back to a plain scan otherwise.
+        const rawIndex = text.toLowerCase().indexOf(query, from);
+        const start = rawIndex === -1 ? found : rawIndex;
+        const end = start + query.length;
+        if (start < 0 || end > text.length) break;
+        pieces.push({ start, end });
+        from = end;
+        found = haystack.indexOf(query, from);
+        count += 1;
+      }
+      if (!pieces.length) continue;
+      const fragment = document.createDocumentFragment();
+      let cursor = 0;
+      for (const piece of pieces) {
+        if (piece.start > cursor) fragment.append(document.createTextNode(text.slice(cursor, piece.start)));
+        const mark = document.createElement("mark");
+        mark.className = "search-hit";
+        mark.textContent = text.slice(piece.start, piece.end);
+        fragment.append(mark);
+        cursor = piece.end;
+      }
+      if (cursor < text.length) fragment.append(document.createTextNode(text.slice(cursor)));
+      node.parentNode.replaceChild(fragment, node);
+    }
+    return count;
+  }
+
+  function runChatSearch() {
+    const host = $("#message-list");
+    const query = normalizeSearch($("#chat-search-input").value);
+    clearSearchHighlights(host);
+    state.searchMatches = [];
+    state.searchIndex = 0;
+    if (!query) {
+      $("#chat-search-count").textContent = "";
+      return;
+    }
+    let total = 0;
+    for (const bubble of host.querySelectorAll(".chat-message")) {
+      const hits = highlightNode(bubble, query);
+      if (hits > 0) {
+        total += hits;
+        state.searchMatches.push(bubble);
+      }
+    }
+    $("#chat-search-count").textContent = total ? "1 من " + state.searchMatches.length : "لا نتائج";
+    if (state.searchMatches.length) focusSearchMatch(0);
+    else $("#chat-search-count").textContent = "لا نتائج";
+  }
+
+  function focusSearchMatch(index) {
+    const matches = state.searchMatches || [];
+    if (!matches.length) return;
+    const total = matches.length;
+    const next = ((index % total) + total) % total;
+    state.searchIndex = next;
+    matches.forEach((bubble, position) => bubble.classList.toggle("search-current", position === next));
+    matches[next].scrollIntoView({ block: "center", behavior: "smooth" });
+    $("#chat-search-count").textContent = (next + 1) + " من " + total;
+  }
+
+  function openChatSearch() {
+    $("#chat-search").hidden = false;
+    $("#chat-search-input").value = "";
+    $("#chat-search-count").textContent = "";
+    state.searchMatches = [];
+    state.searchIndex = 0;
+    $("#chat-search-input").focus();
+  }
+
+  function closeChatSearch() {
+    $("#chat-search").hidden = true;
+    $("#chat-search-input").value = "";
+    $("#chat-search-count").textContent = "";
+    state.searchMatches = [];
+    state.searchIndex = 0;
+    clearSearchHighlights($("#message-list"));
+  }
+
+  async function jumpToMessage(conversationId, messageId) {
+    const conversation = state.conversations.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    if (state.active?.id !== conversationId) await openConversation(conversation);
+    $("#conversation-search").value = "";
+    renderConversations();
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const target = document.querySelector('[data-message-id="' + messageId + '"]');
+      if (target) {
+        target.scrollIntoView({ block: "center", behavior: "smooth" });
+        target.classList.add("search-flash");
+        setTimeout(() => target.classList.remove("search-flash"), 1600);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    status("لم تُحمّل هذه الرسالة على هذا الجهاز بعد.", true);
+  }
+
+  function searchIndexedMessages(query) {
+    const results = [];
+    if (!query) return results;
+    for (const [conversationId, items] of state.messageIndex.entries()) {
+      for (const item of items) {
+        if (normalizeSearch(item.text).includes(query)) {
+          results.push({ conversationId, messageId: item.id, text: item.text, ts: item.ts });
+        }
+      }
+    }
+    results.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    return results.slice(0, 20);
+  }
+
+  function renderMessageSearchResults(host, query) {
+    const results = searchIndexedMessages(query);
+    const section = document.createElement("div");
+    section.className = "message-search-results";
+    const heading = document.createElement("p");
+    heading.className = "message-search-heading";
+    heading.textContent = results.length ? "نتائج في الرسائل" : "لا نتائج في الرسائل المحمّلة";
+    section.append(heading);
+    for (const result of results) {
+      const conversation = state.conversations.find((item) => item.id === result.conversationId);
+      const title = conversation
+        ? (conversation.type === "direct" ? (conversation.peer?.username || conversation.peer?.privateId || "محادثة") : (conversation.title || "مجموعة"))
+        : "محادثة";
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "message-search-row";
+      const name = document.createElement("strong");
+      name.textContent = title;
+      const snippet = document.createElement("span");
+      snippet.className = "message-search-snippet";
+      const normalized = normalizeSearch(result.text);
+      const position = normalized.indexOf(query);
+      const start = Math.max(0, position - 24);
+      const excerpt = document.createElement("span");
+      excerpt.textContent = (start > 0 ? "…" : "") + result.text.slice(start, start + 90);
+      snippet.append(excerpt);
+      const mark = document.createElement("mark");
+      mark.className = "search-hit";
+      mark.textContent = result.text.slice(position, position + query.length);
+      if (mark.textContent) {
+        excerpt.textContent = (start > 0 ? "…" : "") + result.text.slice(start, position);
+        const tail = document.createElement("span");
+        tail.textContent = result.text.slice(position + query.length, start + 90);
+        snippet.append(mark, tail);
+      }
+      row.append(name, snippet);
+      row.addEventListener("click", () => { jumpToMessage(result.conversationId, result.messageId).catch(() => {}); });
+      section.append(row);
+    }
+    host.append(section);
   }
 
   async function openConversation(conversation) {
@@ -3114,6 +3332,21 @@
     });
     $("#voice-send").addEventListener("click", () => stopVoiceRecording(true).catch(() => {}));
     $("#voice-cancel").addEventListener("click", () => stopVoiceRecording(false).catch(() => {}));
+    $("#search-messages").addEventListener("click", () => {
+      if ($("#chat-search").hidden) openChatSearch();
+      else closeChatSearch();
+    });
+    $("#chat-search-input").addEventListener("input", runChatSearch);
+    $("#chat-search-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        focusSearchMatch(state.searchIndex + (event.shiftKey ? -1 : 1));
+      }
+      if (event.key === "Escape") closeChatSearch();
+    });
+    $("#chat-search-next").addEventListener("click", () => focusSearchMatch(state.searchIndex + 1));
+    $("#chat-search-prev").addEventListener("click", () => focusSearchMatch(state.searchIndex - 1));
+    $("#chat-search-close").addEventListener("click", closeChatSearch);
     $("#status-close").addEventListener("click", closeStatusViewer);
     $("#status-next").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) + 1).catch(() => {}));
     $("#status-prev").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) - 1).catch(() => {}));
