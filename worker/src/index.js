@@ -207,6 +207,81 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+// Refresh tokens: 32 random bytes, stored only as a SHA-256 hash, 30 days.
+// Every refresh rotates the token; a replayed old token revokes the session's
+// whole refresh family.
+const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+async function issueRefreshToken(env, userId, sessionId) {
+  const raw = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const tokenHash = await sha256Base64(raw);
+  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_SECONDS * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO refresh_tokens (token_hash, user_id, session_id, expires_at) VALUES (?, ?, ?, ?)"
+  ).bind(tokenHash, userId, sessionId, expiresAt).run();
+  return raw;
+}
+
+async function signAccessTokenForSession(env, userId, sessionId) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    sub: userId, jti: sessionId, iat: now, exp: now + 43200,
+    iss: env.JWT_ISSUER || undefined, aud: env.JWT_AUDIENCE || undefined
+  };
+  const header = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify(claims)));
+  const unsigned = header + "." + payload;
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.AUTH_JWT_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(unsigned)));
+  return unsigned + "." + base64UrlEncode(signature);
+}
+
+async function rotateRefreshToken(env, raw) {
+  if (typeof raw !== "string" || !raw || raw.length > 256) return null;
+  const tokenHash = await sha256Base64(raw);
+  const row = await env.DB.prepare(
+    "SELECT token_hash, user_id, session_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = ?"
+  ).bind(tokenHash).first();
+  if (!row) return null;
+  if (row.revoked_at) {
+    await env.DB.prepare(
+      "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE session_id = ? AND revoked_at IS NULL"
+    ).bind(row.session_id).run();
+    return null;
+  }
+  if (new Date(String(row.expires_at).replace(" ", "T")).getTime() <= Date.now()) return null;
+  const session = await env.DB.prepare(
+    "SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id " +
+    "WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND u.disabled_at IS NULL " +
+    "AND (u.suspended_until IS NULL OR u.suspended_until <= ?)"
+  ).bind(row.session_id, row.user_id, new Date().toISOString()).first();
+  if (!session) return null;
+  await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE token_hash = ?").bind(tokenHash).run();
+  await env.DB.prepare("UPDATE user_sessions SET expires_at = ? WHERE id = ?")
+    .bind(new Date(Date.now() + 43200 * 1000).toISOString(), row.session_id).run();
+  const refreshToken = await issueRefreshToken(env, row.user_id, row.session_id);
+  return { userId: row.user_id, sessionId: row.session_id, refreshToken };
+}
+
+async function handleRefresh(request, env) {
+  if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
+  if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const rate = await authRateLimit(request, env).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
+  let body;
+  try { body = await readAuthBody(request); } catch (e) { return json({ error: e.message }, 400); }
+  const raw = typeof body.refreshToken === "string" ? body.refreshToken.trim() : "";
+  let rotated = null;
+  try { rotated = await rotateRefreshToken(env, raw); } catch { rotated = null; }
+  if (!rotated) return json({ error: "UNAUTHORIZED" }, 401);
+  const accessToken = await signAccessTokenForSession(env, rotated.userId, rotated.sessionId);
+  return json({ accessToken, tokenType: "Bearer", expiresIn: 43200, refreshToken: rotated.refreshToken });
+}
+
 async function issueSession(env, userId) {
   if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) throw new Error("AUTH_NOT_CONFIGURED");
   const now = Math.floor(Date.now() / 1000);
@@ -228,7 +303,15 @@ async function issueSession(env, userId) {
   await env.DB.prepare(
     "INSERT INTO user_sessions (id, user_id, token_hash, device_label, expires_at) VALUES (?, ?, ?, ?, ?)"
   ).bind(sessionId, userId, await sha256Base64(token), "Private Chat client", expiresAt).run();
-  return { accessToken: token, tokenType: "Bearer", expiresIn: 43200 };
+  let refreshToken = null;
+  try {
+    refreshToken = await issueRefreshToken(env, userId, sessionId);
+  } catch (error) {
+    console.error("PrivateChat refresh token issue failed", JSON.stringify({ name: error?.name || "Error" }));
+  }
+  const session = { accessToken: token, tokenType: "Bearer", expiresIn: 43200 };
+  if (refreshToken) session.refreshToken = refreshToken;
+  return session;
 }
 
 async function authRateLimit(request, env) {
@@ -3693,6 +3776,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/auth/register") response = await handleRegister(request, env);
       else if (request.method === "POST" && url.pathname === "/v1/auth/verify-email") response = await handleVerifyEmail(request, env);
       else if (request.method === "POST" && url.pathname === "/v1/auth/login") response = await handleLogin(request, env);
+      else if (request.method === "POST" && url.pathname === "/v1/auth/refresh") response = await handleRefresh(request, env);
       else if (request.method === "GET" && url.pathname === "/v1/auth/me") response = await handleMe(request, env);
       else if (request.method === "POST" && url.pathname === "/v1/auth/logout") response = await handleLogout(request, env);
       else if (request.method === "POST" && url.pathname === "/v1/ai/chat") response = await handleChat(request, env);
