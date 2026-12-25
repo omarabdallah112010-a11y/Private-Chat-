@@ -2699,3 +2699,46 @@ button.bubble-status-ref { cursor: pointer; }
 
 .chat-message.mine .bubble-status-ref .bubble-quote-name,
 .chat-message.mine .bubble-status-ref .bubble-quote-text { color: rgba(255, 255, 255, .92); }
+
+/* --- group roster: adding and removing people -------------------------- */
+.group-add-member {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.group-add-member input {
+  flex: 1;
+  height: 38px;
+  min-height: 38px;
+  font-size: 13px;
+  font-family: var(--pc-font-num);
+}
+
+.group-add-member .primary-button {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.group-member-remove {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--pc-r-pill);
+  border: 1px solid rgba(179, 38, 30, .28);
+  background: var(--pc-danger-soft);
+  color: var(--pc-danger);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.group-member-remove:hover { background: rgba(179, 38, 30, .16); }
+
+body[data-theme="dark"] .group-member-remove {
+  border-color: rgba(255, 138, 128, .35);
+  background: rgba(255, 138, 128, .12);
+  color: var(--pc-danger);
+}

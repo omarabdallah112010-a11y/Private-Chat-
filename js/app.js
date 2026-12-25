@@ -191,12 +191,15 @@
 
   function openLocalDb() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("PrivateChatLocalVault", 2);
+      const request = indexedDB.open("PrivateChatLocalVault", 3);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities");
         if (!db.objectStoreNames.contains("conversationKeys")) db.createObjectStore("conversationKeys");
         if (!db.objectStoreNames.contains("peerKeys")) db.createObjectStore("peerKeys");
+        // Raw group-key bytes, kept so a member added later can be given the key:
+        // an imported CryptoKey cannot be exported again.
+        if (!db.objectStoreNames.contains("conversationKeyBytes")) db.createObjectStore("conversationKeyBytes");
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -395,6 +398,8 @@
         );
         key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
         await vaultPut("conversationKeys", conversation.id, key);
+        // Adding a member later needs the raw bytes: an imported key cannot be exported.
+        await vaultPut("conversationKeyBytes", conversation.id, b64(new Uint8Array(rawKey)));
       }
       state.conversationKey = key;
     }
@@ -2212,6 +2217,8 @@
     $("#toggle-pin").setAttribute("aria-pressed", String(pinned));
     $("#toggle-mute").setAttribute("aria-pressed", String(muted));
     const isGroup = state.active?.type === "group";
+    const leaveRow = $("#leave-group");
+    if (leaveRow) leaveRow.hidden = !isGroup;
     const membersRow = $("#open-group-members");
     if (membersRow) {
       membersRow.hidden = !isGroup;
@@ -2220,7 +2227,18 @@
     }
   }
 
-  // The roster behind the group header: who is in it and who created it.
+  function myGroupRole(members) {
+    const me = (members || []).find((member) => member.id === state.user?.id);
+    return me?.role || null;
+  }
+
+  function canManageGroup(members) {
+    const role = myGroupRole(members);
+    return role === "owner" || role === "admin";
+  }
+
+  // The roster behind the group header: who is in it, who created it, and — for an
+  // owner or admin — adding and removing people.
   async function openGroupMembers() {
     if (!state.active || state.active.type !== "group") return;
     const members = await loadGroupMembers(state.active, { force: true })
@@ -2229,6 +2247,8 @@
     host.replaceChildren();
     $("#group-members-title").textContent = state.active.title || "أعضاء المجموعة";
     $("#group-members-subtitle").textContent = members.length ? memberCountLabel(members.length) : "لا يوجد أعضاء بعد";
+    const canManage = canManageGroup(members);
+    $("#group-add-member").hidden = !canManage;
     for (const member of members) {
       const row = document.createElement("li");
       row.className = "group-member tone-" + memberTone(member.id);
@@ -2244,12 +2264,102 @@
       copy.append(name, meta);
       const role = document.createElement("span");
       role.className = "group-member-role";
-      const roleLabel = member.isCreator || member.role === "owner" ? "المالك" : "عضو";
+      const isOwner = Boolean(member.isCreator) || member.role === "owner";
+      const roleLabel = isOwner ? "المالك" : "عضو";
       role.textContent = member.id === state.user?.id ? roleLabel + " · أنت" : roleLabel;
       row.append(avatar, copy, role);
+      const isMe = member.id === state.user?.id;
+      if (canManage && !isMe && !isOwner) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "group-member-remove";
+        remove.textContent = "إزالة";
+        remove.setAttribute("aria-label", "إزالة " + (member.username || member.privateId || "عضو"));
+        remove.addEventListener("click", () => {
+          removeGroupMember(member).catch((error) => status(error.message, true));
+        });
+        row.append(remove);
+      }
       host.append(row);
     }
     openDialog("#group-members-dialog");
+  }
+
+  // Adding someone means handing them the current group key, wrapped for their
+  // public key, so the server stores an envelope they can open.
+  // The raw group key, from the vault or by unwrapping this member's envelope once.
+  async function groupKeyBytes(conversation) {
+    const cached = await vaultGet("conversationKeyBytes", conversation.id).catch(() => null);
+    if (cached) return cached;
+    const envelopeResponse = await api("/v1/conversations/" + encodeURIComponent(conversation.id) + "/key-envelope");
+    const envelope = decodeJson(envelopeResponse.envelope);
+    const wrappingKey = await deriveAesKey(
+      state.identityPrivateKey, envelope.ephemeralPublicKey,
+      conversation.id + ":" + state.user.privateId, "PrivateChat group envelope v1"
+    );
+    const rawKey = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(envelope.iv) }, wrappingKey, unb64(envelope.ciphertext)
+    );
+    const encoded = b64(new Uint8Array(rawKey));
+    await vaultPut("conversationKeyBytes", conversation.id, encoded).catch(() => {});
+    return encoded;
+  }
+
+  async function addGroupMember(privateId) {
+    if (!state.active || state.active.type !== "group") return;
+    if (!/^(?:\d{2,10}|0)$/.test(privateId)) throw new Error("اكتب Private ID صحيحًا: من رقمين إلى 10 أرقام.");
+    const raw = await groupKeyBytes(state.active);
+    if (!raw) throw new Error("مفتاح المجموعة مش متاح على الجهاز. افتح المجموعة تاني وجرب.");
+    const keyResponse = await api("/v1/users/" + encodeURIComponent(privateId) + "/key");
+    const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const wrappingKey = await deriveAesKey(
+      ephemeral.privateKey, keyResponse.publicKey, state.active.id + ":" + privateId, "PrivateChat group envelope v1"
+    );
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, unb64(raw));
+    const envelope = encodeJson({
+      ephemeralPublicKey: await crypto.subtle.exportKey("jwk", ephemeral.publicKey),
+      iv: b64(iv),
+      ciphertext: b64(new Uint8Array(ciphertext))
+    });
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/members", {
+      method: "POST",
+      body: JSON.stringify({ members: [{ privateId, envelope }] })
+    });
+    await loadGroupMembers(state.active, { force: true }).catch(() => {});
+    await refreshConversations();
+    await renderMessages();
+    await openGroupMembers();
+    status("تمت إضافة العضو للمجموعة.");
+  }
+
+  async function removeGroupMember(member) {
+    if (!state.active || state.active.type !== "group") return;
+    const label = member.username || member.privateId || "العضو";
+    if (!confirm("إزالة " + label + " من المجموعة؟ مش هيرجع يشوف رسايلها.")) return;
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/members/" +
+      encodeURIComponent(member.privateId), { method: "DELETE" });
+    await loadGroupMembers(state.active, { force: true }).catch(() => {});
+    await refreshConversations();
+    await renderMessages();
+    await openGroupMembers();
+    status("تمت إزالة " + label + " من المجموعة.");
+  }
+
+  async function leaveGroup() {
+    if (!state.active || state.active.type !== "group") return;
+    if (!confirm("خروج من المجموعة؟ مش هتشوف رسايلها تاني.")) return;
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/leave", { method: "POST", body: "{}" });
+    const conversationId = state.active.id;
+    state.groupMembers.delete(conversationId);
+    state.active = null;
+    $("#active-chat").hidden = true;
+    $("#chat-empty").hidden = false;
+    $("#messenger").classList.remove("mobile-chat-open");
+    closeDialog("#chat-menu-dialog");
+    await refreshConversations();
+    renderConversations();
+    status("خرجت من المجموعة.");
   }
 
   function openChatMenu() {
@@ -2382,6 +2492,7 @@
       });
       try {
         await vaultPut("conversationKeys", created.conversationId, groupKey);
+        await vaultPut("conversationKeyBytes", created.conversationId, b64(rawGroupKey));
       } catch {
         // The creator envelope was committed with the group, so it can be fetched
         // and unwrapped if local group-key caching is unavailable.
@@ -3776,6 +3887,20 @@
       openGroupMembers().catch((error) => status(error.message, true));
     });
     $("#close-group-members").addEventListener("click", () => closeDialog("#group-members-dialog"));
+    $("#group-add-submit").addEventListener("click", () => {
+      const input = $("#group-add-private-id");
+      const privateId = input.value.trim();
+      addGroupMember(privateId).then(() => { input.value = ""; }).catch((error) => status(error.message, true));
+    });
+    $("#group-add-private-id").addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      $("#group-add-submit").click();
+    });
+    $("#leave-group").addEventListener("click", () => {
+      closeDialog("#chat-menu-dialog");
+      leaveGroup().catch((error) => status(error.message, true));
+    });
     $("#toggle-pin").addEventListener("click", () => {
       setConversationPreference("pin", !state.active?.pinnedAt).catch((error) => status(error.message, true));
     });

@@ -841,6 +841,147 @@ async function handleConversationPreference(request, env, conversationId, action
   return json({ error: "INVALID_PREFERENCE" }, 400);
 }
 
+const MAX_GROUP_MEMBERS = 50;
+
+async function conversationRole(env, conversationId, userId) {
+  const row = await env.DB.prepare(
+    "SELECT member_role AS role FROM conversation_members " +
+    "WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+  ).bind(conversationId, userId).first();
+  return row ? row.role : null;
+}
+
+// Adding someone to a group needs two things the server cannot invent: their
+// account, and an envelope of the current group key wrapped for them. A member
+// added without an envelope could never read the thread.
+async function handleAddGroupMembers(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  const role = await conversationRole(env, conversationId, identity.userId);
+  if (!role) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (role !== "owner" && role !== "admin") return json({ error: "NOT_GROUP_ADMIN" }, 403);
+  const conversation = await env.DB.prepare(
+    "SELECT id, conversation_type AS type, created_by AS createdBy FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.type !== "group") return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  let body;
+  try { body = await readJsonBody(request, 64000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const entries = Array.isArray(body.members) ? body.members : [];
+  if (!entries.length || entries.length > MAX_GROUP_MEMBERS) return json({ error: "INVALID_GROUP_MEMBERS" }, 400);
+  const byPrivateId = new Map();
+  for (const entry of entries) {
+    const privateId = entry && typeof entry.privateId === "string" ? entry.privateId : "";
+    const envelope = entry && typeof entry.envelope === "string" ? entry.envelope : "";
+    if (!isValidPrivateId(privateId) || !/^[A-Za-z0-9_-]{40,4096}$/.test(envelope)) {
+      return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
+    }
+    byPrivateId.set(privateId, envelope);
+  }
+  const ids = [...byPrivateId.keys()];
+  const placeholders = ids.map(() => "?").join(",");
+  const found = await env.DB.prepare(
+    "SELECT id, private_id AS privateId FROM users WHERE disabled_at IS NULL AND private_id IN (" + placeholders + ")"
+  ).bind(...ids).all();
+  if ((found.results || []).length !== ids.length) return json({ error: "GROUP_MEMBER_NOT_FOUND" }, 404);
+  const total = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
+  ).bind(conversationId).first();
+  const currentIds = new Set((await env.DB.prepare(
+    "SELECT user_id AS userId FROM conversation_members WHERE conversation_id = ? AND left_at IS NULL"
+  ).bind(conversationId).all()).results?.map(row => row.userId) || []);
+  const fresh = (found.results || []).filter(member => !currentIds.has(member.id));
+  if (Number(total?.total || 0) + fresh.length > MAX_GROUP_MEMBERS) return json({ error: "GROUP_FULL" }, 409);
+  if (!fresh.length) return json({ error: "ALREADY_A_MEMBER" }, 409);
+  const statements = [];
+  for (const member of fresh) {
+    statements.push(env.DB.prepare(
+      "INSERT INTO conversation_members (conversation_id, user_id, member_role, joined_at, left_at) " +
+      "VALUES (?, ?, 'member', CURRENT_TIMESTAMP, NULL) " +
+      "ON CONFLICT(conversation_id, user_id) DO UPDATE SET left_at = NULL, joined_at = CURRENT_TIMESTAMP, member_role = 'member'"
+    ).bind(conversationId, member.id));
+    statements.push(env.DB.prepare(
+      "INSERT OR REPLACE INTO conversation_key_envelopes (conversation_id, recipient_id, sender_id, envelope, key_version) " +
+      "VALUES (?, ?, ?, ?, 1)"
+    ).bind(conversationId, member.id, identity.userId, byPrivateId.get(member.privateId)));
+  }
+  await env.DB.batch(statements);
+  await writeSecurityEvent(env, identity.userId, "group_members_added");
+  return json({ ok: true, conversationId, added: fresh.map(member => member.privateId) }, 201);
+}
+
+async function handleRemoveGroupMember(request, env, conversationId, privateId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!isValidPrivateId(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  const role = await conversationRole(env, conversationId, identity.userId);
+  if (!role) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (role !== "owner" && role !== "admin") return json({ error: "NOT_GROUP_ADMIN" }, 403);
+  const conversation = await env.DB.prepare(
+    "SELECT id, conversation_type AS type, created_by AS createdBy FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.type !== "group") return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const target = await env.DB.prepare(
+    "SELECT id FROM users WHERE private_id = ? AND disabled_at IS NULL"
+  ).bind(privateId).first();
+  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (target.id === conversation.createdBy) return json({ error: "CANNOT_REMOVE_OWNER" }, 403);
+  if (target.id === identity.userId) return json({ error: "USE_LEAVE_INSTEAD" }, 400);
+  const member = await conversationRole(env, conversationId, target.id);
+  if (!member) return json({ error: "NOT_A_MEMBER" }, 404);
+  if (member === "owner") return json({ error: "CANNOT_REMOVE_OWNER" }, 403);
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE conversation_members SET left_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+    ).bind(conversationId, target.id),
+    // A removed member must not be able to fetch the group key again.
+    env.DB.prepare(
+      "DELETE FROM conversation_key_envelopes WHERE conversation_id = ? AND recipient_id = ?"
+    ).bind(conversationId, target.id)
+  ]);
+  await writeSecurityEvent(env, identity.userId, "group_member_removed");
+  return json({ ok: true, conversationId, removed: privateId });
+}
+
+// Leaving is open to every member. An owner who leaves hands the group to the
+// longest-standing remaining member so the group is never left without one.
+async function handleLeaveGroup(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  const role = await conversationRole(env, conversationId, identity.userId);
+  if (!role) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const conversation = await env.DB.prepare(
+    "SELECT id, conversation_type AS type FROM conversations WHERE id = ?"
+  ).bind(conversationId).first();
+  if (!conversation || conversation.type !== "group") return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  const successor = role === "owner"
+    ? await env.DB.prepare(
+        "SELECT m.user_id AS userId FROM conversation_members m " +
+        "WHERE m.conversation_id = ? AND m.user_id <> ? AND m.left_at IS NULL " +
+        "ORDER BY m.joined_at ASC LIMIT 1"
+      ).bind(conversationId, identity.userId).first()
+    : null;
+  const statements = [
+    env.DB.prepare(
+      "UPDATE conversation_members SET left_at = CURRENT_TIMESTAMP WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL"
+    ).bind(conversationId, identity.userId),
+    env.DB.prepare(
+      "DELETE FROM conversation_key_envelopes WHERE conversation_id = ? AND recipient_id = ?"
+    ).bind(conversationId, identity.userId)
+  ];
+  if (successor) {
+    statements.push(env.DB.prepare(
+      "UPDATE conversation_members SET member_role = 'owner' WHERE conversation_id = ? AND user_id = ?"
+    ).bind(conversationId, successor.userId));
+    statements.push(env.DB.prepare(
+      "UPDATE conversations SET created_by = ? WHERE id = ?"
+    ).bind(successor.userId, conversationId));
+  }
+  await env.DB.batch(statements);
+  await writeSecurityEvent(env, identity.userId, "group_member_left");
+  return json({ ok: true, conversationId, left: true, newOwner: successor ? successor.userId : null });
+}
+
 // Who is in this conversation, for members only. A group thread needs names next to
 // each bubble and a roster the owner can look at; the ids here are the same sender ids
 // the message list already carries, so nothing new is exposed to a member.
@@ -2598,6 +2739,11 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
   let membersMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members$/);
   if (membersMatch && request.method === "GET") return handleConversationMembers(request, env, decodeURIComponent(membersMatch[1]));
+  if (membersMatch && request.method === "POST") return handleAddGroupMembers(request, env, decodeURIComponent(membersMatch[1]));
+  let memberMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members\/(\d{2,10})$/);
+  if (memberMatch && request.method === "DELETE") return handleRemoveGroupMember(request, env, decodeURIComponent(memberMatch[1]), memberMatch[2]);
+  let leaveMatch = path.match(/^\/v1\/conversations\/([^/]+)\/leave$/);
+  if (leaveMatch && request.method === "POST") return handleLeaveGroup(request, env, decodeURIComponent(leaveMatch[1]));
   let preferenceMatch = path.match(/^\/v1\/conversations\/([^/]+)\/(pin|mute)$/);
   if (preferenceMatch && request.method === "POST") {
     return handleConversationPreference(request, env, decodeURIComponent(preferenceMatch[1]), preferenceMatch[2]);

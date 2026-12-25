@@ -314,6 +314,7 @@
         <button id="toggle-mute" class="chat-menu-row" type="button"><span class="chat-menu-label">كتم الإشعارات</span><span class="chat-menu-state" id="mute-state">غير مكتومة</span></button>
         <p class="field-hint">التثبيت بيفضل المحادثة في أعلى القائمة، والكتم بيوقف إشعارات هذه المحادثة بس.</p>
         <div class="chat-menu-separator" role="separator" aria-hidden="true"></div>
+        <button id="leave-group" class="chat-menu-row danger" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg><span class="chat-menu-label">خروج من المجموعة</span></button>
         <button id="open-group-members" class="chat-menu-row" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg><span class="chat-menu-label">أعضاء المجموعة</span><span class="chat-menu-state" id="group-member-count"></span></button>
         <button id="block-peer" class="chat-menu-row danger" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="chat-menu-label">حظر الحساب</span></button>
       </div>
@@ -323,6 +324,10 @@
       <div class="dialog-card">
         <div class="dialog-heading"><h2 id="group-members-title">أعضاء المجموعة</h2><button id="close-group-members" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
         <p id="group-members-subtitle" class="field-hint"></p>
+        <div id="group-add-member" class="group-add-member" hidden>
+          <input id="group-add-private-id" inputmode="numeric" maxlength="10" placeholder="Private ID للعضو الجديد">
+          <button id="group-add-submit" class="primary-button" type="button">إضافة</button>
+        </div>
         <ul id="group-members-list" class="group-members-list"></ul>
       </div>
     </dialog>
