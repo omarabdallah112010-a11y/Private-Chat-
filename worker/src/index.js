@@ -986,8 +986,21 @@ async function handleListMessages(request, env, conversationId) {
   const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "50", 10);
   const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 50;
   const before = url.searchParams.get("before");
+  const beforeId = url.searchParams.get("beforeId");
   let result;
-  if (before && before.length <= 40) {
+  if (before && before.length <= 40 && beforeId && beforeId.length <= 80) {
+    // Composite cursor: two messages can share a millisecond, so the page boundary is
+    // (created_at, insertion order) rather than the timestamp alone. Without this a
+    // page could skip a message that shares its timestamp with the last one returned.
+    result = await env.DB.prepare(
+      "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
+      "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
+      "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
+      "AND (created_at < ? OR (created_at = ? AND rowid < (SELECT rowid FROM encrypted_messages WHERE id = ? AND conversation_id = ?))) " +
+      "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
+      "ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    ).bind(conversationId, before, before, beforeId, conversationId, identity.userId, limit).all();
+  } else if (before && before.length <= 40) {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
       "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +

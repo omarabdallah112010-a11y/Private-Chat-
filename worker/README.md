@@ -78,7 +78,7 @@ Recovery limitation: there is no encrypted key backup, device migration, verifie
 - POST /v1/conversations/group
 - GET /v1/conversations
 - POST /v1/conversations/{id}/messages
-- GET /v1/conversations/{id}/messages
+- GET /v1/conversations/{id}/messages (page back with ?before=<createdAt>&beforeId=<messageId>)
 - POST /v1/users/{privateId}/block and DELETE to unblock
 - GET /v1/blocks
 - POST /v1/reports/messages
