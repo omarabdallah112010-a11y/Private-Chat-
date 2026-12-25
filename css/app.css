@@ -2500,3 +2500,117 @@ body[data-theme="dark"] .chat-more-menu { background: var(--pc-surface); border-
 .chat-menu-row.danger .chat-menu-label { font-weight: 700; }
 .chat-menu-row.danger svg { width: 17px; height: 17px; }
 body[data-theme="dark"] .chat-menu-row.danger { color: #ff9a91; border-color: rgba(255, 154, 145, .3); background: rgba(239, 106, 94, .12); }
+
+/* --- group thread: who wrote what -------------------------------------- */
+/* Six stable tones, so a member keeps the same colour down the whole thread.
+   The tone classes sit on the bubble (for the sender row) and on the roster row. */
+.tone-0 { --member-ink: #0a7d7e; --member-a: #35d6c4; --member-b: #0a8586; }
+.tone-1 { --member-ink: #1d6fa5; --member-a: #6fc7ff; --member-b: #1d6fa5; }
+.tone-2 { --member-ink: #2b8a52; --member-a: #8fe3a8; --member-b: #2b8a52; }
+.tone-3 { --member-ink: #a86a20; --member-a: #f3c67a; --member-b: #b3752a; }
+.tone-4 { --member-ink: #6b4bb0; --member-a: #c3a8f5; --member-b: #6b4bb0; }
+.tone-5 { --member-ink: #a84a63; --member-a: #f5a8b8; --member-b: #a84a63; }
+
+body[data-theme="dark"] .tone-0 { --member-ink: #7ff0e2; }
+body[data-theme="dark"] .tone-1 { --member-ink: #9bd8ff; }
+body[data-theme="dark"] .tone-2 { --member-ink: #a8ecbb; }
+body[data-theme="dark"] .tone-3 { --member-ink: #f7d79a; }
+body[data-theme="dark"] .tone-4 { --member-ink: #d5c1fb; }
+body[data-theme="dark"] .tone-5 { --member-ink: #f9c3ce; }
+
+.chat-message.group-bubble { padding-top: 9px; }
+
+.bubble-sender {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.sender-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1;
+  background: linear-gradient(150deg, var(--member-a, #35d6c4), var(--member-b, #0a8586));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .45);
+}
+
+.sender-name {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  color: var(--member-ink, var(--pc-brand-700));
+}
+
+/* The roster behind the group header. */
+.group-members-dialog .dialog-card { max-height: 82vh; }
+
+.group-members-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 56vh;
+  overflow-y: auto;
+}
+
+.group-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--pc-r-md);
+}
+
+.group-member .sender-avatar {
+  width: 36px;
+  height: 36px;
+  flex-basis: 36px;
+  font-size: 14px;
+}
+
+.group-member-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.group-member-copy strong {
+  font-size: 14px;
+  color: var(--pc-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-member-copy small {
+  font-size: 11.5px;
+  color: var(--pc-muted);
+  font-family: var(--pc-font-num);
+}
+
+.group-member-role {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: var(--pc-r-pill);
+  background: rgba(10, 133, 134, .12);
+  color: var(--pc-brand-700);
+}
+
+body[data-theme="dark"] .group-member-role {
+  background: rgba(47, 208, 196, .16);
+  color: var(--pc-accent-soft);
+}

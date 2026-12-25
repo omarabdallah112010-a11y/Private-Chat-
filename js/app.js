@@ -27,6 +27,7 @@
     searchMatches: [],
     searchIndex: 0,
     conversationKey: null,
+    groupMembers: new Map(),
     statusTimer: null,
     adminRole: null,
     pollTimer: null,
@@ -64,7 +65,9 @@
   const decodeJson = (value) => JSON.parse(decoder.decode(unb64(value)));
 
   function parseServerDate(value) {
-    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) {
+    // Stored timestamps are UTC without a zone: "YYYY-MM-DD HH:MM:SS" on older rows and
+    // "YYYY-MM-DD HH:MM:SS.SSS" on newer ones. Both need the Z added before parsing.
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value)) {
       return new Date(value.replace(" ", "T") + "Z");
     }
     return new Date(value);
@@ -720,6 +723,11 @@
     }
     const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
     const messages = data.messages || [];
+    // A group thread opened from a push or a reload has no roster yet, and without it
+    // every bubble would be attributed to an anonymous member.
+    if (state.active.type === "group" && !state.groupMembers.has(state.active.id)) {
+      await loadGroupMembers(state.active).catch(() => {});
+    }
     const readsSignature = (data.reads || []).map((read) => read.userId + "@" + (read.lastReadAt || "")).join(",");
     const signature = readsSignature + "|" + messages.map((message) => message.id + ":" + message.createdAt + ":" +
       (message.replyToMessageId || "") + ":" +
@@ -751,9 +759,17 @@
     }));
     indexConversation(state.active.id, decodedMessages.map(({ message, text }) => ({ id: message.id, text, ts: message.createdAt })));
     const textById = new Map(decodedMessages.map(({ message, text }) => [message.id, { text, senderId: message.senderId }]));
+    const groupThread = state.active.type === "group";
+    let previousSenderId = null;
     for (const { message, text } of decodedMessages) {
       const bubble = document.createElement("article");
       bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
+      if (groupThread && message.senderId !== state.user.id) {
+        bubble.classList.add("group-bubble", "tone-" + memberTone(message.senderId));
+        // Name the sender once per run of messages, not on every bubble.
+        if (previousSenderId !== message.senderId) bubble.append(buildSenderRow(message.senderId));
+      }
+      previousSenderId = message.senderId;
       bubble.dataset.messageId = message.id;
       bubble.tabIndex = 0;
       bubble.setAttribute("role", "button");
@@ -766,7 +782,7 @@
         const quoteName = document.createElement("span");
         quoteName.className = "bubble-quote-name";
         quoteName.textContent = quoted
-          ? (quoted.senderId === state.user.id ? "أنت" : (state.active.peer?.username || state.active.title || "الطرف الآخر"))
+          ? senderLabel(quoted.senderId)
           : "رسالة سابقة";
         const quoteText = document.createElement("span");
         quoteText.className = "bubble-quote-text";
@@ -935,8 +951,7 @@
   function openMessageActions(message, text) {
     state.pendingMessage = { message, text };
     const excerpt = $("#message-actions-excerpt");
-    const who = message.senderId === state.user.id ? "أنت" : (state.active?.peer?.username || "الطرف الآخر");
-    excerpt.textContent = who + ": " + (text.length > 140 ? text.slice(0, 140) + "…" : text);
+    excerpt.textContent = senderLabel(message.senderId) + ": " + (text.length > 140 ? text.slice(0, 140) + "…" : text);
     const mine = (message.decodedReactions || []).find((reaction) => reaction.userId === state.user.id);
     const unreact = $("#message-action-unreact");
     if (unreact) unreact.hidden = !mine;
@@ -954,12 +969,13 @@
     state.replyTo = {
       id: pending.message.id,
       text: pending.text,
+      senderId: pending.message.senderId,
       mine: pending.message.senderId === state.user.id
     };
     const preview = $("#reply-preview");
     const label = $("#reply-preview-label");
     const body = $("#reply-preview-text");
-    if (label) label.textContent = state.replyTo.mine ? "رد على رسالتك" : "رد على " + (state.active?.peer?.username || "الطرف الآخر");
+    if (label) label.textContent = state.replyTo.mine ? "رد على رسالتك" : "رد على " + senderLabel(state.replyTo.senderId);
     if (body) body.textContent = state.replyTo.text.length > 120 ? state.replyTo.text.slice(0, 120) + "…" : state.replyTo.text;
     if (preview) preview.hidden = false;
     closeDialog("#message-actions-dialog");
@@ -1662,7 +1678,7 @@
   function renderTyping() {
     const subtitle = $("#chat-subtitle");
     if (!subtitle || !state.active) return;
-    const base = state.active.type === "group" ? "مجموعة مشفّرة تجريبيًا" : "محادثة فردية";
+    const base = conversationSubtitle(state.active);
     const count = (state.typingUsers || []).length;
     if (!count) {
       subtitle.textContent = base;
@@ -1681,6 +1697,72 @@
     const text = String(label || "").trim();
     avatar.textContent = text ? text.slice(0, 1).toUpperCase() : "";
     avatar.hidden = !text;
+  }
+
+  // --- who is in the group ----------------------------------------------
+  // A group bubble has to say who wrote it, and the header should say how many
+  // people are in it. The roster is fetched once per conversation and cached.
+  const MEMBER_TONES = 6;
+  function memberTone(seed) {
+    const text = String(seed || "");
+    let hash = 0;
+    for (let index = 0; index < text.length; index += 1) hash = (hash * 31 + text.charCodeAt(index)) % 9973;
+    return hash % MEMBER_TONES;
+  }
+
+  async function loadGroupMembers(conversation, { force = false } = {}) {
+    if (!conversation || conversation.type !== "group") return [];
+    if (!force && state.groupMembers.has(conversation.id)) return state.groupMembers.get(conversation.id);
+    const data = await api("/v1/conversations/" + encodeURIComponent(conversation.id) + "/members");
+    const members = Array.isArray(data.members) ? data.members : [];
+    state.groupMembers.set(conversation.id, members);
+    return members;
+  }
+
+  function groupMember(senderId) {
+    if (!state.active || state.active.type !== "group") return null;
+    const members = state.groupMembers.get(state.active.id) || [];
+    return members.find((member) => member.id === senderId) || null;
+  }
+
+  // The one place that decides how a message is attributed on screen.
+  function senderLabel(senderId) {
+    if (state.user && senderId === state.user.id) return "أنت";
+    if (state.active?.type === "group") {
+      const member = groupMember(senderId);
+      if (member) return member.username || member.privateId || "عضو";
+      return "عضو في المجموعة";
+    }
+    return state.active?.peer?.username || state.active?.peer?.privateId || "الطرف الآخر";
+  }
+
+  function memberCountLabel(count) {
+    if (!count) return "";
+    if (count === 1) return "عضو واحد";
+    if (count === 2) return "عضوين";
+    return count + " أعضاء";
+  }
+
+  function conversationSubtitle(conversation) {
+    if (!conversation) return "";
+    if (conversation.type !== "group") return "محادثة فردية";
+    const cached = state.groupMembers.get(conversation.id);
+    const count = cached ? cached.length : conversation.memberCount;
+    return count ? "مجموعة · " + memberCountLabel(count) : "مجموعة";
+  }
+
+  function buildSenderRow(senderId) {
+    const label = senderLabel(senderId);
+    const row = document.createElement("div");
+    row.className = "bubble-sender tone-" + memberTone(senderId);
+    const avatar = document.createElement("span");
+    avatar.className = "sender-avatar";
+    avatar.textContent = label.slice(0, 1).toUpperCase();
+    const name = document.createElement("span");
+    name.className = "sender-name";
+    name.textContent = label;
+    row.append(avatar, name);
+    return row;
   }
 
   function openAiConversation() {
@@ -1951,6 +2033,45 @@
     $("#toggle-mute").classList.toggle("on", muted);
     $("#toggle-pin").setAttribute("aria-pressed", String(pinned));
     $("#toggle-mute").setAttribute("aria-pressed", String(muted));
+    const isGroup = state.active?.type === "group";
+    const membersRow = $("#open-group-members");
+    if (membersRow) {
+      membersRow.hidden = !isGroup;
+      const members = isGroup ? state.groupMembers.get(state.active.id) : null;
+      $("#group-member-count").textContent = members ? memberCountLabel(members.length) : "";
+    }
+  }
+
+  // The roster behind the group header: who is in it and who created it.
+  async function openGroupMembers() {
+    if (!state.active || state.active.type !== "group") return;
+    const members = await loadGroupMembers(state.active, { force: true })
+      .catch(() => state.groupMembers.get(state.active.id) || []);
+    const host = $("#group-members-list");
+    host.replaceChildren();
+    $("#group-members-title").textContent = state.active.title || "أعضاء المجموعة";
+    $("#group-members-subtitle").textContent = members.length ? memberCountLabel(members.length) : "لا يوجد أعضاء بعد";
+    for (const member of members) {
+      const row = document.createElement("li");
+      row.className = "group-member tone-" + memberTone(member.id);
+      const avatar = document.createElement("span");
+      avatar.className = "sender-avatar";
+      avatar.textContent = String(member.username || member.privateId || "?").slice(0, 1).toUpperCase();
+      const copy = document.createElement("div");
+      copy.className = "group-member-copy";
+      const name = document.createElement("strong");
+      name.textContent = member.username || member.privateId || "عضو";
+      const meta = document.createElement("small");
+      meta.textContent = "Private ID: " + (member.privateId || "—");
+      copy.append(name, meta);
+      const role = document.createElement("span");
+      role.className = "group-member-role";
+      const roleLabel = member.isCreator || member.role === "owner" ? "المالك" : "عضو";
+      role.textContent = member.id === state.user?.id ? roleLabel + " · أنت" : roleLabel;
+      row.append(avatar, copy, role);
+      host.append(row);
+    }
+    openDialog("#group-members-dialog");
   }
 
   function openChatMenu() {
@@ -1981,9 +2102,14 @@
     $("#chat-title").textContent = conversation.type === "direct"
       ? (conversation.peer?.username || conversation.peer?.privateId || "محادثة فردية")
       : (conversation.title || "مجموعة");
-    $("#chat-subtitle").textContent = conversation.type === "group" ? "مجموعة مشفّرة تجريبيًا" : "محادثة فردية";
+    // The roster is fetched before the first paint so every bubble can carry a name.
+    if (conversation.type === "group") {
+      await loadGroupMembers(conversation, { force: true }).catch(() => {});
+    }
+    $("#chat-subtitle").textContent = conversationSubtitle(conversation);
     setChatAvatar($("#chat-title").textContent);
     $("#block-peer").hidden = conversation.type !== "direct";
+    $("#open-group-members").hidden = conversation.type !== "group";
     $("#start-call").hidden = conversation.type !== "direct";
     renderConversations();
     try { await renderMessages(); }
@@ -3447,6 +3573,11 @@
       if (event.key === "Escape" && !$("#chat-more-menu").hidden) closeChatMoreMenu();
     });
     $("#close-chat-menu").addEventListener("click", () => closeDialog("#chat-menu-dialog"));
+    $("#open-group-members").addEventListener("click", () => {
+      closeDialog("#chat-menu-dialog");
+      openGroupMembers().catch((error) => status(error.message, true));
+    });
+    $("#close-group-members").addEventListener("click", () => closeDialog("#group-members-dialog"));
     $("#toggle-pin").addEventListener("click", () => {
       setConversationPreference("pin", !state.active?.pinnedAt).catch((error) => status(error.message, true));
     });

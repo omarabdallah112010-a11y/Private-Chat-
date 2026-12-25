@@ -841,6 +841,35 @@ async function handleConversationPreference(request, env, conversationId, action
   return json({ error: "INVALID_PREFERENCE" }, 400);
 }
 
+// Who is in this conversation, for members only. A group thread needs names next to
+// each bubble and a roster the owner can look at; the ids here are the same sender ids
+// the message list already carries, so nothing new is exposed to a member.
+async function handleConversationMembers(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) {
+    return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  }
+  const rows = await env.DB.prepare(
+    "SELECT u.id AS id, u.private_id AS privateId, u.username AS username, m.member_role AS role, " +
+    "m.joined_at AS joinedAt, (u.id = c.created_by) AS isCreator " +
+    "FROM conversation_members m " +
+    "JOIN conversations c ON c.id = m.conversation_id " +
+    "JOIN users u ON u.id = m.user_id " +
+    "WHERE m.conversation_id = ? AND m.left_at IS NULL " +
+    "ORDER BY isCreator DESC, m.joined_at ASC, u.username COLLATE NOCASE ASC"
+  ).bind(conversationId).all();
+  const members = (rows.results || []).map(row => ({
+    id: row.id,
+    privateId: row.privateId,
+    username: row.username,
+    role: row.role,
+    isCreator: row.isCreator === 1,
+    joinedAt: row.joinedAt
+  }));
+  return json({ ok: true, conversationId, memberCount: members.length, members });
+}
+
 async function handleListConversations(request, env) {
   const identity = await requireIdentity(request, env);
   const adminUserId = await getPrimaryAdminUserId(env);
@@ -913,17 +942,23 @@ async function handleSendMessage(request, env, conversationId) {
     if (!target) return json({ error: "REPLY_TARGET_NOT_FOUND" }, 404);
   }
   const messageId = crypto.randomUUID();
+  // Millisecond precision on purpose. The column default was second-precise, so two
+  // messages sent inside the same second fell back to a random id order and could
+  // come back swapped. The value keeps the "YYYY-MM-DD HH:MM:SS.SSS" shape, which
+  // still sorts correctly against the older second-precise rows.
+  const createdAt = new Date().toISOString().replace("T", " ").replace("Z", "");
   await env.DB.prepare(
     "INSERT INTO encrypted_messages " +
-    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id) " +
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id, created_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
     messageId, conversationId, identity.userId, ciphertext, nonce, cryptoVersion,
     adminCopy ? adminCiphertext : null,
     adminCopy ? adminNonce : null,
     adminCopy ? adminSalt : null,
     adminCopy ? JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] }) : null,
-    replyToMessageId || null
+    replyToMessageId || null,
+    createdAt
   ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
   // A muted member still receives the message, just not a push notification.
@@ -939,7 +974,7 @@ async function handleSendMessage(request, env, conversationId) {
   }).catch(() => null);
   return json({ ok: true, message: {
     id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion,
-    replyToMessageId: replyToMessageId || null, createdAt: new Date().toISOString()
+    replyToMessageId: replyToMessageId || null, createdAt
   } }, 201);
 }
 
@@ -958,7 +993,7 @@ async function handleListMessages(request, env, conversationId) {
       "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
-      "ORDER BY created_at DESC, id DESC LIMIT ?"
+      "ORDER BY created_at DESC, rowid DESC LIMIT ?"
     ).bind(conversationId, before, identity.userId, limit).all();
   } else {
     result = await env.DB.prepare(
@@ -966,7 +1001,7 @@ async function handleListMessages(request, env, conversationId) {
       "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
-      "ORDER BY created_at DESC, id DESC LIMIT ?"
+      "ORDER BY created_at DESC, rowid DESC LIMIT ?"
     ).bind(conversationId, identity.userId, limit).all();
   }
   const messages = (result.results || []).reverse();
@@ -2325,6 +2360,8 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "POST" && path === "/v1/conversations/direct") return handleCreateDirect(request, env);
   if (request.method === "POST" && path === "/v1/conversations/group") return handleCreateGroup(request, env);
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
+  let membersMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members$/);
+  if (membersMatch && request.method === "GET") return handleConversationMembers(request, env, decodeURIComponent(membersMatch[1]));
   let preferenceMatch = path.match(/^\/v1\/conversations\/([^/]+)\/(pin|mute)$/);
   if (preferenceMatch && request.method === "POST") {
     return handleConversationPreference(request, env, decodeURIComponent(preferenceMatch[1]), preferenceMatch[2]);
