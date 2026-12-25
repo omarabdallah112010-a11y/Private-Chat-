@@ -9,7 +9,8 @@
     "CapacitorUpdater": {
       "appId": "com.privatechat.app",
       "defaultChannel": "production",
-      "autoUpdate": "atBackground",
+      "updateUrl": "https://omarabdallah112010-a11y.github.io/Private-Chat-/updates/updates.json",
+      "autoUpdate": "off",
       "appReadyTimeout": 20000,
       "autoDeleteFailed": true,
       "autoDeletePrevious": false,

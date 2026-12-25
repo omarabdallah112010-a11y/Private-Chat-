@@ -1,7 +1,13 @@
 import { Capacitor } from "@capacitor/core";
+import { CapacitorUpdater } from "@capgo/capacitor-updater";
 
 const REPOSITORY = "omarabdallah112010-a11y/Private-Chat-";
 const RELEASE_API = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest";
+// The web bundle is served from the project's own GitHub Pages site, so an
+// update costs nothing and needs no third-party service. The native plugin
+// posts to updateUrl, and a static host cannot answer a POST, so the check is
+// done here over plain GET and the plugin is only asked to download.
+const BUNDLE_MANIFEST_URL = "https://omarabdallah112010-a11y.github.io/Private-Chat-/updates/updates.json";
 let promptShown = false;
 
 function parseVersion(value) {
@@ -92,4 +98,48 @@ async function checkForUpdate() {
 
 window.addEventListener("privatechat:ready", () => {
   checkForUpdate().catch(() => {});
+}, { once: true });
+
+// A downloaded bundle becomes current on the next launch, and the plugin rolls
+// back unless the app confirms it started. Without this the update would be
+// applied and then silently reverted.
+async function confirmBundleStarted() {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await CapacitorUpdater.notifyAppReady();
+  } catch (error) {
+    console.info("Private Chat updater handshake skipped:", error?.message || "not available");
+  }
+}
+
+async function checkSelfHostedBundle() {
+  if (!Capacitor.isNativePlatform()) return;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7000);
+  try {
+    const current = await CapacitorUpdater.current();
+    const running = current?.bundle?.version;
+    const response = await fetch(BUNDLE_MANIFEST_URL, { cache: "no-store", signal: controller.signal });
+    if (!response.ok) return;
+    const manifest = await response.json();
+    if (!manifest || !manifest.url || !manifest.version || !manifest.checksum) return;
+    if (!isNewer(manifest.version, running)) return;
+    const bundle = await CapacitorUpdater.download({
+      url: manifest.url,
+      version: String(manifest.version),
+      checksum: String(manifest.checksum)
+    });
+    if (bundle?.id) await CapacitorUpdater.next({ id: bundle.id });
+  } catch (error) {
+    // Offline, or the manifest is not published yet: startup must never break.
+    console.info("Private Chat bundle check skipped:", error?.message || "network error");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+window.addEventListener("privatechat:ready", () => {
+  confirmBundleStarted()
+    .then(() => checkSelfHostedBundle())
+    .catch(() => {});
 }, { once: true });

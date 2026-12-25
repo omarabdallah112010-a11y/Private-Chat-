@@ -9,7 +9,8 @@
     "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "db:migrate:local": "wrangler d1 migrations apply private-chat-db --local --config worker/wrangler.toml",
     "db:migrate:remote": "wrangler d1 migrations apply private-chat-db --remote --config worker/wrangler.toml",
-    "deploy:worker": "wrangler deploy --config worker/wrangler.toml"
+    "deploy:worker": "wrangler deploy --config worker/wrangler.toml",
+    "publish:update": "node scripts/publish-update.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.0.0",

@@ -3655,7 +3655,8 @@
     meta.textContent = "Private ID: " + user.privateId + " · " + (user.email || "بريد غير متاح") +
       (user.disabledAt ? " · محظور دائمًا" : suspended ? " · موقوف مؤقتًا حتى " + suspendedUntil.toLocaleString("ar-EG") : " · نشط") +
       (user.role ? " · الدور: " + user.role : "") +
-      (user.blockedByAdmin ? " · محظور إداريًا" : "");
+      (user.blockedByAdmin ? " · محظور إداريًا" : "") +
+      (user.protected ? " · محمي" : "");
     info.append(name, meta);
     const actions = document.createElement("div");
     actions.className = "admin-actions";
@@ -3724,15 +3725,21 @@
         await refreshAdminAudit();
       });
     }
+    // Protecting an account keeps the primary admin from ever acting on it by
+    // accident, so it is a toggle the admin sets per account.
     if (state.adminRole === "admin") {
-      makeAction("تعيين دور", async () => {
-        const role = prompt("اكتب moderator أو support:");
-        if (!["moderator", "support"].includes(role)) return;
-        await api("/v1/admin/users/" + user.privateId + "/role", {
-          method: "POST", body: JSON.stringify({ role, reason: "تعيين من لوحة الإدارة" })
+      makeAction(user.protected ? "إلغاء الحماية" : "حماية الحساب", async () => {
+        const question = user.protected
+          ? "ألغي حماية حساب " + user.username + "؟"
+          : "أحمي حساب " + user.username + "؟ الحساب المحمي مايتلمسش من لوحة الإدارة.";
+        if (!window.confirm(question)) return;
+        await api("/v1/admin/users/" + user.privateId + (user.protected ? "/unprotect" : "/protect"), {
+          method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" })
         });
-        status("تم تحديث دور المستخدم.");
+        user.protected = !user.protected;
+        status(user.protected ? "تم تفعيل حماية الحساب." : "تم إلغاء حماية الحساب.");
         await refreshAdminUsers();
+        await refreshAdminAudit();
       });
     }
     row.append(info, actions);
