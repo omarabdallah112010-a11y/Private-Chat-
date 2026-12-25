@@ -23,8 +23,6 @@ on:
       - 'css/**'
       - 'js/**'
       - 'pages/**'
-      - 'assets/**'
-      - 'design/**'
       - 'scripts/**'
       - 'package.json'
       - 'capacitor.config.json'
@@ -201,32 +199,6 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Add push notifications when Firebase is configured
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
-            echo "::notice::Push notifications skipped: GOOGLE_SERVICES_JSON is not set."
-            exit 0
-          fi
-          npm install @capacitor/push-notifications@^8.0.0 --no-audit --no-fund
-          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-          python3 - <<'PY'
-          from pathlib import Path
-          manifest = Path("android/app/src/main/AndroidManifest.xml")
-          text = manifest.read_text(encoding="utf-8")
-          if "POST_NOTIFICATIONS" not in text:
-              text = text.replace(
-                  "<application",
-                  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application',
-                  1,
-              )
-              manifest.write_text(text, encoding="utf-8")
-              print("POST_NOTIFICATIONS permission added")
-          else:
-              print("POST_NOTIFICATIONS permission already present")
-          PY
-
       - name: Sync Capacitor Android project
         run: npx cap sync android
       - name: Apply Private Chat launcher icon
@@ -309,33 +281,6 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
-      - name: Add push notifications when Firebase is configured
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
-            echo "::notice::Push notifications skipped: GOOGLE_SERVICES_JSON is not set."
-            exit 0
-          fi
-          npm install @capacitor/push-notifications@^8.0.0 --no-audit --no-fund
-          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-          npx cap sync android
-          python3 - <<'PY'
-          from pathlib import Path
-          manifest = Path("android/app/src/main/AndroidManifest.xml")
-          text = manifest.read_text(encoding="utf-8")
-          if "POST_NOTIFICATIONS" not in text:
-              text = text.replace(
-                  "<application",
-                  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application',
-                  1,
-              )
-              manifest.write_text(text, encoding="utf-8")
-              print("POST_NOTIFICATIONS permission added")
-          else:
-              print("POST_NOTIFICATIONS permission already present")
-          PY
-
       - name: Apply Private Chat launcher icon
         run: |
           python3 -m pip install --quiet CairoSVG Pillow

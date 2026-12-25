@@ -64,8 +64,8 @@ jobs:
           database = sqlite3.connect(':memory:')
           database.execute('PRAGMA foreign_keys = ON')
           migrations = sorted(Path('worker/migrations').glob('*.sql'))
-          if len(migrations) < 8:
-              raise SystemExit(f'Expected at least 8 migrations, found {len(migrations)}')
+          if len(migrations) != 8:
+              raise SystemExit(f'Expected 8 migrations, found {len(migrations)}')
           for migration in migrations:
               database.executescript(migration.read_text(encoding='utf-8'))
               print(f'Applied {migration.name}')
@@ -78,7 +78,7 @@ jobs:
               'users', 'user_sessions', 'conversations', 'conversation_members',
               'encrypted_messages', 'email_verifications', 'api_rate_limits',
               'ai_daily_usage', 'user_identity_keys', 'conversation_key_envelopes',
-              'user_roles', 'admin_audit_logs', 'private_id_registry'
+              'user_roles', 'admin_audit_logs'
           }
           missing = sorted(required - tables)
           if missing:
