@@ -3581,16 +3581,39 @@
     $("#blocks-panel").hidden = true;
     $("#admin-panel").hidden = false;
     state.adminWorkspace = { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false };
-    await Promise.all([loadAdminReports(), loadAdminUsers(true)]);
-    if (state.adminRole === "admin") {
-      $("#admin-ai-section").hidden = false;
-      renderAdminAiMessages();
-      $("#admin-audit-section").hidden = false;
-      await Promise.all([loadAdminAudit(), loadAdminConversations(true)]);
-    } else {
-      $("#admin-ai-section").hidden = true;
-      $("#admin-audit-section").hidden = true;
+    try {
+      await Promise.all([loadAdminReports(), loadAdminUsers(true)]);
+      if (state.adminRole === "admin") {
+        $("#admin-ai-section").hidden = false;
+        renderAdminAiMessages();
+        $("#admin-audit-section").hidden = false;
+        await Promise.all([loadAdminAudit(), loadAdminConversations(true)]);
+      } else {
+        $("#admin-ai-section").hidden = true;
+        $("#admin-audit-section").hidden = true;
+      }
+    } catch (error) {
+      showAdminLoadFailure(error);
     }
+  }
+
+  // An admin panel that opens and stays blank is the worst kind of empty screen:
+  // the person cannot tell whether there is no data or whether they lost access.
+  function showAdminLoadFailure(error) {
+    const raw = error && error.message ? error.message : "";
+    const message = raw === "ADMIN_FORBIDDEN"
+      ? "الحساب ده مش مفعّل كأدمن، فمفيش بيانات تتعرض. اطلب من مسؤول النظام يفعّل صلاحية الإدارة لحسابك."
+      : "تعذر تحميل بيانات الإدارة" + (raw ? ": " + raw : ".") + " اقفل اللوحة وافتحها تاني، ولو المشكلة مستمرة قول للمسؤول.";
+    for (const selector of ["#admin-users", "#admin-reports", "#admin-audit", "#admin-conversations"]) {
+      const host = $(selector);
+      if (!host || host.hidden || host.closest("[hidden]")) continue;
+      host.replaceChildren();
+      const note = document.createElement("p");
+      note.className = "empty-state";
+      note.textContent = message;
+      host.append(note);
+    }
+    status(message, true);
   }
 
   async function loadAdminUsers(reset = false) {
@@ -3967,6 +3990,12 @@
       meta.textContent = "المنفذ: " + event.actorPrivateId + " · المستهدف: " + (event.targetPrivateId || "غير محدد") + " · " + parseServerDate(event.createdAt).toLocaleString("ar-EG");
       row.append(title, meta);
       host.append(row);
+    }
+    if (!(data.events || []).length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "مفيش عمليات إدارة مسجلة لسه.";
+      host.append(empty);
     }
   }
 
