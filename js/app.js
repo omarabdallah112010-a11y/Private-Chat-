@@ -137,8 +137,10 @@
     try {
       response = await fetch(apiUrl(path), { ...options, headers });
     } catch (error) {
-      const reason = error && typeof error.name === "string" ? error.name : "NetworkError";
-      throw new Error("تعذر الاتصال بالخادم (" + reason + "). قد يكون السبب حظر الاتصال أو مشكلة CORS أو الشبكة.");
+      // The person gets a sentence they can act on; the technical name stays in
+      // the console for whoever is debugging.
+      console.debug("request failed", error);
+      throw new Error("تعذر الاتصال بالخادم. تأكد من الإنترنت وحاول مرة أخرى.");
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
