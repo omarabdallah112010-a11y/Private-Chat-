@@ -15,6 +15,7 @@ Run it after `npx cap add android`; PC_ANDROID_RES can point at another
 resource directory for a dry run.
 """
 import os
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -106,18 +107,42 @@ for filename in ("ic_launcher.xml", "ic_launcher_round.xml"):
 
 values_dir = ANDROID_RES / "values"
 values_dir.mkdir(parents=True, exist_ok=True)
-colors_file = values_dir / "colors.xml"
-color_entry = '    <color name="ic_launcher_background">#06202A</color>\n'
-if colors_file.is_file():
-    text = colors_file.read_text(encoding="utf-8")
-    if "ic_launcher_background" not in text:
-        text = text.replace("</resources>", color_entry + "</resources>", 1)
-        colors_file.write_text(text, encoding="utf-8")
-else:
-    colors_file.write_text(
-        '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + color_entry + "</resources>\n",
-        encoding="utf-8",
+COLOR_NAME = "ic_launcher_background"
+COLOR_VALUE = "#06202A"
+
+# The Capacitor template already declares this colour, in
+# values/ic_launcher_background.xml. Declaring it a second time in colors.xml
+# makes the Android resource merger fail with "Duplicate resources", so update
+# whichever values file already declares it and only create the colour when no
+# file does.
+declaration = re.compile(
+    r'(<color\s+name="' + COLOR_NAME + r'"\s*>\s*)(#[0-9A-Fa-f]{6,8})(\s*</color>)'
+)
+
+declared_in = []
+for candidate in sorted(values_dir.glob("*.xml")):
+    text = candidate.read_text(encoding="utf-8")
+    if declaration.search(text):
+        declared_in.append((candidate, text))
+
+if declared_in:
+    primary_path, primary_text = declared_in[0]
+    updated = declaration.sub(
+        lambda match: match.group(1) + COLOR_VALUE + match.group(3), primary_text, count=1
     )
+    if updated != primary_text:
+        primary_path.write_text(updated, encoding="utf-8")
+    for duplicate_path, duplicate_text in declared_in[1:]:
+        duplicate_path.write_text(declaration.sub("", duplicate_text), encoding="utf-8")
+else:
+    colors_file = values_dir / "colors.xml"
+    color_entry = f'    <color name="{COLOR_NAME}">{COLOR_VALUE}</color>\n'
+    if colors_file.is_file():
+        text = colors_file.read_text(encoding="utf-8")
+        text = text.replace("</resources>", color_entry + "</resources>", 1)
+    else:
+        text = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + color_entry + "</resources>\n"
+    colors_file.write_text(text, encoding="utf-8")
 
 print(f"Generated launcher icons from {SOURCE.relative_to(ROOT)} into {ANDROID_RES}")
 print("  legacy square + round: " + ", ".join(f"{d} {round(LEGACY_DP * f)}px" for d, f in DENSITIES.items()))
