@@ -977,6 +977,18 @@
     });
   }
 
+  // An edit is only offered for a quarter of an hour after sending, the same
+  // window the API enforces, so the button never leads to a refusal.
+  const MESSAGE_EDIT_WINDOW_MS = 15 * 60 * 1000;
+
+  function canEditMessage(message) {
+    if (message.senderId !== state.user.id) return false;
+    if (message.statusId) return false;
+    if ((message.attachments || []).length > 0) return false;
+    const sentAt = parseServerDate(message.createdAt).getTime();
+    return Number.isFinite(sentAt) && Date.now() - sentAt <= MESSAGE_EDIT_WINDOW_MS;
+  }
+
   function openMessageActions(message, text) {
     state.pendingMessage = { message, text };
     const excerpt = $("#message-actions-excerpt");
@@ -987,8 +999,7 @@
     const deleteAll = $("#message-action-delete-all");
     if (deleteAll) deleteAll.hidden = message.senderId !== state.user.id;
     const edit = $("#message-action-edit");
-    if (edit) edit.hidden = message.senderId !== state.user.id || Boolean(message.statusId) ||
-      (message.attachments || []).length > 0;
+    if (edit) edit.hidden = !canEditMessage(message);
     for (const choice of document.querySelectorAll(".reaction-choice")) {
       choice.classList.toggle("active", Boolean(mine) && choice.dataset.emoji === mine.emoji);
     }

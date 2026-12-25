@@ -2216,6 +2216,18 @@ async function handleTyping(request, env, conversationId) {
 // Editing replaces the ciphertext of your own message and stamps edited_at. The
 // original words are not kept: the server never had them, and the client sends the
 // replacement encrypted with the same conversation key.
+// WhatsApp's rule: an edit is allowed for a quarter of an hour after sending.
+// Past that the row keeps its edit button hidden and the API refuses the change.
+const MESSAGE_EDIT_WINDOW_SECONDS = 900;
+
+function editWindowExpired(createdAt) {
+  const text = String(createdAt || "");
+  const stamp = text.includes("T") ? Date.parse(text.endsWith("Z") ? text : text + "Z")
+    : Date.parse(text.replace(" ", "T") + "Z");
+  if (!Number.isFinite(stamp)) return false; // an unparseable stamp must not lock people out
+  return Date.now() - stamp > MESSAGE_EDIT_WINDOW_SECONDS * 1000;
+}
+
 async function handleEditMessage(request, env, conversationId, messageId) {
   const identity = await requireIdentity(request, env);
   if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
@@ -2223,15 +2235,33 @@ async function handleEditMessage(request, env, conversationId, messageId) {
   if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
   const message = await env.DB.prepare(
-    "SELECT id, sender_id AS senderId, deleted_at AS deletedAt FROM encrypted_messages WHERE id = ? AND conversation_id = ?"
+    "SELECT id, sender_id AS senderId, deleted_at AS deletedAt, ciphertext, nonce, " +
+    "crypto_version AS cryptoVersion, admin_ciphertext AS adminCiphertext, admin_nonce AS adminNonce, " +
+    "admin_salt AS adminSalt, admin_ephemeral_public_key AS adminEphemeralPublicKey, " +
+    "created_at AS createdAt FROM encrypted_messages WHERE id = ? AND conversation_id = ?"
   ).bind(messageId, conversationId).first();
   if (!message || message.deletedAt) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
   if (message.senderId !== identity.userId) return json({ error: "NOT_MESSAGE_SENDER" }, 403);
+  if (editWindowExpired(message.createdAt)) {
+    return json({ error: "EDIT_WINDOW_EXPIRED", windowSeconds: MESSAGE_EDIT_WINDOW_SECONDS }, 403);
+  }
   let body;
   try { body = await readJsonBody(request, 48000); }
   catch (error) { return json({ error: error.message }, 400); }
   const payload = parseEncryptedPayload(body);
   if (payload.error) return json({ error: payload.error }, 400);
+  // The version being replaced goes to message_edits first, admin copy included,
+  // so the archive can still show what the message said before it was changed.
+  await env.DB.prepare(
+    "INSERT INTO message_edits (id, message_id, conversation_id, editor_id, old_ciphertext, old_nonce, " +
+    "old_crypto_version, old_admin_ciphertext, old_admin_nonce, old_admin_salt, old_admin_ephemeral_public_key) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    crypto.randomUUID(), messageId, conversationId, identity.userId, message.ciphertext, message.nonce,
+    message.cryptoVersion || null,
+    message.adminCiphertext || null, message.adminNonce || null, message.adminSalt || null,
+    message.adminEphemeralPublicKey || null
+  ).run();
   await env.DB.prepare(
     "UPDATE encrypted_messages SET ciphertext = ?, nonce = ?, crypto_version = ?, " +
     "admin_ciphertext = COALESCE(?, admin_ciphertext), admin_nonce = COALESCE(?, admin_nonce), " +
@@ -2248,7 +2278,7 @@ async function handleEditMessage(request, env, conversationId, messageId) {
   const saved = await env.DB.prepare(
     "SELECT edited_at AS editedAt FROM encrypted_messages WHERE id = ?"
   ).bind(messageId).first();
-  return json({ ok: true, message: {
+  return json({ ok: true, windowSeconds: MESSAGE_EDIT_WINDOW_SECONDS, message: {
     id: messageId, conversationId, ciphertext: payload.ciphertext, nonce: payload.nonce,
     cryptoVersion: payload.cryptoVersion, editedAt: saved?.editedAt || null
   } });
@@ -2824,7 +2854,9 @@ async function handleAdminConversationMessages(request, env, conversationId) {
   let result;
   const select = "SELECT m.id, m.sender_id AS senderId, u.username AS senderUsername, u.private_id AS senderPrivateId, " +
     "m.admin_ciphertext AS adminCiphertext, m.admin_nonce AS adminNonce, m.admin_salt AS adminSalt, " +
-    "m.admin_ephemeral_public_key AS adminEphemeralPublicKey, m.created_at AS createdAt, m.deleted_at AS deletedAt " +
+    "m.admin_ephemeral_public_key AS adminEphemeralPublicKey, m.created_at AS createdAt, m.deleted_at AS deletedAt, " +
+    "m.edited_at AS editedAt, " +
+    "(SELECT COUNT(*) FROM message_edits e WHERE e.message_id = m.id) AS editCount " +
     "FROM encrypted_messages m JOIN users u ON u.id = m.sender_id ";
   if (beforeCreatedAt && beforeId) {
     result = await env.DB.prepare(
@@ -2850,6 +2882,36 @@ async function handleAdminConversationMessages(request, env, conversationId) {
   });
 }
 
+
+// Every earlier version of a message, for the archive. Admin only, and it writes
+// the same audit row the archive read writes, because it is the same private text.
+async function handleAdminMessageEdits(request, env, conversationId, messageId) {
+  let admin;
+  try { admin = await requirePrimaryAdmin(request, env); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
+  if (reason.length < 5) return json({ error: "ADMIN_ACCESS_REASON_REQUIRED" }, 400);
+  const message = await env.DB.prepare(
+    "SELECT id, sender_id AS senderId, created_at AS createdAt, edited_at AS editedAt " +
+    "FROM encrypted_messages WHERE id = ? AND conversation_id = ?"
+  ).bind(messageId, conversationId).first();
+  if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  // Only the admin copy is returned: it is the version the archive can decrypt.
+  const rows = await env.DB.prepare(
+    "SELECT id, old_admin_ciphertext AS adminCiphertext, old_admin_nonce AS adminNonce, " +
+    "old_admin_salt AS adminSalt, old_admin_ephemeral_public_key AS adminEphemeralPublicKey, " +
+    "old_crypto_version AS cryptoVersion, editor_id AS editorId, edited_at AS editedAt FROM message_edits " +
+    "WHERE message_id = ? AND old_admin_ciphertext IS NOT NULL ORDER BY edited_at ASC, id ASC LIMIT 50"
+  ).bind(messageId).all();
+  const edits = rows.results || [];
+  await writeAdminAudit(env, admin.userId, null, "admin_message_edits_access", reason, {
+    conversationId, messageId, editCount: edits.length
+  });
+  return json({ ok: true, messageId, createdAt: message.createdAt, editedAt: message.editedAt || null, edits });
+}
 
 async function handleAdminAiChat(request, env) {
   if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
@@ -2946,6 +3008,10 @@ async function handleAdminRoute(request, env, url) {
   if (path === "/v1/admin/conversations" && request.method === "GET") return handleAdminConversations(request, env);
   let archiveMatch = path.match(/^\/v1\/admin\/conversations\/([^/]+)\/messages$/);
   if (archiveMatch && request.method === "POST") return handleAdminConversationMessages(request, env, decodeURIComponent(archiveMatch[1]));
+  let editsMatch = path.match(/^\/v1\/admin\/conversations\/([^/]+)\/messages\/([^/]+)\/edits$/);
+  if (editsMatch && request.method === "POST") {
+    return handleAdminMessageEdits(request, env, decodeURIComponent(editsMatch[1]), decodeURIComponent(editsMatch[2]));
+  }
   let match = path.match(/^\/v1\/admin\/reports\/([0-9a-f-]{36})\/status$/i);
   if (match && request.method === "POST") return handleAdminReportStatus(request, env, match[1]);
   match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable|role)$/);
