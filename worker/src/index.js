@@ -1468,45 +1468,81 @@ async function readReceiptsAllowed(env, conversationId, userId) {
 }
 
 // --- call history --------------------------------------------------------
+// TURN providers are interchangeable: one env var picks which one mints the
+// credentials, so switching provider is a secret change and nothing else.
+// Every provider is asked for short-lived credentials; the key never leaves the
+// Worker.
+const TURN_PROVIDERS = {
+  cloudflare: {
+    secrets: ["TURN_KEY_ID", "TURN_KEY_API_TOKEN"],
+    async mint(env) {
+      const headers = {
+        authorization: "Bearer " + env.TURN_KEY_API_TOKEN,
+        "content-type": "application/json"
+      };
+      if (turnCookie) headers.cookie = turnCookie;
+      const upstream = await fetch(
+        "https://rtc.live.cloudflare.com/v1/turn/keys/" + encodeURIComponent(env.TURN_KEY_ID) +
+          "/credentials/generate-ice-servers",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ttl: TURN_CREDENTIAL_TTL_SECONDS, customIdentifier: "private-chat" })
+        }
+      );
+      const setCookie = upstream.headers && typeof upstream.headers.get === "function"
+        ? upstream.headers.get("Set-Cookie") : null;
+      if (setCookie) turnCookie = String(setCookie).split(";")[0];
+      if (!upstream.ok) return { error: "TURN_UNAVAILABLE", upstreamStatus: upstream.status };
+      const data = await upstream.json().catch(() => null);
+      const servers = Array.isArray(data?.iceServers) ? data.iceServers : (data?.iceServers ? [data.iceServers] : []);
+      return servers.length ? { iceServers: servers } : { error: "TURN_UNAVAILABLE" };
+    }
+  },
+  metered: {
+    secrets: ["METERED_APP_NAME", "METERED_API_KEY"],
+    async mint(env) {
+      // Metered returns one iceServers object with the STUN and TURN urls and a
+      // short-lived username/password for them.
+      const upstream = await fetch(
+        "https://" + encodeURIComponent(env.METERED_APP_NAME) + ".metered.live/api/v1/turn/credentials?apiKey=" +
+          encodeURIComponent(env.METERED_API_KEY),
+        { method: "GET", headers: { accept: "application/json" } }
+      );
+      if (!upstream.ok) return { error: "TURN_UNAVAILABLE", upstreamStatus: upstream.status };
+      const data = await upstream.json().catch(() => null);
+      const list = Array.isArray(data) ? data : (Array.isArray(data?.iceServers) ? data.iceServers : (data ? [data] : []));
+      const servers = list
+        .filter((item) => item && item.urls)
+        .map((item) => ({ urls: item.urls, username: item.username, credential: item.credential }));
+      return servers.length ? { iceServers: servers } : { error: "TURN_UNAVAILABLE" };
+    }
+  }
+};
+
+function turnProviderName(env) {
+  const name = String(env.TURN_PROVIDER || "cloudflare").trim().toLowerCase();
+  return TURN_PROVIDERS[name] ? name : null;
+}
+
 // GET /v1/turn/credentials: an authenticated user gets TURN servers for one call.
-// Signed-out callers get 401, a missing key gets 503 so the client falls back to
-// STUN instead of failing the call.
+// Signed-out callers get 401, a provider that is not configured gets 503 so the
+// client falls back to STUN instead of failing the call.
 async function handleTurnCredentials(request, env) {
   const identity = await requireIdentity(request, env);
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ error: "TURN_NOT_CONFIGURED" }, 503);
+  const providerName = turnProviderName(env);
+  if (!providerName) return json({ error: "TURN_PROVIDER_UNKNOWN" }, 503);
+  const provider = TURN_PROVIDERS[providerName];
+  const missing = provider.secrets.filter((name) => !env[name]);
+  if (missing.length) return json({ error: "TURN_NOT_CONFIGURED", provider: providerName }, 503);
   const rate = await reserveTurnUsage(env, identity.userId).catch(() => null);
   if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
   if (!rate.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
-  const headers = {
-    authorization: "Bearer " + env.TURN_KEY_API_TOKEN,
-    "content-type": "application/json"
-  };
-  if (turnCookie) headers.cookie = turnCookie;
-  let upstream;
-  try {
-    upstream = await fetch(
-      "https://rtc.live.cloudflare.com/v1/turn/keys/" + encodeURIComponent(env.TURN_KEY_ID) +
-        "/credentials/generate-ice-servers",
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ ttl: TURN_CREDENTIAL_TTL_SECONDS, customIdentifier: identity.userId.slice(0, 64) })
-      }
-    );
-  } catch {
-    return json({ error: "TURN_UNAVAILABLE" }, 502);
-  }
-  const setCookie = upstream.headers && typeof upstream.headers.get === "function"
-    ? upstream.headers.get("Set-Cookie") : null;
-  if (setCookie) turnCookie = String(setCookie).split(";")[0];
-  if (!upstream.ok) return json({ error: "TURN_UNAVAILABLE", upstreamStatus: upstream.status }, 502);
-  let data = null;
-  try { data = await upstream.json(); } catch { data = null; }
-  const servers = Array.isArray(data?.iceServers)
-    ? data.iceServers
-    : (data?.iceServers ? [data.iceServers] : []);
-  if (!servers.length) return json({ error: "TURN_UNAVAILABLE" }, 502);
-  return json({ ok: true, ttl: TURN_CREDENTIAL_TTL_SECONDS, iceServers: servers });
+  let minted;
+  try { minted = await provider.mint(env); }
+  catch { return json({ error: "TURN_UNAVAILABLE", provider: providerName }, 502); }
+  if (minted.error) return json({ error: minted.error, provider: providerName, upstreamStatus: minted.upstreamStatus }, 502);
+  return json({ ok: true, provider: providerName, ttl: TURN_CREDENTIAL_TTL_SECONDS, iceServers: minted.iceServers });
 }
 
 async function handleListCalls(request, env, url) {
