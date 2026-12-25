@@ -403,13 +403,24 @@
   async function fetchGroupKeyVersions(conversation, sinceVersion = 1) {
     const data = await api("/v1/conversations/" + encodeURIComponent(conversation.id) +
       "/key-envelopes?since=" + encodeURIComponent(sinceVersion));
-    for (const item of data.envelopes || []) {
+    const envelopes = data.envelopes || [];
+    let stored = 0;
+    let failed = 0;
+    for (const item of envelopes) {
       const version = Number(item.keyVersion || 1);
       const existing = await vaultGet("conversationKeyHistory", conversation.id + "#" + version).catch(() => null);
-      if (existing?.bytes) continue;
+      if (existing?.bytes) { stored += 1; continue; }
       try {
         await storeGroupKeyVersion(conversation, version, await unwrapGroupEnvelope(conversation, item.envelope));
-      } catch { /* an envelope this device cannot open is skipped, not fatal */ }
+        stored += 1;
+      } catch { failed += 1; }
+    }
+    // The server holds keys for this device but none of them opens: the identity
+    // key changed (a new install, or a reset), so these envelopes are addressed to
+    // a key this device no longer has. Retrying cannot help, and saying so is
+    // better than leaving someone pressing a button that will never work.
+    if (!stored && failed) {
+      throw new Error("مفاتيح المجموعة على السيرفر متشفّرة لمفتاح جهاز قديم، ومش ممكن تُفتح على الجهاز ده. اطلب من مالك المجموعة يدوّر مفتاح المجموعة.");
     }
     return Number(data.keyVersion || 1);
   }
