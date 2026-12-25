@@ -1123,10 +1123,18 @@ async function handleGetAttachments(request, env, conversationId, messageId) {
   if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
   if (!messageId || messageId.length > 80) return json({ error: "INVALID_MESSAGE_ID" }, 400);
   if (!(await isConversationMember(env, conversationId, identity.userId))) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  if (await isDirectConversationBlocked(env, conversationId, identity.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
   const message = await env.DB.prepare(
-    "SELECT id FROM encrypted_messages WHERE id = ? AND conversation_id = ?"
+    "SELECT id, deleted_at AS deletedAt FROM encrypted_messages WHERE id = ? AND conversation_id = ?"
   ).bind(messageId, conversationId).first();
   if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  // A message deleted for everyone must take its media with it, and a message the
+  // reader deleted for themselves must not come back through the attachment route.
+  if (message.deletedAt) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  const hiddenForMe = await env.DB.prepare(
+    "SELECT 1 AS ok FROM message_deletions WHERE message_id = ? AND user_id = ?"
+  ).bind(messageId, identity.userId).first();
+  if (hiddenForMe) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
   const rows = await env.DB.prepare(
     "SELECT a.id, a.kind, a.mime, a.byte_size AS byteSize, a.nonce, a.crypto_version AS cryptoVersion, " +
     "c.position, c.ciphertext, c.admin_ciphertext AS adminCiphertext " +
