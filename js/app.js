@@ -621,7 +621,9 @@
       try {
         state.pollTick += 1;
         if (state.active) await renderMessages();
-        if (state.pollTick % 4 === 0) await refreshConversations();
+        // Waiting a whole minute to see a new chat looked like the message never
+        // arrived. While the person is on the list, refresh it on every tick.
+        if (!state.active || state.pollTick % 4 === 0) await refreshConversations();
       } catch (error) {
         if (error.message === "انتهت الجلسة. سجّل الدخول من جديد.") {
           status(error.message, true);
@@ -3638,29 +3640,124 @@
     if (more) more.hidden = !workspace.usersHasMore;
   }
 
+  // One user row, wherever it is drawn. Before this, the same account showed
+  // only "its conversations" from the default list and the full moderation
+  // buttons only after a search, which read like the controls were missing.
+  function buildAdminUserRow(user) {
+    const row = document.createElement("article");
+    row.className = "admin-user-row";
+    const info = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = user.username;
+    const meta = document.createElement("small");
+    const suspendedUntil = user.suspendedUntil ? new Date(user.suspendedUntil) : null;
+    const suspended = suspendedUntil && suspendedUntil.getTime() > Date.now();
+    meta.textContent = "Private ID: " + user.privateId + " · " + (user.email || "بريد غير متاح") +
+      (user.disabledAt ? " · محظور دائمًا" : suspended ? " · موقوف مؤقتًا حتى " + suspendedUntil.toLocaleString("ar-EG") : " · نشط") +
+      (user.role ? " · الدور: " + user.role : "") +
+      (user.blockedByAdmin ? " · محظور إداريًا" : "");
+    info.append(name, meta);
+    const actions = document.createElement("div");
+    actions.className = "admin-actions";
+    const conversationsButton = document.createElement("button");
+    conversationsButton.className = "quiet-button";
+    conversationsButton.textContent = "محادثات المستخدم";
+    conversationsButton.addEventListener("click", () => filterAdminConversationsForUser(user));
+    actions.append(conversationsButton);
+    const makeAction = (label, handler) => {
+      const button = document.createElement("button");
+      button.className = "quiet-button";
+      button.textContent = label;
+      button.addEventListener("click", () => handler().catch((error) => status(error.message, true)));
+      actions.append(button);
+    };
+    if (state.adminRole !== "support") {
+      makeAction(user.blockedByAdmin ? "إلغاء الحظر الإداري" : "حظر", async () => {
+        if (user.blockedByAdmin) {
+          await api("/v1/admin/users/" + user.privateId + "/block", { method: "DELETE" });
+        } else {
+          await api("/v1/admin/users/" + user.privateId + "/block", { method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" }) });
+        }
+        status("تم تحديث الحظر الإداري.");
+        await refreshAdminUsers();
+      });
+    }
+    // A permanent ban keeps the data and stays until the admin lifts it; a
+    // temporary suspension ends by itself and the account simply works again.
+    makeAction(user.disabledAt ? "رفع الحظر الدائم" : "حظر دائم", async () => {
+      const question = user.disabledAt
+        ? "أرفع الحظر الدائم عن حساب " + user.username + "؟"
+        : "أحظر حساب " + user.username + " حظرًا دائمًا؟ البيانات بتفضل، وتقدر ترفعه في أي وقت.";
+      if (!window.confirm(question)) return;
+      if (user.disabledAt) {
+        await api("/v1/admin/users/" + user.privateId + "/disable", { method: "DELETE" });
+      } else {
+        await api("/v1/admin/users/" + user.privateId + "/disable", { method: "POST", body: JSON.stringify({ reason: "حظر دائم من لوحة الإدارة" }) });
+      }
+      status(user.disabledAt ? "تم رفع الحظر الدائم." : "تم الحظر الدائم.");
+      await refreshAdminUsers();
+      await refreshAdminAudit();
+    });
+    if (suspended) {
+      makeAction("إلغاء الإيقاف المؤقت", async () => {
+        if (!window.confirm("أرجع حساب " + user.username + " قبل نهاية المدة؟")) return;
+        await api("/v1/admin/users/" + user.privateId + "/suspend", { method: "DELETE" });
+        status("تم إلغاء الإيقاف المؤقت.");
+        await refreshAdminUsers();
+        await refreshAdminAudit();
+      });
+    } else {
+      makeAction("إيقاف مؤقت", async () => {
+        const answer = prompt("مدة الإيقاف بالأيام: 1 أو 7 أو 30، أو اكتب عدد الأيام اللي تريده.", "7");
+        if (answer === null) return;
+        const days = Number(String(answer).replace(/[^0-9.]/g, ""));
+        if (!Number.isFinite(days) || days < 1) {
+          status("اكتب مدة صحيحة بالأيام.", true);
+          return;
+        }
+        if (!window.confirm("أوقف حساب " + user.username + " لمدة " + days + " يوم؟ هيرجع لوحده بعدها.")) return;
+        await api("/v1/admin/users/" + user.privateId + "/suspend", {
+          method: "POST", body: JSON.stringify({ hours: Math.round(days * 24), reason: "إيقاف مؤقت من لوحة الإدارة" })
+        });
+        status("تم الإيقاف المؤقت لمدة " + days + " يوم.");
+        await refreshAdminUsers();
+        await refreshAdminAudit();
+      });
+    }
+    if (state.adminRole === "admin") {
+      makeAction("تعيين دور", async () => {
+        const role = prompt("اكتب moderator أو support:");
+        if (!["moderator", "support"].includes(role)) return;
+        await api("/v1/admin/users/" + user.privateId + "/role", {
+          method: "POST", body: JSON.stringify({ role, reason: "تعيين من لوحة الإدارة" })
+        });
+        status("تم تحديث دور المستخدم.");
+        await refreshAdminUsers();
+      });
+    }
+    row.append(info, actions);
+    return row;
+  }
+
+  // Re-draw whichever list is on screen: the search results if a search is
+  // active, otherwise the loaded page.
+  async function refreshAdminAudit() {
+    try { await loadAdminAudit(); } catch { /* the audit list is a side panel */ }
+  }
+
+  async function refreshAdminUsers() {
+    const query = $("#admin-query").value.trim();
+    if (query.length >= 2) {
+      await searchAdminUsers();
+      return;
+    }
+    await loadAdminUsers(true);
+  }
+
   function renderAdminUsers(users) {
     const host = $("#admin-users");
     host.replaceChildren();
-    for (const user of users || []) {
-      const row = document.createElement("article");
-      row.className = "admin-user-row";
-      const info = document.createElement("div");
-      const name = document.createElement("strong");
-      name.textContent = user.username;
-      const meta = document.createElement("small");
-      meta.textContent = "Private ID: " + user.privateId + " · " + (user.email || "بريد غير متاح") +
-        (user.disabledAt ? " · معطل" : " · نشط") + (user.role ? " · الدور: " + user.role : "");
-      info.append(name, meta);
-      const actions = document.createElement("div");
-      actions.className = "admin-actions";
-      const conversationsButton = document.createElement("button");
-      conversationsButton.className = "quiet-button";
-      conversationsButton.textContent = "محادثات المستخدم";
-      conversationsButton.addEventListener("click", () => filterAdminConversationsForUser(user));
-      actions.append(conversationsButton);
-      row.append(info, actions);
-      host.append(row);
-    }
+    for (const user of users || []) host.append(buildAdminUserRow(user));
     if (!(users || []).length) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
@@ -3685,63 +3782,7 @@
     state.adminWorkspace.users = Array.from(existingUsers.values());
     const host = $("#admin-users");
     host.replaceChildren();
-    for (const user of data.users || []) {
-      const row = document.createElement("article");
-      row.className = "admin-user-row";
-      const info = document.createElement("div");
-      const name = document.createElement("strong");
-      name.textContent = user.username;
-      const meta = document.createElement("small");
-      meta.textContent = "Private ID: " + user.privateId + " · " + (user.email || "بريد غير متاح") + (user.disabledAt ? " · معطل" : " · نشط") +
-        (user.role ? " · الدور: " + user.role : "");
-      info.append(name, meta);
-      const actions = document.createElement("div");
-      actions.className = "admin-actions";
-      const conversationsButton = document.createElement("button");
-      conversationsButton.className = "quiet-button";
-      conversationsButton.textContent = "محادثات المستخدم";
-      conversationsButton.addEventListener("click", () => filterAdminConversationsForUser(user));
-      actions.append(conversationsButton);
-      const makeAction = (label, handler) => {
-        const button = document.createElement("button");
-        button.className = "quiet-button";
-        button.textContent = label;
-        button.addEventListener("click", () => handler().catch((error) => status(error.message, true)));
-        actions.append(button);
-      };
-      if (state.adminRole !== "support") {
-        makeAction(user.blockedByAdmin ? "إلغاء الحظر الإداري" : "حظر", async () => {
-          if (user.blockedByAdmin) {
-            await api("/v1/admin/users/" + user.privateId + "/block", { method: "DELETE" });
-          } else {
-            await api("/v1/admin/users/" + user.privateId + "/block", { method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" }) });
-          }
-          status("تم تحديث الحظر الإداري.");
-          await searchAdminUsers();
-        });
-      }
-      makeAction(user.disabledAt ? "تفعيل" : "تعطيل", async () => {
-        if (user.disabledAt) {
-          await api("/v1/admin/users/" + user.privateId + "/disable", { method: "DELETE" });
-        } else {
-          await api("/v1/admin/users/" + user.privateId + "/disable", { method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" }) });
-        }
-        status("تم تحديث حالة الحساب.");
-        await searchAdminUsers();
-      });
-      if (state.adminRole === "admin") {
-        makeAction("تعيين دور", async () => {
-          const role = prompt("اكتب moderator أو support:");
-          if (!["moderator", "support"].includes(role)) return;
-          await api("/v1/admin/users/" + user.privateId + "/role", {
-            method: "POST", body: JSON.stringify({ role, reason: "تعيين من لوحة الإدارة" })
-          });
-          status("تم تحديث دور المستخدم.");
-        });
-      }
-      row.append(info, actions);
-      host.append(row);
-    }
+    for (const user of data.users || []) host.append(buildAdminUserRow(user));
     if (!(data.users || []).length) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
@@ -3892,6 +3933,7 @@
     for (const message of data.messages || []) {
       const bubble = document.createElement("article");
       bubble.className = "admin-archive-message";
+      bubble.dataset.messageId = message.id;
       const sender = document.createElement("strong");
       sender.textContent = message.senderUsername + " · " + message.senderPrivateId;
       const content = document.createElement("p");
@@ -3956,6 +3998,26 @@
       info.append(title, meta);
       const actions = document.createElement("div");
       actions.className = "admin-actions";
+      if (report.conversationId) {
+        const openButton = document.createElement("button");
+        openButton.className = "quiet-button";
+        openButton.textContent = "افتح الرسالة المبلّغ عنها";
+        openButton.addEventListener("click", async () => {
+          try {
+            await openAdminConversation(report.conversationId);
+            const target = document.querySelector('[data-message-id="' + report.messageId + '"]');
+            if (target) {
+              target.scrollIntoView({ block: "center" });
+              target.style.outline = "3px solid #c0392b";
+            } else {
+              status("الرسالة مش في أول صفحة من الأرشيف. حمّل رسائل أقدم لحد ما توصلها.", true);
+            }
+          } catch (error) {
+            status(error.message, true);
+          }
+        });
+        actions.append(openButton);
+      }
       for (const nextStatus of (state.adminRole === "support" ? [] : ["reviewed", "closed"])) {
         const button = document.createElement("button");
         button.className = "quiet-button";

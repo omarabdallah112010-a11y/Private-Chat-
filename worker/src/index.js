@@ -104,8 +104,9 @@ async function authenticate(request, env) {
   if (!match || !env.DB) throw new Error("UNAUTHORIZED");
   const identity = await verifyJwt(match[1], env);
   const session = await env.DB.prepare(
-    "SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL"
-  ).bind(identity.sessionId, identity.userId, new Date().toISOString()).first();
+    "SELECT s.id FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL " +
+    "AND (u.suspended_until IS NULL OR u.suspended_until <= ?)"
+  ).bind(identity.sessionId, identity.userId, new Date().toISOString(), new Date().toISOString()).first();
   if (!session) throw new Error("UNAUTHORIZED");
   return identity;
 }
@@ -385,8 +386,10 @@ async function handleLogin(request, env) {
     return json({ error: "INVALID_CREDENTIALS" }, 401);
   }
   const user = await env.DB.prepare(
-    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE disabled_at IS NULL AND (username = ? COLLATE NOCASE OR private_id = ? OR email = ? COLLATE NOCASE) LIMIT 1"
-  ).bind(identifier, identifier, identifier).first();
+    "SELECT id, private_id, username, password_hash, password_salt FROM users WHERE disabled_at IS NULL " +
+    "AND (suspended_until IS NULL OR suspended_until <= ?) " +
+    "AND (username = ? COLLATE NOCASE OR private_id = ? OR email = ? COLLATE NOCASE) LIMIT 1"
+  ).bind(new Date().toISOString(), identifier, identifier, identifier).first();
   const salt = user ? base64UrlToBytes(user.password_salt) : new Uint8Array(16);
   const computed = await passwordHash(password, salt);
   if (!user || !constantTimeEqual(computed, user.password_hash)) {
@@ -3068,7 +3071,7 @@ async function handleAdminUsers(request, env, url) {
   const q = (url.searchParams.get("q") || "").trim().slice(0, 64);
   const offsetValue = Number.parseInt(url.searchParams.get("offset") || "0", 10);
   const offset = Number.isFinite(offsetValue) ? Math.max(0, Math.min(1000000, offsetValue)) : 0;
-  const select = "SELECT u.id, u.private_id AS privateId, u.username, u.email, u.created_at AS createdAt, u.disabled_at AS disabledAt, " +
+  const select = "SELECT u.id, u.private_id AS privateId, u.username, u.email, u.created_at AS createdAt, u.disabled_at AS disabledAt, u.suspended_until AS suspendedUntil, " +
     "EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id = ? AND b.blocked_id = u.id) AS blockedByAdmin, " +
     "(SELECT role FROM user_roles r WHERE r.user_id = u.id) AS role FROM users u ";
   let result;
@@ -3095,6 +3098,7 @@ async function handleAdminReports(request, env) {
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
   const result = await env.DB.prepare(
     "SELECT r.id, r.reason_code AS reasonCode, r.status, r.created_at AS createdAt, " +
+    "r.message_id AS messageId, m.conversation_id AS conversationId, " +
     "reporter.private_id AS reporterPrivateId, reporter.username AS reporterUsername, " +
     "sender.private_id AS senderPrivateId, sender.username AS senderUsername " +
     "FROM message_reports r JOIN users reporter ON reporter.id = r.reporter_id " +
@@ -3135,9 +3139,23 @@ async function handleAdminUserAction(request, env, privateId, action) {
   if (adminUserId && target.id === adminUserId) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
   if (target.id === admin.userId) return json({ error: "CANNOT_MODERATE_SELF" }, 400);
   let body = {};
-  if (action === "role" || action === "disable") {
+  if (action === "role" || action === "disable" || action === "suspend") {
     try { body = await readJsonBody(request, 4096); }
     catch (error) { return json({ error: error.message }, 400); }
+  }
+  if (action === "suspend") {
+    const hours = Number(body.hours);
+    if (!Number.isFinite(hours) || hours < 1 || hours > 24 * 365) return json({ error: "INVALID_SUSPENSION" }, 400);
+    const until = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+    await env.DB.prepare("UPDATE users SET suspended_until = ? WHERE id = ?").bind(until, target.id).run();
+    await env.DB.prepare("UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at IS NULL").bind(target.id).run();
+    await writeAdminAudit(env, admin.userId, target.id, "user_suspend", body.reason || "", { privateId, hours, until });
+    return json({ ok: true, action, privateId, suspendedUntil: until });
+  }
+  if (action === "unsuspend") {
+    await env.DB.prepare("UPDATE users SET suspended_until = NULL WHERE id = ?").bind(target.id).run();
+    await writeAdminAudit(env, admin.userId, target.id, "user_unsuspend", body.reason || "", { privateId });
+    return json({ ok: true, action, privateId });
   }
   if (action === "block") {
     await env.DB.prepare(
@@ -3372,10 +3390,13 @@ async function handleAdminRoute(request, env, url) {
   }
   let match = path.match(/^\/v1\/admin\/reports\/([0-9a-f-]{36})\/status$/i);
   if (match && request.method === "POST") return handleAdminReportStatus(request, env, match[1]);
-  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable|role)$/);
+  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable|role|suspend)$/);
   if (match && request.method === "POST") return handleAdminUserAction(request, env, match[1], match[2]);
-  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable)$/);
-  if (match && request.method === "DELETE") return handleAdminUserAction(request, env, match[1], match[2] === "block" ? "unblock" : "enable");
+  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable|suspend)$/);
+  if (match && request.method === "DELETE") {
+    const action = match[2] === "block" ? "unblock" : match[2] === "suspend" ? "unsuspend" : "enable";
+    return handleAdminUserAction(request, env, match[1], action);
+  }
   return null;
 }
 
