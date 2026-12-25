@@ -194,7 +194,7 @@
 
   function openLocalDb() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("PrivateChatLocalVault", 3);
+      const request = indexedDB.open("PrivateChatLocalVault", 4);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities");
@@ -203,6 +203,10 @@
         // Raw group-key bytes, kept so a member added later can be given the key:
         // an imported CryptoKey cannot be exported again.
         if (!db.objectStoreNames.contains("conversationKeyBytes")) db.createObjectStore("conversationKeyBytes");
+        // Every version of a group key this device has held, so a rotation does
+        // not make the older messages unreadable.
+        if (!db.objectStoreNames.contains("conversationKeyHistory")) db.createObjectStore("conversationKeyHistory");
+        if (!db.objectStoreNames.contains("conversationKeyMeta")) db.createObjectStore("conversationKeyMeta");
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -359,6 +363,78 @@
     return hex.match(/.{1,4}/g).join(" ");
   }
 
+  // --- group key versions -------------------------------------------------
+  // A group key is versioned: a rotation hands out a new one and the old
+  // versions stay on this device, so history keeps reading while anything sent
+  // after the rotation needs the newest one.
+  async function unwrapGroupEnvelope(conversation, envelopeText) {
+    const envelope = decodeJson(envelopeText);
+    const wrappingKey = await deriveAesKey(
+      state.identityPrivateKey, envelope.ephemeralPublicKey,
+      conversation.id + ":" + state.user.privateId, "PrivateChat group envelope v1"
+    );
+    const rawKey = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(envelope.iv) }, wrappingKey, unb64(envelope.ciphertext)
+    );
+    return b64(new Uint8Array(rawKey));
+  }
+
+  async function storeGroupKeyVersion(conversation, version, rawKeyB64) {
+    await vaultPut("conversationKeyHistory", conversation.id + "#" + version, { bytes: rawKeyB64, version })
+      .catch(() => {});
+  }
+
+  async function groupKeyForVersion(conversation, version) {
+    const record = await vaultGet("conversationKeyHistory", conversation.id + "#" + version).catch(() => null);
+    let bytes = record?.bytes || null;
+    if (!bytes) {
+      // The version this device last used lives in the older single-key cache.
+      const meta = await vaultGet("conversationKeyMeta", conversation.id).catch(() => null);
+      if (meta && Number(meta.version) === Number(version)) {
+        bytes = await vaultGet("conversationKeyBytes", conversation.id).catch(() => null);
+        if (bytes) await storeGroupKeyVersion(conversation, version, bytes);
+      }
+    }
+    if (!bytes) return null;
+    return crypto.subtle.importKey("raw", unb64(bytes), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+  }
+
+  // Pull every version this member is entitled to and keep the ones we lack.
+  async function fetchGroupKeyVersions(conversation, sinceVersion = 1) {
+    const data = await api("/v1/conversations/" + encodeURIComponent(conversation.id) +
+      "/key-envelopes?since=" + encodeURIComponent(sinceVersion));
+    for (const item of data.envelopes || []) {
+      const version = Number(item.keyVersion || 1);
+      const existing = await vaultGet("conversationKeyHistory", conversation.id + "#" + version).catch(() => null);
+      if (existing?.bytes) continue;
+      try {
+        await storeGroupKeyVersion(conversation, version, await unwrapGroupEnvelope(conversation, item.envelope));
+      } catch { /* an envelope this device cannot open is skipped, not fatal */ }
+    }
+    return Number(data.keyVersion || 1);
+  }
+
+  // The version the group is on right now, with its key loaded.
+  async function syncGroupKey(conversation) {
+    let status = null;
+    try {
+      status = await api("/v1/conversations/" + encodeURIComponent(conversation.id) + "/key-version");
+    } catch (error) {
+      if (!/NOT_FOUND|404/.test(String(error.message))) throw error;
+    }
+    const target = Number(status?.activeKeyVersion || status?.keyVersion || 1);
+    let key = await groupKeyForVersion(conversation, target);
+    if (!key) {
+      await fetchGroupKeyVersions(conversation, target).catch(() => 0);
+      key = await groupKeyForVersion(conversation, target);
+    }
+    if (!key) throw new Error("مفتاح المجموعة مش متاح على الجهاز. اضغط «لحق المفاتيح» في المحادثة.");
+    state.conversationKey = key;
+    state.conversationKeyVersion = target;
+    await vaultPut("conversationKeyMeta", conversation.id, { version: target }).catch(() => {});
+    return { key, version: target, keyVersion: Number(status?.keyVersion || target), rotationPending: Boolean(status?.rotationPending) };
+  }
+
   async function getConversationKey(conversation) {
     if (state.conversationKey && state.active?.id === conversation.id) return state.conversationKey;
     if (conversation.type === "direct") {
@@ -384,26 +460,12 @@
         state.identityPrivateKey, peer.publicKey, conversation.id, "PrivateChat direct v1"
       );
     } else {
-      let key = await vaultGet("conversationKeys", conversation.id);
-      if (!key) {
-        const envelopeResponse = await api("/v1/conversations/" + encodeURIComponent(conversation.id) + "/key-envelope");
-        const envelope = decodeJson(envelopeResponse.envelope);
-        const wrappingKey = await deriveAesKey(
-          state.identityPrivateKey,
-          envelope.ephemeralPublicKey,
-          conversation.id + ":" + state.user.privateId,
-          "PrivateChat group envelope v1"
-        );
-        const rawKey = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: unb64(envelope.iv) },
-          wrappingKey,
-          unb64(envelope.ciphertext)
-        );
-        key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-        await vaultPut("conversationKeys", conversation.id, key);
-        // Adding a member later needs the raw bytes: an imported key cannot be exported.
-        await vaultPut("conversationKeyBytes", conversation.id, b64(new Uint8Array(rawKey)));
-      }
+      const synced = await syncGroupKey(conversation);
+      const key = synced.key;
+      // Adding a member later needs the raw bytes: an imported key cannot be exported.
+      const bytes = await vaultGet("conversationKeyHistory", conversation.id + "#" + synced.version).catch(() => null);
+      if (bytes?.bytes) await vaultPut("conversationKeyBytes", conversation.id, bytes.bytes).catch(() => {});
+      await vaultPut("conversationKeys", conversation.id, key).catch(() => {});
       state.conversationKey = key;
     }
     return state.conversationKey;
@@ -734,6 +796,7 @@
     if (state.active.type === "group" && !state.groupMembers.has(state.active.id)) {
       await loadGroupMembers(state.active).catch(() => {});
     }
+    if (state.active.type === "group") refreshRotationBanner().catch(() => {});
     const readsSignature = (data.reads || []).map((read) => read.userId + "@" + (read.lastReadAt || "")).join(",");
     const signature = readsSignature + "|" + messages.map((message) => message.id + ":" + message.createdAt + ":" +
       (message.replyToMessageId || "") + ":" +
@@ -751,13 +814,36 @@
       state.lastMessagesSignature = signature;
       return;
     }
+    const versionedKeys = new Map();
+    const askedForVersions = new Set();
+    async function keyForMessage(message) {
+      if (state.active.type !== "group") return key;
+      const version = Number(message.keyVersion || 1);
+      if (versionedKeys.has(version)) return versionedKeys.get(version);
+      let candidate = await groupKeyForVersion(state.active, version);
+      if (!candidate && !askedForVersions.has(version)) {
+        askedForVersions.add(version);
+        await fetchGroupKeyVersions(state.active, version).catch(() => 0);
+        candidate = await groupKeyForVersion(state.active, version);
+      }
+      versionedKeys.set(version, candidate);
+      return candidate;
+    }
     const decodedMessages = await Promise.all(messages.map(async (message) => {
       let text;
-      try { text = await decryptMessage(message, key); }
-      catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
+      const versionKey = await keyForMessage(message);
+      if (!versionKey) {
+        // A message on a key this device never received: say so plainly and
+        // offer the one action that fixes it, instead of a broken bubble.
+        message.needsKeys = true;
+        text = "";
+      } else {
+        try { text = await decryptMessage(message, versionKey); }
+        catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
+      }
       const reactions = [];
       for (const reaction of message.reactions || []) {
-        try { reactions.push({ userId: reaction.userId, emoji: await decryptMessage(reaction, key) }); }
+        try { reactions.push({ userId: reaction.userId, emoji: await decryptMessage(reaction, versionKey || key) }); }
         catch { /* a reaction we cannot read is simply not shown */ }
       }
       message.decodedReactions = reactions;
@@ -826,7 +912,29 @@
         bubble.append(ref);
       }
       const content = document.createElement("span");
-      content.textContent = text;
+      if (message.needsKeys) {
+        content.className = "needs-keys";
+        content.textContent = "محتاجة تحديث المفاتيح";
+        const catchUp = document.createElement("button");
+        catchUp.type = "button";
+        catchUp.className = "quiet-button needs-keys-button";
+        catchUp.textContent = "لحق المفاتيح";
+        catchUp.addEventListener("click", async (event) => {
+          event.stopPropagation();
+          catchUp.disabled = true;
+          try {
+            await fetchGroupKeyVersions(state.active, 1);
+            state.lastMessagesSignature = "";
+            await renderMessages();
+          } catch (error) {
+            catchUp.disabled = false;
+            status(error.message, true);
+          }
+        });
+        content.append(" ", catchUp);
+      } else {
+        content.textContent = text;
+      }
       const metaRow = document.createElement("div");
       metaRow.className = "bubble-meta";
       const meta = document.createElement("small");
@@ -1185,7 +1293,24 @@
     lastSeq: 0, poll: null, ticker: null, startedAt: null, muted: false
   };
   const CALL_POLL_MS = 700;
-  const ICE_SERVERS = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+  const STUN_SERVERS = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+  // STUN first, TURN after it: STUN connects most calls directly, TURN is the
+  // relay for the networks where that fails. A call never waits on TURN: if the
+  // endpoint is down or slow, the call goes ahead on STUN and says so.
+  async function resolveIceServers() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const response = await api("/v1/turn/credentials", { signal: controller.signal });
+      const turn = Array.isArray(response.iceServers) ? response.iceServers : [];
+      if (!turn.length) return { iceServers: STUN_SERVERS, relay: false };
+      return { iceServers: [...STUN_SERVERS, ...turn], relay: true };
+    } catch {
+      return { iceServers: STUN_SERVERS, relay: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   function callPeerName() {
     return state.active?.peer?.username || state.active?.title || "مكالمة";
@@ -1298,8 +1423,14 @@
     }
   }
 
-  function buildPeerConnection() {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  async function buildPeerConnection() {
+    const { iceServers, relay } = await resolveIceServers();
+    call.relay = relay;
+    if (!relay) {
+      const status = $("#call-status");
+      if (status) status.textContent = "الاتصال مباشر بدون سيرفر وسيط — الجودة ممكن تتأثر على الشبكات المقيّدة.";
+    }
+    const pc = new RTCPeerConnection({ iceServers });
     pc.addEventListener("icecandidate", (event) => {
       if (event.candidate) sendSignal("ice", event.candidate.toJSON()).catch(() => {});
     });
@@ -1351,7 +1482,7 @@
       });
       call.id = started.callId;
       call.lastSeq = 0;
-      call.pc = buildPeerConnection();
+      call.pc = await buildPeerConnection();
       const stream = await getMicrophone();
       for (const track of stream.getTracks()) call.pc.addTrack(track, stream);
       const offer = await call.pc.createOffer({ offerToReceiveAudio: true });
@@ -1377,7 +1508,7 @@
       // Replay the whole signal log now that this side can consume the offer.
       call.lastSeq = 0;
       call.pending = [];
-      call.pc = buildPeerConnection();
+      call.pc = await buildPeerConnection();
       const stream = await getMicrophone();
       for (const track of stream.getTracks()) call.pc.addTrack(track, stream);
       startCallPolling();
@@ -2111,6 +2242,89 @@
     return hash % MEMBER_TONES;
   }
 
+  // The warning sits in the group header, not in settings: if someone was
+  // removed and the key was never rotated, they still read everything.
+  function isGroupKeyAdmin(conversationId) {
+    const members = state.groupMembers.get(conversationId) || [];
+    const me = members.find((member) => member.id === state.user?.id);
+    return Boolean(me && (me.role === "owner" || me.role === "admin" || me.isCreator));
+  }
+
+  function hideRotationBanner() {
+    const banner = $("#key-rotation-banner");
+    if (banner) banner.hidden = true;
+  }
+
+  async function refreshRotationBanner() {
+    const banner = $("#key-rotation-banner");
+    if (!banner) return;
+    if (!state.active || state.active.type !== "group") { banner.hidden = true; return; }
+    let keyState;
+    try { keyState = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/key-version"); }
+    catch { banner.hidden = true; return; }
+    await loadGroupMembers(state.active).catch(() => []);
+    const show = Boolean(keyState.rotationPending) && isGroupKeyAdmin(state.active.id);
+    const left = Number(keyState.leftMemberCount || 0);
+    const note = $("#key-rotation-note");
+    if (note) {
+      note.textContent = left > 1
+        ? left + " أعضاء خرجوا ولسه معاهم المفتاح. دوّر المفتاح عشان محدش يقدر يقرا أي رسالة جديدة."
+        : "عضو خرج ولسه معاه المفتاح. دوّر المفتاح عشان ميقدرش يقرا أي رسالة جديدة.";
+    }
+    banner.hidden = !show;
+  }
+
+  async function rotateGroupKeyNow() {
+    if (!state.active || state.active.type !== "group") return;
+    const button = $("#rotate-group-key");
+    if (button) button.disabled = true;
+    try {
+      const keyState = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/key-version");
+      if (!keyState.rotationPending) { hideRotationBanner(); return; }
+      const created = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/key-version", {
+        method: "POST",
+        body: JSON.stringify({ expectedCurrentVersion: keyState.keyVersion, reason: "member_removed" })
+      });
+      const newVersion = Number(created.keyVersion);
+      const members = await loadGroupMembers(state.active, { force: true });
+      const rawKey = crypto.getRandomValues(new Uint8Array(32));
+      const envelopes = [];
+      for (const member of members) {
+        if (!member.privateId) continue;
+        const keyResponse = await api("/v1/users/" + encodeURIComponent(member.privateId) + "/key");
+        const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+        const wrappingKey = await deriveAesKey(
+          ephemeral.privateKey, keyResponse.publicKey,
+          state.active.id + ":" + member.privateId, "PrivateChat group envelope v1"
+        );
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, rawKey);
+        envelopes.push({
+          recipientPrivateId: member.privateId,
+          keyVersion: newVersion,
+          envelope: encodeJson({
+            ephemeralPublicKey: await crypto.subtle.exportKey("jwk", ephemeral.publicKey),
+            iv: b64(iv), ciphertext: b64(new Uint8Array(ciphertext))
+          })
+        });
+      }
+      await storeGroupKeyVersion(state.active, newVersion, b64(rawKey));
+      await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/key-envelopes", {
+        method: "POST", body: JSON.stringify({ envelopes })
+      });
+      await syncGroupKey(state.active);
+      hideRotationBanner();
+      state.lastMessagesSignature = "";
+      await renderMessages().catch(() => {});
+      status("تم تدوير مفتاح المجموعة. الرسائل الجديدة بالمفتاح الجديد.");
+    } catch (error) {
+      status(error.message, true);
+      await refreshRotationBanner().catch(() => {});
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   async function loadGroupMembers(conversation, { force = false } = {}) {
     if (!conversation || conversation.type !== "group") return [];
     if (!force && state.groupMembers.has(conversation.id)) return state.groupMembers.get(conversation.id);
@@ -2598,6 +2812,7 @@
   }
 
   async function openConversation(conversation) {
+    if (conversation?.type !== "group") hideRotationBanner();
     state.active = conversation;
     state.conversationKey = null;
     state.lastMessagesSignature = null;
@@ -3026,6 +3241,30 @@
     });
   }
 
+  // A group whose key was rotated while this device was idle answers
+  // KEY_VERSION_MISMATCH. Catch up on the new version and send once more rather
+  // than showing the person an error they cannot act on.
+  async function sendWithKeyRetry(body) {
+    try {
+      return await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
+        method: "POST", body: JSON.stringify(body)
+      });
+    } catch (error) {
+      if (!/KEY_VERSION_MISMATCH|409/.test(String(error.message)) || state.active.type !== "group") throw error;
+      await syncGroupKey(state.active);
+      const refreshed = await encryptMessage(body.__plainText || "", state.conversationKey);
+      const retryBody = { ...refreshed, ...(body.adminCiphertext ? {
+        adminCiphertext: body.adminCiphertext, adminNonce: body.adminNonce,
+        adminSalt: body.adminSalt, adminEphemeralPublicKey: body.adminEphemeralPublicKey
+      } : {}) };
+      if (body.replyToMessageId) retryBody.replyToMessageId = body.replyToMessageId;
+      retryBody.keyVersion = state.conversationKeyVersion;
+      return api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
+        method: "POST", body: JSON.stringify(retryBody)
+      });
+    }
+  }
+
   async function sendMessage(event) {
     event.preventDefault();
     const input = $("#message-input");
@@ -3065,6 +3304,10 @@
       const payload = await encryptMessage(text, key);
       const adminCopy = await encryptForAdmin(text);
       const body = { ...payload, ...(adminCopy || {}) };
+      if (state.active.type === "group" && state.conversationKeyVersion) {
+        body.keyVersion = state.conversationKeyVersion;
+        body.__plainText = text;
+      }
       if (state.replyTo?.id) body.replyToMessageId = state.replyTo.id;
       if (state.replyToStatus?.id) {
         const statusId = state.replyToStatus.id;
@@ -3086,9 +3329,7 @@
           status("الحالة انتهت أو اتحذفت، فهتتبعت كرسالة عادية.", true);
         }
       }
-      await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
-        method: "POST", body: JSON.stringify(body)
-      });
+      await sendWithKeyRetry(body);
       input.value = "";
       clearReply();
       await renderMessages();
@@ -4069,6 +4310,7 @@
     });
     $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
     $("#message-action-reply").addEventListener("click", startReply);
+    $("#rotate-group-key")?.addEventListener("click", () => { rotateGroupKeyNow().catch((error) => status(error.message, true)); });
     $("#message-action-edit").addEventListener("click", startEdit);
     $("#message-action-forward").addEventListener("click", startForward);
     $("#close-forward").addEventListener("click", () => closeDialog("#forward-dialog"));

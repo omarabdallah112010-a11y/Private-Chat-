@@ -452,6 +452,24 @@ async function reserveMinuteUsage(env, userId) {
   return { allowed: !!result, limit, used: result?.request_count || limit };
 }
 
+// Cloudflare Realtime TURN credentials: short-lived, minted per call, never a
+// key on the client. The TURN key stays in Worker secrets.
+const TURN_CREDENTIAL_TTL_SECONDS = 3600;
+let turnCookie = null; // warm-isolate cookie reuse for the key lookup
+
+async function reserveTurnUsage(env, userId) {
+  const minute = new Date().toISOString().slice(0, 16) + "|turn";
+  const limit = Math.max(1, Number(env.TURN_RATE_LIMIT_PER_MINUTE || 6));
+  const result = await env.DB.prepare(
+    `INSERT INTO api_rate_limits (user_id, window_start, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(user_id, window_start) DO UPDATE SET request_count = request_count + 1
+     WHERE request_count < ?
+     RETURNING request_count`
+  ).bind(userId, minute, limit).first();
+  return { allowed: !!result, limit };
+}
+
 async function writeSecurityEvent(env, userId, eventType) {
   try {
     await env.DB.prepare(
@@ -1450,6 +1468,47 @@ async function readReceiptsAllowed(env, conversationId, userId) {
 }
 
 // --- call history --------------------------------------------------------
+// GET /v1/turn/credentials: an authenticated user gets TURN servers for one call.
+// Signed-out callers get 401, a missing key gets 503 so the client falls back to
+// STUN instead of failing the call.
+async function handleTurnCredentials(request, env) {
+  const identity = await requireIdentity(request, env);
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ error: "TURN_NOT_CONFIGURED" }, 503);
+  const rate = await reserveTurnUsage(env, identity.userId).catch(() => null);
+  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+  if (!rate.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+  const headers = {
+    authorization: "Bearer " + env.TURN_KEY_API_TOKEN,
+    "content-type": "application/json"
+  };
+  if (turnCookie) headers.cookie = turnCookie;
+  let upstream;
+  try {
+    upstream = await fetch(
+      "https://rtc.live.cloudflare.com/v1/turn/keys/" + encodeURIComponent(env.TURN_KEY_ID) +
+        "/credentials/generate-ice-servers",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ ttl: TURN_CREDENTIAL_TTL_SECONDS, customIdentifier: identity.userId.slice(0, 64) })
+      }
+    );
+  } catch {
+    return json({ error: "TURN_UNAVAILABLE" }, 502);
+  }
+  const setCookie = upstream.headers && typeof upstream.headers.get === "function"
+    ? upstream.headers.get("Set-Cookie") : null;
+  if (setCookie) turnCookie = String(setCookie).split(";")[0];
+  if (!upstream.ok) return json({ error: "TURN_UNAVAILABLE", upstreamStatus: upstream.status }, 502);
+  let data = null;
+  try { data = await upstream.json(); } catch { data = null; }
+  const servers = Array.isArray(data?.iceServers)
+    ? data.iceServers
+    : (data?.iceServers ? [data.iceServers] : []);
+  if (!servers.length) return json({ error: "TURN_UNAVAILABLE" }, 502);
+  return json({ ok: true, ttl: TURN_CREDENTIAL_TTL_SECONDS, iceServers: servers });
+}
+
 async function handleListCalls(request, env, url) {
   const identity = await requireIdentity(request, env);
   await expireStaleCalls(env, identity.userId);
@@ -3229,6 +3288,7 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "POST" && path === "/v1/me/profile") return handleUpdateMyProfile(request, env);
   if (request.method === "POST" && path === "/v1/me/privacy") return handleUpdatePrivacy(request, env);
   if (request.method === "GET" && path === "/v1/calls") return handleListCalls(request, env, url);
+  if (request.method === "GET" && path === "/v1/turn/credentials") return handleTurnCredentials(request, env);
   if (request.method === "POST" && path === "/v1/me/key/reset") return handleResetIdentityKey(request, env);
   if (path === "/v1/users/keys" && request.method === "GET") return handleGetIdentityKeys(request, env, url);
   let keyMatch = path.match(/^\/v1\/users\/(\d{2,10}|0)\/key$/);

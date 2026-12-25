@@ -2874,3 +2874,19 @@ body[data-theme="dark"] .group-member-remove {
 .admin-edit-version { padding: 6px 0; }
 .admin-edit-version small { display: block; color: var(--muted, #6b7a86); font-size: 11px; }
 .admin-edit-version p { margin: 2px 0 0; white-space: pre-wrap; }
+
+/* Group key rotation: the warning belongs in the chat header */
+.key-rotation-banner {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 8px 12px 0; padding: 10px 12px; border-radius: 14px;
+  background: #fff4e5; border: 1px solid #f0c27a; color: #6b4a11;
+}
+.key-rotation-banner[hidden] { display: none; }
+.key-rotation-copy { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; }
+.key-rotation-copy strong { font-size: 13px; }
+.key-rotation-copy span { font-size: 12px; line-height: 1.5; }
+.key-rotation-banner .primary-button { padding: 8px 14px; font-size: 13px; white-space: nowrap; }
+
+/* A message on a key this device does not have */
+.chat-message .needs-keys { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #6b4a11; font-size: 13px; }
+.needs-keys-button { padding: 4px 10px; font-size: 12px; }
