@@ -578,7 +578,7 @@ async function callProvider(name, env, messages, systemPrompt = SYSTEM_PROMPT) {
   }
   if (name === "cloudflare") {
     if (!env.AI) throw new Error("PROVIDER_NOT_CONFIGURED");
-    const model = env.CLOUDFLARE_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+    const model = env.CLOUDFLARE_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
     const result = await env.AI.run(model, {
       messages: [{ role: "system", content: systemPrompt }, ...messages],
       max_tokens: MAX_OUTPUT_TOKENS

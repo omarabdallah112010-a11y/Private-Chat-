@@ -10,7 +10,7 @@ PER_MINUTE_REQUEST_LIMIT = "30"
 GROQ_MODEL = "llama-3.3-70b-versatile"
 GEMINI_MODEL = "gemini-2.5-flash"
 OPENROUTER_MODEL = "openrouter/free"
-CLOUDFLARE_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+CLOUDFLARE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 [[d1_databases]]
 binding = "DB"
