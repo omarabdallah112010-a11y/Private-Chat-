@@ -23,6 +23,8 @@
     statusView: null,
     statusDraft: null,
     replyToStatus: null,
+    readReceipts: true,
+    calls: [],
     voiceAudio: null,
     messageIndex: new Map(),
     searchMatches: [],
@@ -577,19 +579,8 @@
       return;
     }
     if (state.conversationView === "calls") {
-      const panel = document.createElement("div");
-      panel.className = "section-placeholder";
-      const symbol = document.createElement("span");
-      symbol.className = "section-placeholder-icon";
-      symbol.textContent = "☎";
-      const title = document.createElement("strong");
-      title.textContent = "المكالمات";
-      const message = document.createElement("p");
-      message.textContent = "المكالمات الصوتية تبدأ من داخل المحادثة: افتح محادثة واضغط أيقونة الهاتف في أعلاها.";
-      const note = document.createElement("small");
-      note.textContent = "سجل المكالمات الأخيرة لم يُضف بعد.";
-      panel.append(symbol, title, message, note);
-      host.append(panel);
+      renderCalls(host);
+      if (state.token) fetchCalls().catch(() => {});
       return;
     }
     const virtualItems = state.conversationView === "chats" ? [
@@ -627,7 +618,7 @@
     }
     for (const item of list) {
       const title = item.type === "direct"
-        ? (item.peer?.username || item.peer?.privateId || "محادثة فردية")
+        ? (item.peer?.displayName || item.peer?.username || item.peer?.privateId || "محادثة فردية")
         : (item.title || "مجموعة");
       const button = document.createElement("button");
       button.type = "button";
@@ -636,7 +627,15 @@
       button.dataset.conversationId = item.id;
       const avatar = document.createElement("span");
       avatar.className = "conversation-avatar";
-      avatar.textContent = title.slice(0, 1).toUpperCase();
+      if (item.type === "direct" && item.peer?.avatar) {
+        avatar.classList.add("has-photo");
+        const photo = document.createElement("img");
+        photo.src = item.peer.avatar;
+        photo.alt = "";
+        avatar.append(photo);
+      } else {
+        avatar.textContent = title.slice(0, 1).toUpperCase();
+      }
       const copy = document.createElement("span");
       copy.className = "conversation-copy";
       const strong = document.createElement("strong");
@@ -832,7 +831,8 @@
       const meta = document.createElement("small");
       meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
       metaRow.append(meta);
-      if (message.senderId === state.user.id) {
+      const receiptsHidden = state.readReceipts === false || state.active?.readReceipts === false;
+      if (message.senderId === state.user.id && !receiptsHidden) {
         const readState = readStateFor(message, data.reads || []);
         const ticks = document.createElement("span");
         ticks.className = "read-ticks" + (readState.read ? " read" : "");
@@ -1372,6 +1372,74 @@
     return "قبل " + Math.round(minutes / 60) + " ساعة";
   }
 
+  const CALL_LABELS = {
+    missed: "فائتة", declined: "مرفوضة", ended: "منتهية", accepted: "تم الرد", ringing: "جارٍ الرنين"
+  };
+
+  function renderCalls(host) {
+    host.replaceChildren();
+    const header = document.createElement("div");
+    header.className = "calls-header";
+    const title = document.createElement("strong");
+    title.textContent = "المكالمات";
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "quiet-button";
+    refresh.textContent = "تحديث";
+    refresh.addEventListener("click", () => fetchCalls().catch((error) => status(error.message, true)));
+    header.append(title, refresh);
+    host.append(header);
+    const calls = state.calls || [];
+    if (!calls.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "مفيش مكالمات لسه. ابدأ مكالمة من داخل أي محادثة فردية.";
+      host.append(empty);
+      return;
+    }
+    for (const item of calls) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "call-row" + (item.status === "missed" ? " missed" : "");
+      const avatar = document.createElement("span");
+      avatar.className = "conversation-avatar";
+      if (item.peer?.avatar) {
+        avatar.classList.add("has-photo");
+        const photo = document.createElement("img");
+        photo.src = item.peer.avatar;
+        photo.alt = "";
+        avatar.append(photo);
+      } else {
+        avatar.textContent = String(item.peer?.displayName || item.peer?.username || item.peer?.privateId || "?").slice(0, 1).toUpperCase();
+      }
+      const copy = document.createElement("span");
+      copy.className = "call-copy";
+      const name = document.createElement("strong");
+      name.textContent = item.peer?.displayName || item.peer?.username || item.peer?.privateId || "مكالمة";
+      const meta = document.createElement("small");
+      const direction = item.direction === "outgoing" ? "صادرة" : "واردة";
+      const when = item.createdAt ? parseServerDate(item.createdAt).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "";
+      meta.textContent = direction + " · " + (CALL_LABELS[item.status] || item.status) + (when ? " · " + when : "");
+      copy.append(name, meta);
+      const icon = document.createElement("span");
+      icon.className = "call-icon";
+      icon.textContent = item.direction === "outgoing" ? "↗" : "↙";
+      row.append(avatar, copy, icon);
+      row.addEventListener("click", () => {
+        const conversation = state.conversations.find((entry) => entry.id === item.conversationId);
+        if (conversation) openConversation(conversation).catch((error) => status(error.message, true));
+        else status("المحادثة مش موجودة في القائمة.", true);
+      });
+      host.append(row);
+    }
+  }
+
+  async function fetchCalls() {
+    const data = await api("/v1/calls?limit=50");
+    state.calls = data.calls || [];
+    if (state.conversationView === "calls") renderConversations();
+  }
+
   function renderStatusList() {
     const host = $("#conversation-list");
     host.replaceChildren();
@@ -1874,10 +1942,21 @@
     subtitle.classList.add("typing-live");
   }
 
-  function setChatAvatar(label) {
+  function setChatAvatar(label, photoUrl) {
     const avatar = $("#chat-avatar");
     if (!avatar) return;
     const text = String(label || "").trim();
+    avatar.replaceChildren();
+    if (photoUrl) {
+      const photo = document.createElement("img");
+      photo.src = photoUrl;
+      photo.alt = "";
+      avatar.append(photo);
+      avatar.classList.add("has-photo");
+      avatar.hidden = false;
+      return;
+    }
+    avatar.classList.remove("has-photo");
     avatar.textContent = text ? text.slice(0, 1).toUpperCase() : "";
     avatar.hidden = !text;
   }
@@ -1913,10 +1992,10 @@
     if (state.user && senderId === state.user.id) return "أنت";
     if (state.active?.type === "group") {
       const member = groupMember(senderId);
-      if (member) return member.username || member.privateId || "عضو";
+      if (member) return member.displayName || member.username || member.privateId || "عضو";
       return "عضو في المجموعة";
     }
-    return state.active?.peer?.username || state.active?.peer?.privateId || "الطرف الآخر";
+    return state.active?.peer?.displayName || state.active?.peer?.username || state.active?.peer?.privateId || "الطرف الآخر";
   }
 
   function memberCountLabel(count) {
@@ -2212,6 +2291,8 @@
     const muted = Boolean(state.active?.mutedUntil);
     $("#pin-state").textContent = pinned ? "مثبتة" : "غير مثبتة";
     $("#mute-state").textContent = muted ? "مكتومة" : "غير مكتومة";
+    const receipts = state.active?.readReceipts;
+    $("#read-receipts-state").textContent = receipts === false ? "مخفية" : (receipts === true ? "ظاهرة" : "حسب الإعداد");
     $("#toggle-pin").classList.toggle("on", pinned);
     $("#toggle-mute").classList.toggle("on", muted);
     $("#toggle-pin").setAttribute("aria-pressed", String(pinned));
@@ -2258,7 +2339,7 @@
       const copy = document.createElement("div");
       copy.className = "group-member-copy";
       const name = document.createElement("strong");
-      name.textContent = member.username || member.privateId || "عضو";
+      name.textContent = member.displayName || member.username || member.privateId || "عضو";
       const meta = document.createElement("small");
       meta.textContent = "Private ID: " + (member.privateId || "—");
       copy.append(name, meta);
@@ -2388,14 +2469,14 @@
     $("#chat-empty").hidden = true;
     $("#active-chat").hidden = false;
     $("#chat-title").textContent = conversation.type === "direct"
-      ? (conversation.peer?.username || conversation.peer?.privateId || "محادثة فردية")
+      ? (conversation.peer?.displayName || conversation.peer?.username || conversation.peer?.privateId || "محادثة فردية")
       : (conversation.title || "مجموعة");
     // The roster is fetched before the first paint so every bubble can carry a name.
     if (conversation.type === "group") {
       await loadGroupMembers(conversation, { force: true }).catch(() => {});
     }
     $("#chat-subtitle").textContent = conversationSubtitle(conversation);
-    setChatAvatar($("#chat-title").textContent);
+    setChatAvatar($("#chat-title").textContent, conversation.type === "direct" ? conversation.peer?.avatar : null);
     $("#block-peer").hidden = conversation.type !== "direct";
     $("#open-group-members").hidden = conversation.type !== "group";
     $("#start-call").hidden = conversation.type !== "direct";
@@ -3451,10 +3532,64 @@
     state.localProfile.bio = bio;
     try {
       localStorage.setItem(profileStorageKey(), JSON.stringify(state.localProfile));
-      status("تم حفظ إعدادات الملف الشخصي على هذا الجهاز.");
     } catch {
       status("مساحة التخزين غير كافية. اختر صورة أصغر ثم حاول مجددًا.", true);
+      return;
     }
+    // The profile other people see lives on the server; the local copy stays as a
+    // fallback for a device that is offline.
+    api("/v1/me/profile", {
+      method: "POST",
+      body: JSON.stringify({
+        displayName,
+        about: bio,
+        avatar: state.localProfile.avatar || ""
+      })
+    }).then(() => {
+      status("تم حفظ الملف الشخصي، وأي حد بيكلمك هيشوفه.");
+      return refreshConversations();
+    }).catch((error) => status("اتحفظ على الجهاز بس: " + error.message, true));
+  }
+
+  async function loadServerProfile() {
+    try {
+      const data = await api("/v1/me/profile");
+      const profile = data.profile || {};
+      if (profile.displayName) state.localProfile.displayName = profile.displayName;
+      if (profile.about !== null && profile.about !== undefined) state.localProfile.bio = profile.about;
+      if (profile.avatar) state.localProfile.avatar = profile.avatar;
+      const toggle = $("#read-receipts-toggle");
+      if (toggle && data.account) toggle.checked = data.account.readReceipts !== false;
+      $("#profile-display-name").value = state.localProfile.displayName || state.user?.username || "";
+      $("#profile-bio").value = state.localProfile.bio || "";
+      const preview = $("#profile-avatar-preview");
+      if (preview && state.localProfile.avatar) {
+        preview.src = state.localProfile.avatar;
+        preview.hidden = false;
+        $("#profile-avatar-placeholder").hidden = true;
+      }
+      localStorage.setItem(profileStorageKey(), JSON.stringify(state.localProfile));
+    } catch { /* a device that cannot reach the server keeps the local copy */ }
+  }
+
+  async function setReadReceipts(enabled) {
+    await api("/v1/me/privacy", { method: "POST", body: JSON.stringify({ readReceipts: enabled }) });
+    state.readReceipts = enabled;
+    state.lastMessagesSignature = null;
+    await renderMessages();
+    status(enabled ? "علامات القراءة ظاهرة." : "علامات القراءة مخفية — ومش هتشوف علامات حد تاني.");
+  }
+
+  async function setChatReadReceipts(enabled) {
+    if (!state.active) return;
+    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/read-receipts", {
+      method: "POST", body: JSON.stringify({ enabled })
+    });
+    state.active.readReceipts = enabled;
+    state.lastMessagesSignature = null;
+    updateChatMenuState();
+    await renderMessages();
+    status(enabled === null ? "المحادثة بقت على إعداد الحساب." : (enabled ? "علامات القراءة ظاهرة في المحادثة دي." : "علامات القراءة مخفية في المحادثة دي."));
   }
 
   async function setProfileAvatar(file) {
@@ -3510,6 +3645,7 @@
     $("#logout-button").hidden = false;
     $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
     loadLocalProfile();
+    loadServerProfile().catch(() => {});
     startMessagePolling();
   }
 
@@ -3903,6 +4039,18 @@
     });
     $("#toggle-pin").addEventListener("click", () => {
       setConversationPreference("pin", !state.active?.pinnedAt).catch((error) => status(error.message, true));
+    });
+    $("#toggle-read-receipts").addEventListener("click", () => {
+      const current = state.active?.readReceipts;
+      // off -> on -> follow the account setting -> off
+      const next = current === false ? true : (current === true ? null : false);
+      setChatReadReceipts(next).catch((error) => status(error.message, true));
+    });
+    $("#read-receipts-toggle").addEventListener("change", (event) => {
+      setReadReceipts(event.target.checked).catch((error) => {
+        event.target.checked = !event.target.checked;
+        status(error.message, true);
+      });
     });
     $("#toggle-mute").addEventListener("click", () => {
       setConversationPreference("mute", !state.active?.mutedUntil).catch((error) => status(error.message, true));

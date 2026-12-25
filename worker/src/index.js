@@ -993,6 +993,7 @@ async function handleConversationMembers(request, env, conversationId) {
   }
   const rows = await env.DB.prepare(
     "SELECT u.id AS id, u.private_id AS privateId, u.username AS username, m.member_role AS role, " +
+    "u.display_name AS displayName, u.avatar AS avatar, " +
     "m.joined_at AS joinedAt, (u.id = c.created_by) AS isCreator " +
     "FROM conversation_members m " +
     "JOIN conversations c ON c.id = m.conversation_id " +
@@ -1004,6 +1005,8 @@ async function handleConversationMembers(request, env, conversationId) {
     id: row.id,
     privateId: row.privateId,
     username: row.username,
+    displayName: row.displayName || null,
+    avatar: row.avatar || null,
     role: row.role,
     isCreator: row.isCreator === 1,
     joinedAt: row.joinedAt
@@ -1024,21 +1027,34 @@ async function handleListConversations(request, env) {
     "AND pm.left_at IS NULL LIMIT 1) AS peerPrivateId, " +
     "(SELECT u.username FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
     "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerUsername, " +
-    "mine.pinned_at AS pinnedAt, mine.muted_until AS mutedUntil " +
+    "(SELECT u.display_name FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
+    "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerDisplayName, " +
+    "(SELECT u.avatar FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
+    "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerAvatar, " +
+    "mine.pinned_at AS pinnedAt, mine.muted_until AS mutedUntil, mine.read_receipts AS readReceipts " +
     "FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id " +
     "WHERE mine.user_id = ? AND mine.left_at IS NULL " +
     "ORDER BY (mine.pinned_at IS NULL), mine.pinned_at DESC, " +
     "COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
-  ).bind(adminUserId || "", identity.userId, identity.userId, identity.userId).all();
+  ).bind(adminUserId || "", identity.userId, identity.userId, identity.userId, identity.userId, identity.userId).all();
   const conversations = (result.results || []).map(row => {
     const item = { ...row };
     if (item.type === "direct") {
       item.peer = item.peerPrivateId
-        ? { privateId: item.peerPrivateId, username: item.peerUsername }
+        ? {
+            privateId: item.peerPrivateId,
+            username: item.peerUsername,
+            displayName: item.peerDisplayName || null,
+            avatar: item.peerAvatar || null
+          }
         : null;
     }
+    item.readReceipts = item.readReceipts === null || item.readReceipts === undefined
+      ? null : Number(item.readReceipts) === 1;
     delete item.peerPrivateId;
     delete item.peerUsername;
+    delete item.peerDisplayName;
+    delete item.peerAvatar;
     return item;
   });
   return json({ ok: true, conversations });
@@ -1160,10 +1176,14 @@ async function handleListMessages(request, env, conversationId) {
   }
   const messages = (result.results || []).reverse();
   // Read state of the other members, captured before this fetch marks me as read.
-  const memberReads = await env.DB.prepare(
-    "SELECT user_id AS userId, last_read_at AS lastReadAt FROM conversation_members " +
-    "WHERE conversation_id = ? AND left_at IS NULL"
-  ).bind(conversationId).all();
+  // A member who turned read receipts off (or a chat where they did) never has their
+  // stamp handed out, and a reader who turned them off sees nobody else's either.
+  const viewerSharesReceipts = await readReceiptsAllowed(env, conversationId, identity.userId);
+  const memberReads = viewerSharesReceipts ? await env.DB.prepare(
+    "SELECT m.user_id AS userId, m.last_read_at AS lastReadAt FROM conversation_members m " +
+    "JOIN users u ON u.id = m.user_id " +
+    "WHERE m.conversation_id = ? AND m.left_at IS NULL AND COALESCE(m.read_receipts, u.read_receipts, 1) = 1"
+  ).bind(conversationId).all() : { results: [] };
   const reads = (memberReads.results || []).filter(row => row.userId !== identity.userId);
   const typingRows = await env.DB.prepare(
     "SELECT user_id AS userId FROM conversation_typing " +
@@ -1295,6 +1315,149 @@ async function handleGetAttachments(request, env, conversationId, messageId) {
     item.adminChunks.push(row.adminCiphertext);
   }
   return json({ ok: true, attachments: [...byId.values()] });
+}
+
+// --- profile and read receipts -------------------------------------------
+// The profile is the part other people see: a display name, a short about line and
+// an avatar. It used to live only in the device vault, so changing it changed
+// nothing for anyone else.
+const MAX_DISPLAY_NAME = 40;
+const MAX_ABOUT = 139;
+const MAX_AVATAR_CHARS = 96000;
+
+function profileView(row) {
+  if (!row) return { displayName: null, about: null, avatar: null };
+  return {
+    displayName: row.displayName || null,
+    about: row.about || null,
+    avatar: row.avatar || null
+  };
+}
+
+async function loadProfile(env, userId) {
+  return env.DB.prepare(
+    "SELECT display_name AS displayName, about, avatar FROM users WHERE id = ?"
+  ).bind(userId).first();
+}
+
+async function handleGetMyProfile(request, env) {
+  const identity = await requireIdentity(request, env);
+  const row = await loadProfile(env, identity.userId);
+  const account = await env.DB.prepare(
+    "SELECT private_id AS privateId, username, read_receipts AS readReceipts FROM users WHERE id = ?"
+  ).bind(identity.userId).first();
+  return json({
+    ok: true,
+    profile: profileView(row),
+    account: {
+      privateId: account?.privateId || null,
+      username: account?.username || null,
+      readReceipts: Number(account?.readReceipts ?? 1) === 1
+    }
+  });
+}
+
+async function handleUpdateMyProfile(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 200000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+  const about = typeof body.about === "string" ? body.about.trim() : "";
+  const avatar = typeof body.avatar === "string" ? body.avatar.trim() : "";
+  if (displayName.length > MAX_DISPLAY_NAME) return json({ error: "INVALID_DISPLAY_NAME" }, 400);
+  if (about.length > MAX_ABOUT) return json({ error: "INVALID_ABOUT" }, 400);
+  if (avatar && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(avatar) || avatar.length > MAX_AVATAR_CHARS)) {
+    return json({ error: "INVALID_AVATAR" }, 400);
+  }
+  await env.DB.prepare(
+    "UPDATE users SET display_name = ?, about = ?, avatar = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+  ).bind(displayName || null, about || null, avatar || null, identity.userId).run();
+  const row = await loadProfile(env, identity.userId);
+  return json({ ok: true, profile: profileView(row) });
+}
+
+async function handleUpdatePrivacy(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 2048); }
+  catch (error) { return json({ error: error.message }, 400); }
+  if (typeof body.readReceipts !== "boolean") return json({ error: "INVALID_PRIVACY_SETTING" }, 400);
+  await env.DB.prepare("UPDATE users SET read_receipts = ? WHERE id = ?")
+    .bind(body.readReceipts ? 1 : 0, identity.userId).run();
+  return json({ ok: true, readReceipts: body.readReceipts });
+}
+
+// A chat can override the account setting. null means "follow the account".
+async function handleConversationReadReceipts(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) {
+    return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  }
+  let body;
+  try { body = await readJsonBody(request, 2048); }
+  catch (error) { return json({ error: error.message }, 400); }
+  if (!(typeof body.enabled === "boolean" || body.enabled === null)) {
+    return json({ error: "INVALID_PRIVACY_SETTING" }, 400);
+  }
+  await env.DB.prepare(
+    "UPDATE conversation_members SET read_receipts = ? WHERE conversation_id = ? AND user_id = ?"
+  ).bind(body.enabled === null ? null : (body.enabled ? 1 : 0), conversationId, identity.userId).run();
+  return json({ ok: true, enabled: body.enabled });
+}
+
+// Effective setting for one member in one conversation: the chat override wins.
+async function readReceiptsAllowed(env, conversationId, userId) {
+  const row = await env.DB.prepare(
+    "SELECT COALESCE(m.read_receipts, u.read_receipts, 1) AS allowed " +
+    "FROM conversation_members m JOIN users u ON u.id = m.user_id " +
+    "WHERE m.conversation_id = ? AND m.user_id = ?"
+  ).bind(conversationId, userId).first();
+  return Number(row?.allowed ?? 1) === 1;
+}
+
+// --- call history --------------------------------------------------------
+async function handleListCalls(request, env, url) {
+  const identity = await requireIdentity(request, env);
+  await expireStaleCalls(env, identity.userId);
+  const requested = Number.parseInt(url.searchParams.get("limit") || "50", 10);
+  const limit = Number.isFinite(requested) ? Math.min(100, Math.max(1, requested)) : 50;
+  const rows = await env.DB.prepare(
+    "SELECT c.id, c.conversation_id AS conversationId, c.caller_id AS callerId, c.callee_id AS calleeId, " +
+    "c.status, c.created_at AS createdAt, c.answered_at AS answeredAt, c.ended_at AS endedAt, " +
+    "CASE WHEN c.caller_id = ? THEN c.callee_id ELSE c.caller_id END AS peerId " +
+    "FROM calls c WHERE (c.caller_id = ? OR c.callee_id = ?) " +
+    "ORDER BY c.created_at DESC LIMIT ?"
+  ).bind(identity.userId, identity.userId, identity.userId, limit).all();
+  const peerIds = [...new Set((rows.results || []).map(row => row.peerId))];
+  const peers = new Map();
+  if (peerIds.length) {
+    const placeholders = peerIds.map(() => "?").join(",");
+    const peerRows = await env.DB.prepare(
+      "SELECT id, private_id AS privateId, username, display_name AS displayName, avatar " +
+      "FROM users WHERE id IN (" + placeholders + ")"
+    ).bind(...peerIds).all();
+    for (const peer of peerRows.results || []) peers.set(peer.id, peer);
+  }
+  const calls = (rows.results || []).map(row => {
+    const peer = peers.get(row.peerId) || {};
+    return {
+      id: row.id,
+      conversationId: row.conversationId,
+      direction: row.callerId === identity.userId ? "outgoing" : "incoming",
+      status: row.status,
+      createdAt: row.createdAt,
+      answeredAt: row.answeredAt,
+      endedAt: row.endedAt,
+      peer: {
+        privateId: peer.privateId || null,
+        username: peer.username || null,
+        displayName: peer.displayName || null,
+        avatar: peer.avatar || null
+      }
+    };
+  });
+  return json({ ok: true, calls });
 }
 
 // --- voice calls ---------------------------------------------------------
@@ -1430,6 +1593,18 @@ async function handleCallStatus(request, env, callId, action) {
   await env.DB.prepare(
     "UPDATE calls SET status = ?, ended_at = CURRENT_TIMESTAMP WHERE id = ? AND ended_at IS NULL"
   ).bind(status, callId).run();
+  // The caller hanging up before an answer is a missed call for the other side, and
+  // it is the one call event the callee may only learn about from a notification.
+  if (status === "missed" && call.callerId === identity.userId) {
+    const caller = await env.DB.prepare(
+      "SELECT COALESCE(display_name, username) AS name FROM users WHERE id = ?"
+    ).bind(identity.userId).first();
+    await notifyUsers(env, [call.calleeId], {
+      title: "مكالمة فائتة من " + (caller?.name || "Private Chat"),
+      body: "اضغط للاتصال مرة أخرى",
+      data: { conversationId: call.conversationId, missedCall: true }
+    }).catch(() => null);
+  }
   return json({ ok: true, status });
 }
 
@@ -2725,6 +2900,10 @@ async function handleMessagingRoute(request, env, url) {
   const path = url.pathname;
   if (path.startsWith("/v1/admin/")) return handleAdminRoute(request, env, url);
   if (request.method === "POST" && path === "/v1/me/key") return handlePublishIdentityKey(request, env);
+  if (request.method === "GET" && path === "/v1/me/profile") return handleGetMyProfile(request, env);
+  if (request.method === "POST" && path === "/v1/me/profile") return handleUpdateMyProfile(request, env);
+  if (request.method === "POST" && path === "/v1/me/privacy") return handleUpdatePrivacy(request, env);
+  if (request.method === "GET" && path === "/v1/calls") return handleListCalls(request, env, url);
   if (request.method === "POST" && path === "/v1/me/key/reset") return handleResetIdentityKey(request, env);
   if (path === "/v1/users/keys" && request.method === "GET") return handleGetIdentityKeys(request, env, url);
   let keyMatch = path.match(/^\/v1\/users\/(\d{2,10}|0)\/key$/);
@@ -2737,6 +2916,8 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "POST" && path === "/v1/conversations/direct") return handleCreateDirect(request, env);
   if (request.method === "POST" && path === "/v1/conversations/group") return handleCreateGroup(request, env);
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
+  let receiptsMatch = path.match(/^\/v1\/conversations\/([^/]+)\/read-receipts$/);
+  if (receiptsMatch && request.method === "POST") return handleConversationReadReceipts(request, env, decodeURIComponent(receiptsMatch[1]));
   let membersMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members$/);
   if (membersMatch && request.method === "GET") return handleConversationMembers(request, env, decodeURIComponent(membersMatch[1]));
   if (membersMatch && request.method === "POST") return handleAddGroupMembers(request, env, decodeURIComponent(membersMatch[1]));

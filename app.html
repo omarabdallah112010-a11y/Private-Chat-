@@ -237,10 +237,15 @@
               <small>الصورة تُحفظ على هذا الجهاز فقط حاليًا. الحد الأقصى 2 ميجابايت.</small>
             </div>
           </div>
-          <label for="profile-display-name">اسم العرض على هذا الجهاز</label>
+          <label for="profile-display-name">اسم العرض (يشوفه الطرف الآخر)</label>
           <input id="profile-display-name" maxlength="24" autocomplete="off">
           <label for="profile-bio">النبذة</label>
           <textarea id="profile-bio" rows="3" maxlength="120" placeholder="اكتب نبذة قصيرة عنك"></textarea>
+          <label class="settings-toggle" for="read-receipts-toggle">
+            <input id="read-receipts-toggle" type="checkbox" checked>
+            <span>إظهار علامات القراءة</span>
+          </label>
+          <p class="field-hint">لو قفلتها، مش هتشوف علامات قراءة حد تاني كمان — وده اللي بيحصل في واتساب.</p>
           <p class="field-hint">الاسم والنبذة والصورة إعدادات محلية في هذه النسخة، ولا تُزامن مع حسابك أو تظهر للآخرين بعد.</p>
           <button id="save-local-profile" class="primary-button" type="button">حفظ التغييرات</button>
         </article>
@@ -312,6 +317,7 @@
         <div class="dialog-heading"><h2 id="chat-menu-title">خيارات المحادثة</h2><button id="close-chat-menu" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
         <button id="toggle-pin" class="chat-menu-row" type="button"><span class="chat-menu-label">تثبيت المحادثة</span><span class="chat-menu-state" id="pin-state">غير مثبتة</span></button>
         <button id="toggle-mute" class="chat-menu-row" type="button"><span class="chat-menu-label">كتم الإشعارات</span><span class="chat-menu-state" id="mute-state">غير مكتومة</span></button>
+        <button id="toggle-read-receipts" class="chat-menu-row" type="button"><span class="chat-menu-label">علامات القراءة</span><span class="chat-menu-state" id="read-receipts-state">ظاهرة</span></button>
         <p class="field-hint">التثبيت بيفضل المحادثة في أعلى القائمة، والكتم بيوقف إشعارات هذه المحادثة بس.</p>
         <div class="chat-menu-separator" role="separator" aria-hidden="true"></div>
         <button id="leave-group" class="chat-menu-row danger" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg><span class="chat-menu-label">خروج من المجموعة</span></button>

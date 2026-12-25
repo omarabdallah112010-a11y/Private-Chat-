@@ -2742,3 +2742,80 @@ body[data-theme="dark"] .group-member-remove {
   background: rgba(255, 138, 128, .12);
   color: var(--pc-danger);
 }
+
+/* --- calls history, avatars from the server, read-receipt toggle -------- */
+.conversation-avatar.has-photo,
+.chat-header .chat-avatar.has-photo {
+  overflow: hidden;
+  padding: 0;
+}
+
+.conversation-avatar.has-photo img,
+.chat-header .chat-avatar.has-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.calls-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 10px;
+}
+
+.calls-header strong { font-size: 15px; color: var(--pc-ink); }
+
+.call-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--pc-line);
+  border-radius: var(--pc-r-lg);
+  background: var(--pc-surface);
+  text-align: start;
+  cursor: pointer;
+}
+
+.call-row:hover { border-color: var(--pc-line-strong); }
+
+.call-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.call-copy strong {
+  font-size: 14.5px;
+  color: var(--pc-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-copy small { font-size: 12px; color: var(--pc-muted); }
+
+.call-row.missed .call-copy strong { color: var(--pc-danger); }
+
+.call-icon {
+  font-size: 15px;
+  color: var(--pc-muted);
+  font-family: var(--pc-font-num);
+}
+
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13.5px;
+  color: var(--pc-ink);
+}
+
+.settings-toggle input { width: 18px; height: 18px; accent-color: var(--pc-brand); }
