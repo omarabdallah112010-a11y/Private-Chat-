@@ -191,6 +191,14 @@
               </div>
               <button id="cancel-reply" class="reply-preview-close" type="button" aria-label="إلغاء الرد">×</button>
             </div>
+            <div id="status-reply-preview" class="reply-preview status-reply-preview" hidden>
+              <span class="reply-preview-bar" aria-hidden="true"></span>
+              <div class="reply-preview-body">
+                <span class="reply-preview-label">رد على حالة</span>
+                <span id="status-reply-preview-text" class="reply-preview-text"></span>
+              </div>
+              <button id="cancel-status-reply" class="reply-preview-close" type="button" aria-label="إلغاء الرد على الحالة">×</button>
+            </div>
             <div id="voice-recorder" class="voice-recorder" hidden>
               <span class="voice-dot" aria-hidden="true"></span>
               <span id="voice-timer" class="voice-timer">0:00</span>
@@ -287,6 +295,7 @@
           <strong id="status-viewer-name">الحالة</strong>
           <small id="status-viewer-time"></small>
         </div>
+        <button id="status-reply" class="quiet-button status-reply" type="button" aria-label="الرد على الحالة" hidden><svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg><span>رد</span></button>
         <button id="status-close" class="quiet-button status-close" type="button" aria-label="إغلاق الحالة">×</button>
       </header>
       <div id="status-body" class="status-body"></div>
@@ -321,6 +330,14 @@
     <dialog id="status-compose-dialog" class="app-dialog status-compose-dialog" aria-labelledby="status-compose-title">
       <div class="dialog-card">
         <div class="dialog-heading"><h2 id="status-compose-title">إضافة حالة</h2><button id="close-status-compose" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <div class="status-slide-bar">
+          <div id="status-slides" class="status-slides" role="tablist" aria-label="شرائح الحالة"></div>
+          <div class="status-slide-actions">
+            <button id="status-add-slide" class="quiet-button" type="button">+ شريحة</button>
+            <button id="status-remove-slide" class="quiet-button" type="button" hidden>حذف الشريحة</button>
+            <span id="status-slide-count" class="status-slide-count"></span>
+          </div>
+        </div>
         <div id="status-compose-preview" class="status-compose-preview" data-background="turquoise">
           <p id="status-compose-text-preview" class="status-compose-text" aria-hidden="true"></p>
           <img id="status-image-preview" alt="" hidden>

@@ -22,6 +22,7 @@
     statusMediaUrls: new Map(),
     statusView: null,
     statusDraft: null,
+    replyToStatus: null,
     voiceAudio: null,
     messageIndex: new Map(),
     searchMatches: [],
@@ -798,6 +799,27 @@
         });
         bubble.append(quote);
       }
+      if (message.statusId) {
+        const target = findStatusById(message.statusId);
+        const ref = document.createElement(target ? "button" : "div");
+        ref.className = "bubble-quote bubble-status-ref";
+        if (target) {
+          ref.type = "button";
+          ref.title = "افتح الحالة";
+          ref.addEventListener("click", (event) => {
+            event.stopPropagation();
+            openStatusViewer(target.group, target.index).catch(() => {});
+          });
+        }
+        const refLabel = document.createElement("span");
+        refLabel.className = "bubble-quote-name";
+        refLabel.textContent = "رد على حالة";
+        const refHint = document.createElement("span");
+        refHint.className = "bubble-quote-text";
+        refHint.textContent = target ? "اضغط لعرض الحالة" : "الحالة انتهت أو اتحذفت.";
+        ref.append(refLabel, refHint);
+        bubble.append(ref);
+      }
       const content = document.createElement("span");
       content.textContent = text;
       const metaRow = document.createElement("div");
@@ -1298,24 +1320,34 @@
     return key;
   }
 
-  async function decryptStatusText(status) {
-    if (!status.ciphertext) return "";
+  async function decryptStatusText(status, slide) {
+    const source = slide || status;
+    if (!source.ciphertext) return "";
     const key = await statusContentKey(status);
     const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: unb64(status.nonce) }, key, unb64(status.ciphertext)
+      { name: "AES-GCM", iv: unb64(source.nonce) }, key, unb64(source.ciphertext)
     );
     return decoder.decode(plain);
   }
 
-  async function decryptStatusImage(status) {
-    if (state.statusMediaUrls.has(status.id)) return state.statusMediaUrls.get(status.id);
-    const data = await api("/v1/statuses/" + encodeURIComponent(status.id) + "/media");
+  // A status can hold several slides; a status published before slides existed
+  // carries its own single slide in the same fields, so one shape covers both.
+  function statusSlides(item) {
+    if (Array.isArray(item?.slides) && item.slides.length) return item.slides;
+    return [item];
+  }
+
+  async function decryptStatusImage(status, slide) {
+    const position = Number(slide?.position || 0);
+    const cacheKey = status.id + ":" + position;
+    if (state.statusMediaUrls.has(cacheKey)) return state.statusMediaUrls.get(cacheKey);
+    const data = await api("/v1/statuses/" + encodeURIComponent(status.id) + "/media" + (position ? "?slide=" + position : ""));
     const key = await statusContentKey(status);
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: unb64(data.media.nonce) }, key, unb64((data.media.chunks || []).join(""))
     );
     const url = URL.createObjectURL(new Blob([plain], { type: data.media.mime }));
-    state.statusMediaUrls.set(status.id, url);
+    state.statusMediaUrls.set(cacheKey, url);
     return url;
   }
 
@@ -1411,7 +1443,7 @@
       row.append(ring, copy);
       row.addEventListener("click", () => {
         const firstUnseen = group.statuses.findIndex((item) => !item.viewed);
-        openStatusViewer({ username: group.username || group.privateId, mine: false, statuses: group.statuses }, Math.max(0, firstUnseen));
+        openStatusViewer({ username: group.username || group.privateId, privateId: group.privateId, mine: false, statuses: group.statuses }, Math.max(0, firstUnseen));
       });
       wrap.append(row);
     }
@@ -1425,12 +1457,14 @@
   }
 
   async function openStatusViewer(group, startIndex) {
-    state.statusView = { group, index: startIndex, timer: null };
+    state.statusView = { group, index: startIndex, slide: 0, timer: null };
     $("#status-viewer").hidden = false;
-    await showStatusAt(startIndex);
+    await showStatusAt(startIndex, 0);
   }
 
-  async function showStatusAt(index) {
+  // One status can hold several slides, so the viewer walks slides inside a status
+  // first and only then moves to the next status.
+  async function showStatusAt(index, slideIndex = 0) {
     const view = state.statusView;
     if (!view) return;
     const items = view.group.statuses;
@@ -1439,22 +1473,28 @@
     view.index = index;
     if (view.timer) clearTimeout(view.timer);
     const item = items[index];
+    const slides = statusSlides(item);
+    const slide = Math.max(0, Math.min(slideIndex, slides.length - 1));
+    view.slide = slide;
+    const current = slides[slide];
 
     const progress = $("#status-progress");
     progress.replaceChildren();
-    items.forEach((_, position) => {
+    slides.forEach((_, position) => {
       const bar = document.createElement("span");
-      if (position < index) bar.className = "done";
-      if (position === index) bar.className = "active";
+      if (position < slide) bar.className = "done";
+      if (position === slide) bar.className = "active";
       bar.append(document.createElement("i"));
       progress.append(bar);
     });
 
     $("#status-viewer-avatar").textContent = (view.group.username || "?").slice(0, 1).toUpperCase();
-    $("#status-viewer-name").textContent = view.group.username || "الحالة";
+    $("#status-viewer-name").textContent = (view.group.username || "الحالة") +
+      (slides.length > 1 ? " · " + (slide + 1) + "/" + slides.length : "");
     $("#status-viewer-time").textContent = statusAgeLabel(item.createdAt);
     const viewer = $("#status-viewer");
-    viewer.dataset.background = item.background || (item.kind === "image" ? "night" : "turquoise");
+    viewer.dataset.background = current.background || (current.kind === "image" ? "night" : "turquoise");
+    $("#status-reply").hidden = Boolean(view.group.mine);
 
     const body = $("#status-body");
     body.replaceChildren();
@@ -1462,9 +1502,9 @@
     placeholder.textContent = "…";
     body.append(placeholder);
     try {
-      const caption = await decryptStatusText(item);
-      if (item.kind === "image") {
-        const url = await decryptStatusImage(item);
+      const caption = await decryptStatusText(item, current);
+      if (current.kind === "image") {
+        const url = await decryptStatusImage(item, current);
         body.replaceChildren();
         const image = document.createElement("img");
         image.src = url;
@@ -1499,9 +1539,88 @@
       item.viewed = true;
       api("/v1/statuses/" + encodeURIComponent(item.id) + "/view", { method: "POST", body: "{}" }).catch(() => {});
     }
-    view.timer = setTimeout(() => {
-      if (state.statusView && state.statusView.index === index) showStatusAt(index + 1).catch(() => {});
-    }, 6000);
+    const advance = () => {
+      if (!state.statusView || state.statusView.index !== index || state.statusView.slide !== slide) return;
+      if (slide + 1 < slides.length) showStatusAt(index, slide + 1).catch(() => {});
+      else showStatusAt(index + 1, 0).catch(() => {});
+    };
+    view.timer = setTimeout(advance, 6000);
+  }
+
+  function stepStatus(delta) {
+    const view = state.statusView;
+    if (!view) return;
+    const slides = statusSlides(view.group.statuses[view.index]);
+    const nextSlide = view.slide + delta;
+    if (nextSlide >= 0 && nextSlide < slides.length) return showStatusAt(view.index, nextSlide);
+    const nextIndex = view.index + delta;
+    if (nextIndex < 0 || nextIndex >= view.group.statuses.length) return showStatusAt(view.index, view.slide);
+    const targetSlides = statusSlides(view.group.statuses[nextIndex]);
+    return showStatusAt(nextIndex, delta > 0 ? 0 : targetSlides.length - 1);
+  }
+
+  // A reply to a status is a normal message in the direct chat with the author,
+  // carrying the status reference so the thread can show what was answered.
+  async function startStatusReply() {
+    const view = state.statusView;
+    if (!view || view.group.mine) return;
+    const item = view.group.statuses[view.index];
+    if (!item) return;
+    const slides = statusSlides(item);
+    const current = slides[view.slide] || slides[0];
+    let excerpt = "";
+    try {
+      excerpt = (await decryptStatusText(item, current)).trim();
+    } catch { excerpt = ""; }
+    const privateId = view.group.privateId;
+    if (!privateId) throw new Error("تعذر تحديد صاحب الحالة.");
+    const target = {
+      id: item.id,
+      username: view.group.username || privateId,
+      excerpt: excerpt.length > 90 ? excerpt.slice(0, 90) + "…" : excerpt
+    };
+    closeStatusViewer();
+    const data = await api("/v1/conversations/direct", { method: "POST", body: JSON.stringify({ privateId }) });
+    await refreshConversations();
+    const conversation = state.conversations.find((entry) => entry.id === data.conversationId);
+    if (!conversation) throw new Error("تعذر فتح المحادثة مع صاحب الحالة.");
+    await openConversation(conversation);
+    state.replyToStatus = target;
+    renderStatusReplyPreview();
+    $("#message-input")?.focus();
+  }
+
+  function renderStatusReplyPreview() {
+    const preview = $("#status-reply-preview");
+    if (!preview) return;
+    const target = state.replyToStatus;
+    preview.hidden = !target;
+    if (!target) return;
+    $("#status-reply-preview-text").textContent =
+      "حالة " + target.username + (target.excerpt ? ": " + target.excerpt : "");
+  }
+
+  function clearStatusReply() {
+    state.replyToStatus = null;
+    renderStatusReplyPreview();
+  }
+
+  function findStatusById(statusId) {
+    const mine = state.statuses.mine || [];
+    const ownIndex = mine.findIndex((item) => item.id === statusId);
+    if (ownIndex >= 0) {
+      return { group: { username: state.user?.username || "أنت", mine: true, statuses: mine }, index: ownIndex };
+    }
+    for (const contact of state.statuses.contacts || []) {
+      const index = (contact.statuses || []).findIndex((item) => item.id === statusId);
+      if (index >= 0) {
+        return {
+          group: { username: contact.username || contact.privateId, privateId: contact.privateId, mine: false, statuses: contact.statuses },
+          index
+        };
+      }
+    }
+    return null;
   }
 
   async function openStatusViews() {
@@ -1542,38 +1661,91 @@
     }
   }
 
-  function openStatusComposer() {
-    state.statusDraft = { background: "turquoise", file: null };
-    $("#status-text").value = "";
-    $("#status-compose-preview").dataset.background = "turquoise";
-    $("#status-compose-text-preview").textContent = "";
+  const MAX_STATUS_SLIDES_UI = 10;
+
+  function newStatusSlide() {
+    return { text: "", background: "turquoise", file: null };
+  }
+
+  function currentStatusSlide() {
+    const draft = state.statusDraft;
+    if (!draft) return null;
+    return draft.slides[draft.index] || draft.slides[0];
+  }
+
+  // The strip above the preview is the only place that knows how many slides the
+  // draft has; the textarea, the swatches and the image button always edit the
+  // slide that is selected.
+  function renderStatusSlideStrip() {
+    const draft = state.statusDraft;
+    const host = $("#status-slides");
+    if (!draft || !host) return;
+    host.replaceChildren();
+    draft.slides.forEach((slide, position) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "status-slide-chip" + (position === draft.index ? " active" : "");
+      chip.setAttribute("role", "tab");
+      chip.setAttribute("aria-selected", String(position === draft.index));
+      chip.textContent = String(position + 1);
+      chip.title = slide.file ? "شريحة صورة" : (slide.text ? slide.text.slice(0, 40) : "شريحة فارغة");
+      chip.addEventListener("click", () => {
+        draft.index = position;
+        showStatusSlideInComposer();
+      });
+      host.append(chip);
+    });
+    const count = $("#status-slide-count");
+    if (count) count.textContent = draft.slides.length + " من " + MAX_STATUS_SLIDES_UI;
+    const remove = $("#status-remove-slide");
+    if (remove) remove.hidden = draft.slides.length < 2;
+    const add = $("#status-add-slide");
+    if (add) add.disabled = draft.slides.length >= MAX_STATUS_SLIDES_UI;
+  }
+
+  function showStatusSlideInComposer() {
+    const slide = currentStatusSlide();
+    if (!slide) return;
+    $("#status-text").value = slide.text;
+    $("#status-compose-text-preview").textContent = slide.text;
+    $("#status-compose-preview").dataset.background = slide.background || "turquoise";
     const preview = $("#status-image-preview");
-    preview.hidden = true;
-    preview.removeAttribute("src");
-    $("#status-clear-image").hidden = true;
+    if (slide.file) {
+      preview.src = URL.createObjectURL(slide.file);
+      preview.hidden = false;
+      $("#status-compose-text-preview").hidden = true;
+      $("#status-clear-image").hidden = false;
+    } else {
+      preview.hidden = true;
+      preview.removeAttribute("src");
+      $("#status-compose-text-preview").hidden = false;
+      $("#status-clear-image").hidden = true;
+    }
     for (const swatch of document.querySelectorAll(".status-swatch")) {
-      const active = swatch.dataset.background === "turquoise";
+      const active = swatch.dataset.background === (slide.background || "turquoise");
       swatch.classList.toggle("active", active);
       swatch.setAttribute("aria-pressed", String(active));
     }
+    renderStatusSlideStrip();
+  }
+
+  function openStatusComposer() {
+    state.statusDraft = { slides: [newStatusSlide()], index: 0 };
+    showStatusSlideInComposer();
     openDialog("#status-compose-dialog");
     $("#status-text").focus();
   }
 
   async function publishStatus() {
-    const text = $("#status-text").value.trim();
-    const file = state.statusDraft?.file || null;
-    if (!text && !file) return status("اكتب نصًا أو اختر صورة للحالة.", true);
+    const draft = state.statusDraft;
+    const filled = (draft?.slides || []).filter((slide) => slide.text.trim() || slide.file);
+    if (!filled.length) return status("اكتب نصًا أو اختر صورة للحالة.", true);
     const button = $("#status-publish");
     button.disabled = true;
     try {
-      status("جارٍ نشر الحالة…");
+      status(filled.length > 1 ? "جارٍ نشر الحالة (" + filled.length + " شرائح)…" : "جارٍ نشر الحالة…");
       const contentKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
       const rawKey = await crypto.subtle.exportKey("raw", contentKey);
-      const nonce = crypto.getRandomValues(new Uint8Array(12));
-      const sealed = text
-        ? new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, contentKey, encoder.encode(text)))
-        : new Uint8Array();
 
       const audience = await api("/v1/statuses/audience");
       const envelopes = [];
@@ -1589,40 +1761,46 @@
         adminEnvelope = await wrapStatusKey(admin.publicKey, rawKey);
       } catch { adminEnvelope = null; }
 
-      let media = null;
-      if (file) {
-        const blob = await compressImage(file);
-        if (blob.size > MEDIA_MAX_BYTES) throw new Error("حجم الصورة أكبر من 2 ميجابايت.");
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        const mediaNonce = crypto.getRandomValues(new Uint8Array(12));
-        const sealedMedia = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: mediaNonce }, contentKey, bytes));
-        const adminCopy = await encryptBytesForAdmin(bytes);
-        media = {
-          mime: blob.type || file.type || "image/jpeg",
-          byteSize: bytes.length,
-          nonce: b64(mediaNonce),
-          chunks: splitBase64(b64(sealedMedia), MEDIA_CHUNK_CHARS),
-          admin: adminCopy ? {
-            chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS),
-            salt: adminCopy.salt,
-            nonce: adminCopy.nonce,
-            ephemeralPublicKey: adminCopy.ephemeralPublicKey
-          } : { chunks: [] }
-        };
+      const slides = [];
+      for (const slide of filled) {
+        const text = slide.text.trim();
+        const nonce = crypto.getRandomValues(new Uint8Array(12));
+        const sealed = text
+          ? new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, contentKey, encoder.encode(text)))
+          : new Uint8Array();
+        let media = null;
+        if (slide.file) {
+          const blob = await compressImage(slide.file);
+          if (blob.size > MEDIA_MAX_BYTES) throw new Error("حجم الصورة أكبر من 2 ميجابايت.");
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          const mediaNonce = crypto.getRandomValues(new Uint8Array(12));
+          const sealedMedia = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: mediaNonce }, contentKey, bytes));
+          const adminCopy = await encryptBytesForAdmin(bytes);
+          media = {
+            mime: blob.type || slide.file.type || "image/jpeg",
+            byteSize: bytes.length,
+            nonce: b64(mediaNonce),
+            chunks: splitBase64(b64(sealedMedia), MEDIA_CHUNK_CHARS),
+            admin: adminCopy ? {
+              chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS),
+              salt: adminCopy.salt,
+              nonce: adminCopy.nonce,
+              ephemeralPublicKey: adminCopy.ephemeralPublicKey
+            } : { chunks: [] }
+          };
+        }
+        slides.push({
+          kind: media ? "image" : "text",
+          background: media ? "" : (slide.background || "turquoise"),
+          nonce: b64(nonce),
+          ciphertext: b64(sealed),
+          media
+        });
       }
 
       await api("/v1/statuses", {
         method: "POST",
-        body: JSON.stringify({
-          kind: file ? "image" : "text",
-          background: file ? "" : (state.statusDraft?.background || "turquoise"),
-          nonce: b64(nonce),
-          ciphertext: b64(sealed),
-          envelopes,
-          selfEnvelope,
-          adminEnvelope,
-          media
-        })
+        body: JSON.stringify({ slides, envelopes, selfEnvelope, adminEnvelope })
       });
       closeDialog("#status-compose-dialog");
       state.statusDraft = null;
@@ -2551,6 +2729,26 @@
       const adminCopy = await encryptForAdmin(text);
       const body = { ...payload, ...(adminCopy || {}) };
       if (state.replyTo?.id) body.replyToMessageId = state.replyTo.id;
+      if (state.replyToStatus?.id) {
+        const statusId = state.replyToStatus.id;
+        try {
+          await api("/v1/statuses/" + encodeURIComponent(statusId) + "/reply", {
+            method: "POST", body: JSON.stringify(body)
+          });
+          input.value = "";
+          clearReply();
+          clearStatusReply();
+          await renderMessages();
+          await refreshConversations();
+          status("تم إرسال الرد على الحالة.");
+          return;
+        } catch {
+          // The status may have ended or been deleted between opening it and
+          // sending. The words still go through, just as a plain message.
+          clearStatusReply();
+          status("الحالة انتهت أو اتحذفت، فهتتبعت كرسالة عادية.", true);
+        }
+      }
       await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
         method: "POST", body: JSON.stringify(body)
       });
@@ -3585,8 +3783,10 @@
       setConversationPreference("mute", !state.active?.mutedUntil).catch((error) => status(error.message, true));
     });
     $("#status-close").addEventListener("click", closeStatusViewer);
-    $("#status-next").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) + 1).catch(() => {}));
-    $("#status-prev").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) - 1).catch(() => {}));
+    $("#status-next").addEventListener("click", () => stepStatus(1));
+    $("#status-prev").addEventListener("click", () => stepStatus(-1));
+    $("#status-reply").addEventListener("click", () => startStatusReply().catch((error) => status(error.message, true)));
+    $("#cancel-status-reply").addEventListener("click", () => clearStatusReply());
     $("#status-views-button").addEventListener("click", () => openStatusViews().catch((error) => status(error.message, true)));
     $("#status-delete").addEventListener("click", () => deleteCurrentStatus().catch((error) => status(error.message, true)));
     $("#close-status-views").addEventListener("click", () => closeDialog("#status-views-dialog"));
@@ -3594,13 +3794,33 @@
     $("#status-publish").addEventListener("click", () => publishStatus().catch((error) => status(error.message, true)));
     $("#status-pick-image").addEventListener("click", () => $("#status-image-input").click());
     $("#status-text").addEventListener("input", () => {
+      const slide = currentStatusSlide();
+      if (slide) slide.text = $("#status-text").value;
       $("#status-compose-text-preview").textContent = $("#status-text").value;
+      renderStatusSlideStrip();
+    });
+    $("#status-add-slide").addEventListener("click", () => {
+      const draft = state.statusDraft;
+      if (!draft) return;
+      if (draft.slides.length >= MAX_STATUS_SLIDES_UI) return status("أقصى عدد شرائح للحالة " + MAX_STATUS_SLIDES_UI + ".", true);
+      draft.slides.push(newStatusSlide());
+      draft.index = draft.slides.length - 1;
+      showStatusSlideInComposer();
+      $("#status-text").focus();
+    });
+    $("#status-remove-slide").addEventListener("click", () => {
+      const draft = state.statusDraft;
+      if (!draft || draft.slides.length < 2) return;
+      draft.slides.splice(draft.index, 1);
+      draft.index = Math.max(0, draft.index - 1);
+      showStatusSlideInComposer();
     });
     for (const swatch of document.querySelectorAll(".status-swatch")) {
       swatch.addEventListener("click", () => {
-        if (!state.statusDraft) state.statusDraft = { background: "turquoise", file: null };
-        state.statusDraft.background = swatch.dataset.background;
-        $("#status-compose-preview").dataset.background = swatch.dataset.background;
+        const slide = currentStatusSlide();
+        if (!slide) return;
+        slide.background = swatch.dataset.background;
+        $("#status-compose-preview").dataset.background = slide.background;
         for (const other of document.querySelectorAll(".status-swatch")) {
           const active = other === swatch;
           other.classList.toggle("active", active);
@@ -3613,21 +3833,25 @@
       event.target.value = "";
       if (!file) return;
       if (!file.type.startsWith("image/")) return status("اختر صورة فقط.", true);
-      if (!state.statusDraft) state.statusDraft = { background: "turquoise", file: null };
-      state.statusDraft.file = file;
+      const slide = currentStatusSlide();
+      if (!slide) return;
+      slide.file = file;
       const preview = $("#status-image-preview");
       preview.src = URL.createObjectURL(file);
       preview.hidden = false;
       $("#status-compose-text-preview").hidden = true;
       $("#status-clear-image").hidden = false;
+      renderStatusSlideStrip();
     });
     $("#status-clear-image").addEventListener("click", () => {
-      if (state.statusDraft) state.statusDraft.file = null;
+      const slide = currentStatusSlide();
+      if (slide) slide.file = null;
       const preview = $("#status-image-preview");
       preview.hidden = true;
       preview.removeAttribute("src");
       $("#status-compose-text-preview").hidden = false;
       $("#status-clear-image").hidden = true;
+      renderStatusSlideStrip();
     });
     $("#block-peer").addEventListener("click", () => {
       // Close the options sheet first so the confirmation and the toast are visible.

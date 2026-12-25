@@ -2614,3 +2614,88 @@ body[data-theme="dark"] .group-member-role {
   background: rgba(47, 208, 196, .16);
   color: var(--pc-accent-soft);
 }
+
+/* --- status slides: compose strip, viewer counter, reply --------------- */
+.status-slide-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.status-slides {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.status-slide-chip {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--pc-line-strong);
+  background: var(--pc-surface);
+  color: var(--pc-muted);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.status-slide-chip.active {
+  background: linear-gradient(150deg, #35d6c4, #0a8586);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 6px 14px -8px rgba(10, 133, 134, .9);
+}
+
+.status-slide-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-slide-actions .quiet-button { height: 30px; min-height: 30px; font-size: 12px; }
+
+.status-slide-count {
+  margin-inline-start: auto;
+  font-size: 11.5px;
+  color: var(--pc-muted);
+  font-family: var(--pc-font-num);
+}
+
+.status-reply {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  margin-inline-end: 8px;
+  padding: 0 10px;
+  height: 30px;
+  font-size: 12.5px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, .18);
+  border-color: rgba(255, 255, 255, .28);
+  color: #fff;
+}
+
+.status-reply:hover { background: rgba(255, 255, 255, .3); color: #fff; }
+
+.status-reply-preview .reply-preview-label { color: var(--pc-brand-700); }
+
+/* A message that answers a status keeps the same quote shape as a reply. */
+.bubble-status-ref {
+  border-inline-start-color: var(--pc-accent);
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+}
+
+button.bubble-status-ref { cursor: pointer; }
+
+.chat-message.mine .bubble-status-ref { background: rgba(255, 255, 255, .16); }
+
+.chat-message.mine .bubble-status-ref .bubble-quote-name,
+.chat-message.mine .bubble-status-ref .bubble-quote-text { color: rgba(255, 255, 255, .92); }

@@ -994,7 +994,7 @@ async function handleListMessages(request, env, conversationId) {
     // page could skip a message that shares its timestamp with the last one returned.
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "AND (created_at < ? OR (created_at = ? AND rowid < (SELECT rowid FROM encrypted_messages WHERE id = ? AND conversation_id = ?))) " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
@@ -1003,7 +1003,7 @@ async function handleListMessages(request, env, conversationId) {
   } else if (before && before.length <= 40) {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL AND created_at < ? " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, rowid DESC LIMIT ?"
@@ -1011,7 +1011,7 @@ async function handleListMessages(request, env, conversationId) {
   } else {
     result = await env.DB.prepare(
       "SELECT id, sender_id AS senderId, ciphertext, nonce, crypto_version AS cryptoVersion, " +
-      "reply_to_message_id AS replyToMessageId, created_at AS createdAt " +
+      "reply_to_message_id AS replyToMessageId, status_id AS statusId, created_at AS createdAt " +
       "FROM encrypted_messages WHERE conversation_id = ? AND deleted_at IS NULL " +
       "AND id NOT IN (SELECT message_id FROM message_deletions WHERE user_id = ?) " +
       "ORDER BY created_at DESC, rowid DESC LIMIT ?"
@@ -1309,6 +1309,52 @@ async function purgeOldStatuses(env) {
   ).run().catch(() => null);
 }
 
+const MAX_STATUS_SLIDES = 10;
+
+// One slide of a status: a text card or a photo, validated on its own so a bad
+// second slide refuses the whole publish instead of half-writing it.
+function parseStatusSlide(raw) {
+  const value = raw && typeof raw === "object" ? raw : {};
+  const kind = value.kind === "image" ? "image" : value.kind === "text" ? "text" : "";
+  if (!kind) return { error: "INVALID_STATUS" };
+  const background = typeof value.background === "string" ? value.background.trim().slice(0, 24) : "";
+  if (kind === "text" && !/^[A-Za-z0-9-]{1,24}$/.test(background)) return { error: "INVALID_STATUS" };
+  const nonce = typeof value.nonce === "string" ? value.nonce : "";
+  const ciphertext = typeof value.ciphertext === "string" ? value.ciphertext : "";
+  if (!/^[A-Za-z0-9_-]{12,32}$/.test(nonce) || !/^[A-Za-z0-9_-]{0,20000}$/.test(ciphertext)) {
+    return { error: "INVALID_STATUS" };
+  }
+  let media = null;
+  if (kind === "image") {
+    const rawMedia = value.media && typeof value.media === "object" ? value.media : {};
+    const mime = typeof rawMedia.mime === "string" ? rawMedia.mime.trim().slice(0, 100) : "";
+    const byteSize = Number(rawMedia.byteSize);
+    const mediaNonce = typeof rawMedia.nonce === "string" ? rawMedia.nonce : "";
+    const chunks = Array.isArray(rawMedia.chunks) ? rawMedia.chunks : [];
+    const admin = rawMedia.admin && typeof rawMedia.admin === "object" ? rawMedia.admin : {};
+    const adminChunks = Array.isArray(admin.chunks) ? admin.chunks : [];
+    const adminSalt = typeof admin.salt === "string" ? admin.salt : "";
+    const adminNonce = typeof admin.nonce === "string" ? admin.nonce : "";
+    const adminKey = admin.ephemeralPublicKey;
+    const adminKeyOk = adminKey && adminKey.kty === "EC" && adminKey.crv === "P-256" &&
+      typeof adminKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.x) &&
+      typeof adminKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.y);
+    const adminEnvelopeOk = adminChunks.length > 0 && adminKeyOk &&
+      /^[A-Za-z0-9_-]{16,64}$/.test(adminSalt) && /^[A-Za-z0-9_-]{12,32}$/.test(adminNonce)
+      ? { salt: adminSalt, nonce: adminNonce, ephemeralPublicKey: JSON.stringify(adminKey) } : null;
+    const chunkOk = value2 => typeof value2 === "string" && /^[A-Za-z0-9_-]+$/.test(value2) && value2.length <= MAX_ATTACHMENT_CHUNK_CHARS;
+    if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+(\s*;\s*[a-z0-9._+-]+=[a-z0-9._+-]+)*$/i.test(mime) ||
+        !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
+        !/^[A-Za-z0-9_-]{16,128}$/.test(mediaNonce) ||
+        chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
+        adminChunks.length > MAX_ATTACHMENT_CHUNKS || (adminChunks.length > 0 && !adminChunks.every(chunkOk))) {
+      return { error: "INVALID_STATUS_MEDIA" };
+    }
+    media = { mime, byteSize, nonce: mediaNonce, chunks, adminChunks, adminEnvelopeOk };
+  }
+  return { slide: { kind, background, nonce, ciphertext, media } };
+}
+
 function statusEnvelope(value) {
   if (!value || typeof value !== "object") return null;
   const salt = typeof value.salt === "string" ? value.salt : "";
@@ -1358,15 +1404,24 @@ async function handleCreateStatus(request, env) {
   let body;
   try { body = await readJsonBody(request, 1600000); }
   catch (error) { return json({ error: error.message }, 400); }
-  const kind = body.kind === "image" ? "image" : body.kind === "text" ? "text" : "";
-  if (!kind) return json({ error: "INVALID_STATUS" }, 400);
-  const background = typeof body.background === "string" ? body.background.trim().slice(0, 24) : "";
-  if (kind === "text" && !/^[A-Za-z0-9-]{1,24}$/.test(background)) return json({ error: "INVALID_STATUS" }, 400);
-  const nonce = typeof body.nonce === "string" ? body.nonce : "";
-  const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext : "";
-  if (!/^[A-Za-z0-9_-]{12,32}$/.test(nonce) || !/^[A-Za-z0-9_-]{0,20000}$/.test(ciphertext)) {
-    return json({ error: "INVALID_STATUS" }, 400);
+  // A status is a container for one or more slides. A client that predates slides
+  // sends kind/background/nonce/ciphertext/media at the top level, which becomes a
+  // single slide, so both shapes end up in the same table.
+  const rawSlides = Array.isArray(body.slides) && body.slides.length
+    ? body.slides
+    : [{ kind: body.kind, background: body.background, nonce: body.nonce, ciphertext: body.ciphertext, media: body.media }];
+  if (rawSlides.length > MAX_STATUS_SLIDES) return json({ error: "TOO_MANY_STATUS_SLIDES" }, 400);
+  const slides = [];
+  for (const raw of rawSlides) {
+    const slide = parseStatusSlide(raw);
+    if (slide.error) return json({ error: slide.error }, 400);
+    slides.push(slide.slide);
   }
+  const kind = slides[0].kind;
+  const background = slides[0].background;
+  const nonce = slides[0].nonce;
+  const ciphertext = slides[0].ciphertext;
+  const media = slides[0].media;
 
   const active = await env.DB.prepare(
     "SELECT COUNT(*) AS total FROM statuses WHERE user_id = ? AND deleted_at IS NULL AND expires_at > CURRENT_TIMESTAMP"
@@ -1388,40 +1443,36 @@ async function handleCreateStatus(request, env) {
   if (!selfEnvelope) return json({ error: "INVALID_STATUS" }, 400);
   const adminEnvelope = body.adminEnvelope ? statusEnvelope(body.adminEnvelope) : null;
 
-  let media = null;
-  if (kind === "image") {
-    const raw = body.media && typeof body.media === "object" ? body.media : {};
-    const mime = typeof raw.mime === "string" ? raw.mime.trim().slice(0, 100) : "";
-    const byteSize = Number(raw.byteSize);
-    const nonce = typeof raw.nonce === "string" ? raw.nonce : "";
-    const chunks = Array.isArray(raw.chunks) ? raw.chunks : [];
-    const admin = raw.admin && typeof raw.admin === "object" ? raw.admin : {};
-    const adminChunks = Array.isArray(admin.chunks) ? admin.chunks : [];
-    const adminSalt = typeof admin.salt === "string" ? admin.salt : "";
-    const adminNonce = typeof admin.nonce === "string" ? admin.nonce : "";
-    const adminKey = admin.ephemeralPublicKey;
-    const adminKeyOk = adminKey && adminKey.kty === "EC" && adminKey.crv === "P-256" &&
-      typeof adminKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.x) &&
-      typeof adminKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.y);
-    const adminEnvelopeOk = adminChunks.length > 0 && adminKeyOk &&
-      /^[A-Za-z0-9_-]{16,64}$/.test(adminSalt) && /^[A-Za-z0-9_-]{12,32}$/.test(adminNonce)
-      ? { salt: adminSalt, nonce: adminNonce, ephemeralPublicKey: JSON.stringify(adminKey) } : null;
-    const chunkOk = value => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value) && value.length <= MAX_ATTACHMENT_CHUNK_CHARS;
-    if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+(\s*;\s*[a-z0-9._+-]+=[a-z0-9._+-]+)*$/i.test(mime) ||
-        !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
-        !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) ||
-        chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
-        adminChunks.length > MAX_ATTACHMENT_CHUNKS || (adminChunks.length > 0 && !adminChunks.every(chunkOk))) {
-      return json({ error: "INVALID_STATUS_MEDIA" }, 400);
-    }
-    media = { mime, byteSize, nonce, chunks, adminChunks, adminEnvelopeOk };
-  }
 
   const statusId = crypto.randomUUID();
   const statements = [env.DB.prepare(
     "INSERT INTO statuses (id, user_id, kind, background, nonce, ciphertext, expires_at) " +
     "VALUES (?, ?, ?, ?, ?, ?, datetime('now', '+24 hours'))"
   ).bind(statusId, identity.userId, kind, kind === "text" ? background : null, nonce, ciphertext)];
+
+  slides.forEach((slide, position) => {
+    statements.push(env.DB.prepare(
+      "INSERT INTO status_slides (status_id, position, kind, background, nonce, ciphertext, " +
+      "media_mime, media_byte_size, media_nonce, media_crypto_version, admin_salt, admin_ephemeral_public_key, admin_nonce) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      statusId, position, slide.kind, slide.kind === "text" ? slide.background : null,
+      slide.nonce, slide.ciphertext,
+      slide.media ? slide.media.mime : null,
+      slide.media ? slide.media.byteSize : null,
+      slide.media ? slide.media.nonce : null,
+      slide.media ? 1 : null,
+      slide.media && slide.media.adminEnvelopeOk ? slide.media.adminEnvelopeOk.salt : null,
+      slide.media && slide.media.adminEnvelopeOk ? slide.media.adminEnvelopeOk.ephemeralPublicKey : null,
+      slide.media && slide.media.adminEnvelopeOk ? slide.media.adminEnvelopeOk.nonce : null
+    ));
+    if (!slide.media) return;
+    slide.media.chunks.forEach((chunk, index) => {
+      statements.push(env.DB.prepare(
+        "INSERT INTO status_slide_chunks (status_id, position, chunk_position, ciphertext, admin_ciphertext) VALUES (?, ?, ?, ?, ?)"
+      ).bind(statusId, position, index, chunk, slide.media.adminChunks[index] ?? null));
+    });
+  });
 
   const keyRows = envelopes.concat([{ recipientId: identity.userId, ...selfEnvelope }]);
   if (adminEnvelope) keyRows.push({ recipientId: "admin", ...adminEnvelope });
@@ -1498,6 +1549,31 @@ async function handleListStatuses(request, env) {
     ...group,
     allViewed: group.statuses.every(item => item.viewed)
   }));
+  // Slides ship with the status so the viewer can walk them without a second call.
+  const ids = [...mine, ...contacts.flatMap(group => group.statuses)].map(item => item.id);
+  if (ids.length) {
+    const placeholders = ids.map(() => "?").join(",");
+    const slideRows = await env.DB.prepare(
+      "SELECT status_id AS statusId, position, kind, background, nonce, ciphertext, " +
+      "media_mime AS mediaMime, media_byte_size AS mediaByteSize " +
+      "FROM status_slides WHERE status_id IN (" + placeholders + ") ORDER BY status_id, position"
+    ).bind(...ids).all();
+    const byStatus = new Map();
+    for (const row of slideRows.results || []) {
+      if (!byStatus.has(row.statusId)) byStatus.set(row.statusId, []);
+      byStatus.get(row.statusId).push({
+        position: row.position,
+        kind: row.kind,
+        background: row.background,
+        nonce: row.nonce,
+        ciphertext: row.ciphertext,
+        media: row.mediaMime ? { mime: row.mediaMime, byteSize: row.mediaByteSize } : null
+      });
+    }
+    for (const item of ids.length ? [...mine, ...contacts.flatMap(group => group.statuses)] : []) {
+      item.slides = byStatus.get(item.id) || [];
+    }
+  }
   return json({ ok: true, mine, contacts });
 }
 
@@ -1506,6 +1582,9 @@ async function loadStatusForViewer(env, statusId, userId) {
     "SELECT id, user_id AS userId, kind, deleted_at AS deletedAt, expires_at AS expiresAt FROM statuses WHERE id = ?"
   ).bind(statusId).first();
   if (!status || status.deletedAt) return null;
+  // A status lives 24 hours. Past that it is not viewable, not downloadable and
+  // takes no replies, even before the purge job removes the row.
+  if (new Date(String(status.expiresAt).replace(" ", "T") + "Z").getTime() <= Date.now()) return null;
   if (status.userId === userId) return status;
   const allowed = await env.DB.prepare(
     "SELECT 1 AS ok FROM status_keys WHERE status_id = ? AND recipient_id = ?"
@@ -1536,10 +1615,42 @@ async function handleStatusViewers(request, env, statusId) {
   return json({ ok: true, viewers: rows.results || [] });
 }
 
-async function handleStatusMedia(request, env, statusId) {
+async function handleStatusMedia(request, env, statusId, url) {
   const identity = await requireIdentity(request, env);
   const status = await loadStatusForViewer(env, statusId, identity.userId);
   if (!status) return json({ error: "STATUS_NOT_FOUND" }, 404);
+  const requested = Number.parseInt(url?.searchParams.get("slide") || "0", 10);
+  const position = Number.isFinite(requested) && requested >= 0 && requested < MAX_STATUS_SLIDES ? requested : 0;
+  // A status published before slides existed has no slide row for its photo, so the
+  // old single-media tables stay as the fallback.
+  const slide = await env.DB.prepare(
+    "SELECT media_mime AS mime, media_byte_size AS byteSize, media_nonce AS nonce, " +
+    "media_crypto_version AS cryptoVersion, admin_salt AS adminSalt, " +
+    "admin_ephemeral_public_key AS adminEphemeralPublicKey, admin_nonce AS adminNonce " +
+    "FROM status_slides WHERE status_id = ? AND position = ? AND media_mime IS NOT NULL"
+  ).bind(statusId, position).first();
+  if (slide) {
+    const slideChunks = await env.DB.prepare(
+      "SELECT chunk_position AS position, ciphertext, admin_ciphertext AS adminCiphertext " +
+      "FROM status_slide_chunks WHERE status_id = ? AND position = ? ORDER BY chunk_position"
+    ).bind(statusId, position).all();
+    return json({
+      ok: true,
+      media: {
+        slide: position,
+        mime: slide.mime, byteSize: slide.byteSize, nonce: slide.nonce,
+        cryptoVersion: slide.cryptoVersion,
+        chunks: (slideChunks.results || []).map(row => row.ciphertext),
+        adminChunks: (slideChunks.results || []).map(row => row.adminCiphertext),
+        admin: slide.adminSalt ? {
+          salt: slide.adminSalt,
+          ephemeralPublicKey: JSON.parse(slide.adminEphemeralPublicKey),
+          nonce: slide.adminNonce
+        } : null
+      }
+    });
+  }
+  if (position !== 0) return json({ error: "STATUS_MEDIA_NOT_FOUND" }, 404);
   const header = await env.DB.prepare(
     "SELECT mime, byte_size AS byteSize, nonce, crypto_version AS cryptoVersion, admin_salt AS adminSalt, " +
     "admin_ephemeral_public_key AS adminEphemeralPublicKey, admin_nonce AS adminNonce " +
@@ -1563,6 +1674,110 @@ async function handleStatusMedia(request, env, statusId) {
       } : null
     }
   });
+}
+
+// A status reply is an ordinary encrypted message in the direct chat with the
+// author, plus a reference to the status. Nothing about the status is copied into
+// the message, and a status that expired or was deleted closes the reply: the
+// client then sends a plain message instead.
+async function handleReplyToStatus(request, env, statusId) {
+  const identity = await requireIdentity(request, env);
+  const status = await loadStatusForViewer(env, statusId, identity.userId);
+  if (!status) return json({ error: "STATUS_NOT_FOUND" }, 404);
+  if (status.userId === identity.userId) return json({ error: "CANNOT_REPLY_TO_OWN_STATUS" }, 400);
+  if (await isBlockedEitherWay(env, identity.userId, status.userId)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
+  let body;
+  try { body = await readJsonBody(request, 48000); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const payload = parseEncryptedPayload(body);
+  if (payload.error) return json({ error: payload.error }, 400);
+  const conversationId = await ensureDirectConversation(env, identity, status.userId);
+  const messageId = crypto.randomUUID();
+  const createdAt = new Date().toISOString().replace("T", " ").replace("Z", "");
+  await env.DB.prepare(
+    "INSERT INTO encrypted_messages " +
+    "(id, conversation_id, sender_id, ciphertext, nonce, crypto_version, admin_ciphertext, admin_nonce, admin_salt, admin_ephemeral_public_key, reply_to_message_id, status_id, created_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)"
+  ).bind(
+    messageId, conversationId, identity.userId, payload.ciphertext, payload.nonce, payload.cryptoVersion,
+    payload.adminCopy ? payload.adminCiphertext : null,
+    payload.adminCopy ? payload.adminNonce : null,
+    payload.adminCopy ? payload.adminSalt : null,
+    payload.adminCopy ? payload.adminEphemeralPublicKey : null,
+    statusId,
+    createdAt
+  ).run();
+  await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
+  await notifyUsers(env, [status.userId], {
+    title: "رد على حالتك من " + (identity.username || "Private Chat"),
+    body: "افتح التطبيق لقراءته",
+    data: { conversationId }
+  }).catch(() => null);
+  return json({ ok: true, conversationId, message: {
+    id: messageId, conversationId, senderId: identity.userId,
+    ciphertext: payload.ciphertext, nonce: payload.nonce, cryptoVersion: payload.cryptoVersion,
+    replyToMessageId: null, statusId, createdAt
+  } }, 201);
+}
+
+// The direct chat between two people, created on first use with the same
+// deterministic id the direct route uses, so the two paths cannot make twins.
+async function ensureDirectConversation(env, identity, targetId) {
+  const existing = await env.DB.prepare(
+    "SELECT c.id FROM conversations c " +
+    "JOIN conversation_members a ON a.conversation_id = c.id AND a.user_id = ? AND a.left_at IS NULL " +
+    "JOIN conversation_members b ON b.conversation_id = c.id AND b.user_id = ? AND b.left_at IS NULL " +
+    "WHERE c.conversation_type = 'direct' " +
+    "AND (SELECT COUNT(*) FROM conversation_members m WHERE m.conversation_id = c.id AND m.left_at IS NULL) = 2 LIMIT 1"
+  ).bind(identity.userId, targetId).first();
+  if (existing) return existing.id;
+  const pair = [identity.userId, targetId].sort().join(":");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("PrivateChat direct v1:" + pair)));
+  const hex = Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
+  const conversationId = hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO conversations (id, conversation_type, created_by, title) VALUES (?, 'direct', ?, NULL)"
+    ).bind(conversationId, identity.userId),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
+    ).bind(conversationId, identity.userId),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO conversation_members (conversation_id, user_id, member_role) VALUES (?, ?, 'member')"
+    ).bind(conversationId, targetId)
+  ]);
+  await writeSecurityEvent(env, identity.userId, "direct_conversation_created");
+  return conversationId;
+}
+
+// Shared by message sending and status replies so both enforce one rule set.
+function parseEncryptedPayload(body) {
+  const ciphertext = typeof body.ciphertext === "string" ? body.ciphertext : "";
+  const nonce = typeof body.nonce === "string" ? body.nonce : "";
+  const cryptoVersion = Number(body.cryptoVersion);
+  const adminCiphertext = typeof body.adminCiphertext === "string" ? body.adminCiphertext : "";
+  const adminNonce = typeof body.adminNonce === "string" ? body.adminNonce : "";
+  const adminSalt = typeof body.adminSalt === "string" ? body.adminSalt : "";
+  const adminEphemeralPublicKey = body.adminEphemeralPublicKey;
+  const validAdminPublicKey = adminEphemeralPublicKey &&
+    adminEphemeralPublicKey.kty === "EC" && adminEphemeralPublicKey.crv === "P-256" &&
+    typeof adminEphemeralPublicKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.x) &&
+    typeof adminEphemeralPublicKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminEphemeralPublicKey.y);
+  if (!/^[A-Za-z0-9_-]{16,40000}$/.test(ciphertext) ||
+      !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1) {
+    return { error: "INVALID_ENCRYPTED_PAYLOAD" };
+  }
+  const adminCopy = Boolean(adminCiphertext && adminNonce && adminSalt && validAdminPublicKey) &&
+    /^[A-Za-z0-9_-]{16,40000}$/.test(adminCiphertext) &&
+    /^[A-Za-z0-9_-]{16,128}$/.test(adminNonce) &&
+    /^[A-Za-z0-9_-]{20,64}$/.test(adminSalt);
+  return {
+    ciphertext, nonce, cryptoVersion, adminCopy,
+    adminCiphertext, adminNonce, adminSalt,
+    adminEphemeralPublicKey: adminCopy
+      ? JSON.stringify({ kty: "EC", crv: "P-256", x: adminEphemeralPublicKey.x, y: adminEphemeralPublicKey.y, ext: true, key_ops: [] })
+      : null
+  };
 }
 
 async function handleDeleteStatus(request, env, statusId) {
@@ -2414,7 +2629,9 @@ async function handleMessagingRoute(request, env, url) {
   let statusViewersMatch = path.match(/^\/v1\/statuses\/([^/]+)\/views$/);
   if (statusViewersMatch && request.method === "GET") return handleStatusViewers(request, env, decodeURIComponent(statusViewersMatch[1]));
   let statusMediaMatch = path.match(/^\/v1\/statuses\/([^/]+)\/media$/);
-  if (statusMediaMatch && request.method === "GET") return handleStatusMedia(request, env, decodeURIComponent(statusMediaMatch[1]));
+  if (statusMediaMatch && request.method === "GET") return handleStatusMedia(request, env, decodeURIComponent(statusMediaMatch[1]), url);
+  let statusReplyMatch = path.match(/^\/v1\/statuses\/([^/]+)\/reply$/);
+  if (statusReplyMatch && request.method === "POST") return handleReplyToStatus(request, env, decodeURIComponent(statusReplyMatch[1]));
   let statusDeleteMatch = path.match(/^\/v1\/statuses\/([^/]+)$/);
   if (statusDeleteMatch && request.method === "DELETE") return handleDeleteStatus(request, env, decodeURIComponent(statusDeleteMatch[1]));
   if (path === "/v1/push/devices" && request.method === "POST") return handleRegisterPushDevice(request, env);
