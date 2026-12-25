@@ -1689,6 +1689,7 @@
     state.lastMessagesSignature = null;
     $("#message-list").replaceChildren();
     closeChatSearch();
+    closeChatMoreMenu();
     $("#messenger").classList.add("mobile-chat-open");
     $("#chat-empty").hidden = true;
     $("#active-chat").hidden = false;
@@ -1955,6 +1956,16 @@
   function openChatMenu() {
     updateChatMenuState();
     openDialog("#chat-menu-dialog");
+  }
+
+  function openChatMoreMenu() {
+    $("#chat-more-menu").hidden = false;
+    $("#chat-more").setAttribute("aria-expanded", "true");
+  }
+
+  function closeChatMoreMenu() {
+    $("#chat-more-menu").hidden = true;
+    $("#chat-more").setAttribute("aria-expanded", "false");
   }
 
   async function openConversation(conversation) {
@@ -3399,10 +3410,6 @@
     });
     $("#voice-send").addEventListener("click", () => stopVoiceRecording(true).catch(() => {}));
     $("#voice-cancel").addEventListener("click", () => stopVoiceRecording(false).catch(() => {}));
-    $("#search-messages").addEventListener("click", () => {
-      if ($("#chat-search").hidden) openChatSearch();
-      else closeChatSearch();
-    });
     $("#chat-search-input").addEventListener("input", runChatSearch);
     $("#chat-search-input").addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
@@ -3414,7 +3421,31 @@
     $("#chat-search-next").addEventListener("click", () => focusSearchMatch(state.searchIndex + 1));
     $("#chat-search-prev").addEventListener("click", () => focusSearchMatch(state.searchIndex - 1));
     $("#chat-search-close").addEventListener("click", closeChatSearch);
-    $("#chat-menu").addEventListener("click", openChatMenu);
+    $("#chat-more").addEventListener("click", (event) => {
+      event.stopPropagation();
+      if ($("#chat-more-menu").hidden) openChatMoreMenu();
+      else closeChatMoreMenu();
+    });
+    $("#menu-chat-search").addEventListener("click", () => {
+      closeChatMoreMenu();
+      openChatSearch();
+    });
+    $("#menu-chat-options").addEventListener("click", () => {
+      closeChatMoreMenu();
+      openChatMenu();
+    });
+    $("#menu-chat-refresh").addEventListener("click", () => {
+      closeChatMoreMenu();
+      renderMessages().catch((error) => status(error.message, true));
+    });
+    document.addEventListener("click", (event) => {
+      if ($("#chat-more-menu").hidden) return;
+      if (event.target.closest("#chat-more, #chat-more-menu")) return;
+      closeChatMoreMenu();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !$("#chat-more-menu").hidden) closeChatMoreMenu();
+    });
     $("#close-chat-menu").addEventListener("click", () => closeDialog("#chat-menu-dialog"));
     $("#toggle-pin").addEventListener("click", () => {
       setConversationPreference("pin", !state.active?.pinnedAt).catch((error) => status(error.message, true));

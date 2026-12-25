@@ -2470,3 +2470,25 @@ body[data-theme="dark"] mark.search-hit { background: #7a6516; color: #fff; }
 .chat-menu-label { font-weight: 700; }
 .chat-menu-state { font-size: 12.5px; color: var(--pc-ink-3); }
 .chat-menu-row.on .chat-menu-state { color: var(--pc-brand-700); font-weight: 700; }
+
+/* --- chat "more" menu --------------------------------------------------- */
+.chat-tools { position: relative; }
+.chat-more-button { width: 34px; min-height: 34px; height: 34px; padding: 0; border-radius: 11px; }
+.chat-more-menu {
+  position: absolute; top: calc(100% + 8px); inset-inline-end: 0; z-index: 45;
+  display: flex; flex-direction: column; gap: 2px; min-width: 208px; padding: 6px;
+  background: var(--pc-surface); border: 1px solid var(--pc-line); border-radius: 16px;
+  box-shadow: 0 18px 40px -20px rgba(6, 42, 45, .55), 0 2px 8px -4px rgba(6, 42, 45, .25);
+  animation: chat-more-in .14s ease;
+}
+.chat-more-menu[hidden] { display: none; }
+@keyframes chat-more-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+.chat-more-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 11px; border: 0; border-radius: 11px; background: transparent;
+  color: inherit; font: inherit; font-size: 13.5px; text-align: start; cursor: pointer;
+  transition: background .13s ease;
+}
+.chat-more-item:hover, .chat-more-item:focus-visible { background: var(--pc-surface-2); }
+.chat-more-item svg { width: 17px; height: 17px; color: var(--pc-brand-700); }
+body[data-theme="dark"] .chat-more-menu { background: var(--pc-surface); border-color: rgba(255,255,255,.08); }
