@@ -452,6 +452,23 @@ async function reserveMinuteUsage(env, userId) {
   return { allowed: !!result, limit, used: result?.request_count || limit };
 }
 
+// Guessing an ID is the first step of walking the whole directory. A person who
+// mistypes an ID a few times never notices this; someone trying ten wrong IDs in
+// an hour is stopped for the rest of the hour.
+const ID_MISS_LIMIT_PER_HOUR = 10;
+
+async function reserveIdMiss(env, userId) {
+  const hour = new Date().toISOString().slice(0, 13);
+  const result = await env.DB.prepare(
+    `INSERT INTO api_rate_limits (user_id, window_start, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(user_id, window_start) DO UPDATE SET request_count = request_count + 1
+     WHERE request_count < ?
+     RETURNING request_count`
+  ).bind(userId, hour + "|idmiss", ID_MISS_LIMIT_PER_HOUR).first().catch(() => null);
+  return !!result;
+}
+
 // Cloudflare Realtime TURN credentials: short-lived, minted per call, never a
 // key on the client. The TURN key stays in Worker secrets.
 const TURN_CREDENTIAL_TTL_SECONDS = 3600;
@@ -711,7 +728,10 @@ async function handleCreateDirect(request, env) {
         "SELECT id, private_id, username FROM users WHERE private_id = ? AND disabled_at IS NULL"
       ).bind(privateId).first();
   if (target && target.id === adminUserId) target.private_id = "0";
-  if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (!target) {
+    if (!(await reserveIdMiss(env, identity.userId))) return json({ error: "RATE_LIMITED", retryAfterSeconds: 3600 }, 429);
+    return json({ error: "USER_NOT_FOUND" }, 404);
+  }
   if (target.id === identity.userId) return json({ error: "CANNOT_MESSAGE_SELF" }, 400);
   if (await isBlockedEitherWay(env, identity.userId, target.id)) return json({ error: "DIRECT_MESSAGE_BLOCKED" }, 403);
   const existing = await env.DB.prepare(
@@ -2720,7 +2740,7 @@ async function handleGetIdentityKeys(request, env, url) {
 }
 
 async function handleGetIdentityKey(request, env, privateId) {
-  await requireIdentity(request, env);
+  const identity = await requireIdentity(request, env);
   const adminUserId = await getPrimaryAdminUserId(env);
   if (privateId !== ADMIN_PRIVATE_ID && !isValidPrivateId(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
   const key = privateId === ADMIN_PRIVATE_ID && adminUserId
@@ -2736,7 +2756,10 @@ async function handleGetIdentityKey(request, env, privateId) {
         "FROM users u LEFT JOIN user_identity_keys k ON k.user_id = u.id " +
         "WHERE u.private_id = ? AND u.disabled_at IS NULL"
       ).bind(privateId).first();
-  if (!key) return json({ error: "USER_NOT_FOUND" }, 404);
+  if (!key) {
+    if (!(await reserveIdMiss(env, identity.userId))) return json({ error: "RATE_LIMITED", retryAfterSeconds: 3600 }, 429);
+    return json({ error: "USER_NOT_FOUND" }, 404);
+  }
   if (!key.publicKey) return json({ error: "IDENTITY_KEY_NOT_SET" }, 404);
   try { key.publicKey = JSON.parse(key.publicKey); }
   catch { return json({ error: "IDENTITY_KEY_INVALID" }, 503); }
