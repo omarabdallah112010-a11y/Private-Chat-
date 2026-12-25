@@ -1500,22 +1500,61 @@ const TURN_PROVIDERS = {
     }
   },
   metered: {
-    secrets: ["METERED_APP_NAME", "METERED_API_KEY"],
+    // METERED_API_KEY is the Credential API Key; METERED_SECRET_KEY is optional and
+    // only used when the credential key path is refused.
+    secrets: ["METERED_APP_NAME"],
+    ready: (env) => Boolean(env.METERED_SECRET_KEY || env.METERED_API_KEY),
     async mint(env) {
-      // Metered returns one iceServers object with the STUN and TURN urls and a
-      // short-lived username/password for them.
-      const upstream = await fetch(
-        "https://" + encodeURIComponent(env.METERED_APP_NAME) + ".metered.live/api/v1/turn/credentials?apiKey=" +
-          encodeURIComponent(env.METERED_API_KEY),
-        { method: "GET", headers: { accept: "application/json" } }
-      );
-      if (!upstream.ok) return { error: "TURN_UNAVAILABLE", upstreamStatus: upstream.status };
-      const data = await upstream.json().catch(() => null);
-      const list = Array.isArray(data) ? data : (Array.isArray(data?.iceServers) ? data.iceServers : (data ? [data] : []));
-      const servers = list
-        .filter((item) => item && item.urls)
-        .map((item) => ({ urls: item.urls, username: item.username, credential: item.credential }));
-      return servers.length ? { iceServers: servers } : { error: "TURN_UNAVAILABLE" };
+      // Metered's credential object has username/password and no urls: its relay
+      // urls are fixed, so they are attached here.
+      const meteredUrls = [
+        "stun:stun.relay.metered.ca:80",
+        "turn:global.relay.metered.ca:80",
+        "turn:global.relay.metered.ca:80?transport=tcp",
+        "turn:global.relay.metered.ca:443",
+        "turns:global.relay.metered.ca:443?transport=tcp"
+      ];
+      const normalize = (data) => {
+        const list = Array.isArray(data) ? data : (Array.isArray(data?.iceServers) ? data.iceServers : (data ? [data] : []));
+        return list.filter((item) => item && (item.urls || (item.username && (item.password || item.credential))))
+          .map((item) => ({
+            urls: item.urls || meteredUrls,
+            username: item.username,
+            credential: item.credential || item.password
+          }));
+      };
+      // The Secret Key builds a fresh credential per call, which is the shape we
+      // want, so it is tried first. The Credential API Key reads a standing one.
+      let lastStatus = 0;
+      if (env.METERED_SECRET_KEY) {
+        const minted = await fetch(
+          "https://" + encodeURIComponent(env.METERED_APP_NAME) + ".metered.live/api/v1/turn/credential?secretKey=" +
+            encodeURIComponent(env.METERED_SECRET_KEY),
+          {
+            method: "POST",
+            headers: { accept: "application/json", "content-type": "application/json" },
+            body: JSON.stringify({ label: "private-chat", expiryInSeconds: TURN_CREDENTIAL_TTL_SECONDS })
+          }
+        );
+        lastStatus = minted.status;
+        if (minted.ok) {
+          const servers = normalize(await minted.json().catch(() => null));
+          if (servers.length) return { iceServers: servers };
+        }
+      }
+      if (env.METERED_API_KEY) {
+        const upstream = await fetch(
+          "https://" + encodeURIComponent(env.METERED_APP_NAME) + ".metered.live/api/v1/turn/credentials?apiKey=" +
+            encodeURIComponent(env.METERED_API_KEY),
+          { method: "GET", headers: { accept: "application/json" } }
+        );
+        lastStatus = upstream.status;
+        if (upstream.ok) {
+          const servers = normalize(await upstream.json().catch(() => null));
+          if (servers.length) return { iceServers: servers };
+        }
+      }
+      return { error: "TURN_UNAVAILABLE", upstreamStatus: lastStatus };
     }
   }
 };
@@ -1534,7 +1573,8 @@ async function handleTurnCredentials(request, env) {
   if (!providerName) return json({ error: "TURN_PROVIDER_UNKNOWN" }, 503);
   const provider = TURN_PROVIDERS[providerName];
   const missing = provider.secrets.filter((name) => !env[name]);
-  if (missing.length) return json({ error: "TURN_NOT_CONFIGURED", provider: providerName }, 503);
+  const notReady = typeof provider.ready === "function" && !provider.ready(env);
+  if (missing.length || notReady) return json({ error: "TURN_NOT_CONFIGURED", provider: providerName }, 503);
   const rate = await reserveTurnUsage(env, identity.userId).catch(() => null);
   if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
   if (!rate.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);

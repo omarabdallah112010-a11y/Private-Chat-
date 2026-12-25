@@ -14,20 +14,78 @@ function redact(text, secret) {
   return secret ? String(text).split(secret).join("[redacted]") : String(text);
 }
 
+// Metered has two ways in, and they take different keys:
+//   GET  /api/v1/turn/credentials?apiKey=   with the Credential API Key
+//   POST /api/v1/turn/credential?secretKey= with the Secret Key
+// This tries whichever keys are present and reports which one actually worked.
+// Metered's credential object carries username/password but not the urls; its
+// relay urls are fixed, so they are attached here.
+const METERED_URLS = [
+  "stun:stun.relay.metered.ca:80",
+  "turn:global.relay.metered.ca:80",
+  "turn:global.relay.metered.ca:80?transport=tcp",
+  "turn:global.relay.metered.ca:443",
+  "turns:global.relay.metered.ca:443?transport=tcp"
+];
+
+function normalizeMetered(data) {
+  const list = Array.isArray(data) ? data : (Array.isArray(data.iceServers) ? data.iceServers : (data ? [data] : []));
+  return list.filter((item) => item && (item.urls || (item.username && (item.password || item.credential))))
+    .map((item) => ({
+      urls: item.urls || METERED_URLS,
+      username: item.username,
+      credential: item.credential || item.password
+    }));
+}
+
 async function metered() {
   const app = process.env.METERED_APP_NAME;
-  const key = process.env.METERED_API_KEY;
-  if (!app || !key) return { error: "METERED_APP_NAME and METERED_API_KEY are both required" };
-  const url = `https://${encodeURIComponent(app)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(key)}`;
-  const response = await fetch(url, { headers: { accept: "application/json" } });
-  const text = await response.text();
-  if (!response.ok) {
-    return { error: `Metered answered ${response.status}: ${redact(text.slice(0, 200), key)}` };
+  const credentialKey = process.env.METERED_API_KEY;
+  const secretKey = process.env.METERED_SECRET_KEY;
+  if (!app) return { error: "METERED_APP_NAME is required" };
+  if (!credentialKey && !secretKey) return { error: "METERED_API_KEY (credential key) or METERED_SECRET_KEY is required" };
+  const attempts = [];
+
+  if (credentialKey) {
+    const url = `https://${encodeURIComponent(app)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(credentialKey)}`;
+    try {
+      const response = await fetch(url, { headers: { accept: "application/json" } });
+      const text = await response.text();
+      if (response.ok) {
+        const servers = normalizeMetered(JSON.parse(text));
+        if (servers.length) return { servers, method: "GET credentials with the Credential API Key" };
+        attempts.push(`GET credentials (credential key): 200 but no relay fields (keys: ${Object.keys(JSON.parse(text)).join(",")})`);
+      } else {
+        attempts.push(`GET credentials (credential key): ${response.status} ${redact(text.slice(0, 120), credentialKey)}`);
+      }
+    } catch (error) {
+      attempts.push(`GET credentials (credential key): ${error.message}`);
+    }
   }
-  let data;
-  try { data = JSON.parse(text); } catch { return { error: "Metered answered with something that is not JSON" }; }
-  const list = Array.isArray(data) ? data : (Array.isArray(data.iceServers) ? data.iceServers : [data]);
-  return { servers: list.filter((item) => item && item.urls) };
+
+  if (secretKey) {
+    const url = `https://${encodeURIComponent(app)}.metered.live/api/v1/turn/credential?secretKey=${encodeURIComponent(secretKey)}`;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ expiryInSeconds: 3600 })
+      });
+      const text = await response.text();
+      if (response.ok) {
+        const parsed = JSON.parse(text);
+        const servers = normalizeMetered(parsed);
+        if (servers.length) return { servers, method: "POST credential with the Secret Key" };
+        attempts.push(`POST credential (secret key): 200 but no relay fields (keys: ${Object.keys(parsed).join(",")})`);
+      } else {
+        attempts.push(`POST credential (secret key): ${response.status} ${redact(text.slice(0, 120), secretKey)}`);
+      }
+    } catch (error) {
+      attempts.push(`POST credential (secret key): ${error.message}`);
+    }
+  }
+
+  return { error: "no Metered path returned relay credentials:\n  - " + attempts.join("\n  - ") };
 }
 
 async function cloudflare() {
@@ -59,6 +117,7 @@ function report(result) {
   const stun = urls.filter((url) => /^stuns?:/.test(String(url)));
   const withCredentials = result.servers.filter((item) => item.username && item.credential);
   console.log(`provider: ${provider}`);
+  if (result.method) console.log(`PASS  ${result.method}`);
   console.log(`PASS  ${stun.length} STUN url(s), ${turn.length} TURN url(s)`);
   console.log(`PASS  ${withCredentials.length} server(s) carry a username and a credential`);
   console.log("      " + urls.join("\n      "));
