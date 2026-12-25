@@ -3498,7 +3498,6 @@
       $("#status-compose-text-preview").hidden = false;
       $("#status-clear-image").hidden = true;
     });
-    $("#refresh-messages").addEventListener("click", () => renderMessages().catch((error) => status(error.message, true)));
     $("#block-peer").addEventListener("click", () => blockCurrentPeer().catch((error) => status(error.message, true)));
     $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
     $("#open-admin").addEventListener("click", () => openAdminPanel().catch((error) => status(error.message, true)));
