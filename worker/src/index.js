@@ -1042,7 +1042,9 @@ async function handleCreateAttachment(request, env, conversationId, messageId) {
     typeof adminKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.x) &&
     typeof adminKey.y === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.y);
   const chunkOk = value => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value) && value.length <= MAX_ATTACHMENT_CHUNK_CHARS;
-  if (!kind || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mime) ||
+  // Real recorders send parameters (audio/webm;codecs=opus, audio/mp4;codecs=mp4a.40.2),
+  // so the type is validated with its optional parameters instead of the bare type only.
+  if (!kind || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+(\s*;\s*[a-z0-9._+-]+=[a-z0-9._+-]+)*$/i.test(mime) ||
       !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
       !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || cryptoVersion !== 1 ||
       chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
@@ -1349,7 +1351,7 @@ async function handleCreateStatus(request, env) {
       /^[A-Za-z0-9_-]{16,64}$/.test(adminSalt) && /^[A-Za-z0-9_-]{12,32}$/.test(adminNonce)
       ? { salt: adminSalt, nonce: adminNonce, ephemeralPublicKey: JSON.stringify(adminKey) } : null;
     const chunkOk = value => typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value) && value.length <= MAX_ATTACHMENT_CHUNK_CHARS;
-    if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mime) ||
+    if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+(\s*;\s*[a-z0-9._+-]+=[a-z0-9._+-]+)*$/i.test(mime) ||
         !Number.isInteger(byteSize) || byteSize < 1 || byteSize > MAX_ATTACHMENT_BYTES ||
         !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) ||
         chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
