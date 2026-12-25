@@ -20,6 +20,77 @@ const PRIVATE_ID_MAX_LENGTH = 10; // the original format, and the ceiling
 const ADMIN_PRIVATE_ID = "0";
 const PRIVATE_ID_ENUMERATION_LIMIT = 10000; // above this, probe at random
 
+// Omar's account keeps its stored private ID, but "0" is its public alias: "0"
+// is shown anywhere his ID would be displayed and accepted anywhere an ID is
+// supplied. The stored row, the reserved-ID triggers and isValidPrivateId stay
+// untouched on purpose: "0" is routed around validation instead.
+async function adminPrivateIdentity(env) {
+  if (!env || typeof env !== "object") return null;
+  if (env.__adminPrivateIdentity !== undefined) return env.__adminPrivateIdentity;
+  let value = null;
+  try {
+    const adminUserId = await getPrimaryAdminUserId(env);
+    if (adminUserId) {
+      const row = await env.DB.prepare("SELECT private_id FROM users WHERE id = ?").bind(adminUserId).first();
+      value = { userId: adminUserId, privateId: row?.private_id || null };
+    }
+  } catch {
+    value = null;
+  }
+  env.__adminPrivateIdentity = value;
+  return value;
+}
+
+async function displayPrivateIdValue(env, userId, storedPrivateId) {
+  const admin = await adminPrivateIdentity(env);
+  if (admin && admin.userId && userId === admin.userId) return ADMIN_PRIVATE_ID;
+  return storedPrivateId;
+}
+
+async function resolvePrivateIdInput(env, value) {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (trimmed !== ADMIN_PRIVATE_ID) return trimmed;
+  const admin = await adminPrivateIdentity(env);
+  return admin && admin.privateId ? admin.privateId : trimmed;
+}
+
+function mapAdminPrivateIdValues(value, adminPrivateId) {
+  if (typeof value === "string") return value === adminPrivateId ? ADMIN_PRIVATE_ID : value;
+  if (Array.isArray(value)) return value.map(item => mapAdminPrivateIdValues(item, adminPrivateId));
+  if (value && typeof value === "object") {
+    const mapped = {};
+    for (const [key, item] of Object.entries(value)) mapped[key] = mapAdminPrivateIdValues(item, adminPrivateId);
+    return mapped;
+  }
+  return value;
+}
+
+async function mapAdminPrivateIdsInResponse(response, env) {
+  try {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) return response;
+    const admin = await adminPrivateIdentity(env);
+    if (!admin || !admin.privateId || admin.privateId === ADMIN_PRIVATE_ID) return response;
+    const text = await response.text();
+    if (!text.includes(admin.privateId)) {
+      return new Response(text, { status: response.status, headers: response.headers });
+    }
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return new Response(text, { status: response.status, headers: response.headers });
+    }
+    return new Response(JSON.stringify(mapAdminPrivateIdValues(data, admin.privateId)), {
+      status: response.status,
+      headers: response.headers
+    });
+  } catch {
+    return response;
+  }
+}
+
 function isValidPrivateId(value) {
   return typeof value === "string" && /^\d{2,10}$/.test(value);
 }
@@ -237,27 +308,45 @@ async function createPrivateId(env) {
 }
 
 async function sendEmailVerification(env, email, code) {
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) throw new Error("EMAIL_NOT_CONFIGURED");
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      "Authorization": "Bearer " + env.RESEND_API_KEY,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM,
-      to: [email],
-      subject: "كود تأكيد البريد الإلكتروني - Private Chat",
-      text: "كود تأكيد بريدك في Private Chat هو: " + code + "\nصلاحية الكود 10 دقائق. لا تشاركه مع أي شخص."
-    })
-  });
+  const fromAddress = typeof env.EMAIL_FROM === "string" ? env.EMAIL_FROM.trim() : "";
+  const brevoKey = typeof env.BREVO_API_KEY === "string" ? env.BREVO_API_KEY.trim() : "";
+  const resendKey = typeof env.RESEND_API_KEY === "string" ? env.RESEND_API_KEY.trim() : "";
+  if (!fromAddress || (!brevoKey && !resendKey)) throw new Error("EMAIL_NOT_CONFIGURED");
+  const subject = "كود تأكيد البريد الإلكتروني - Private Chat";
+  const text = "كود تأكيد بريدك في Private Chat هو: " + code + "\nصلاحية الكود 10 دقائق. لا تشاركه مع أي شخص."
+  let response;
+  if (brevoKey) {
+    response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": brevoKey,
+        "Content-Type": "application/json",
+        "accept": "application/json"
+      },
+      body: JSON.stringify({
+        sender: { name: "Private Chat", email: fromAddress },
+        to: [{ email }],
+        subject,
+        textContent: text
+      })
+    });
+  } else {
+    response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + resendKey,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ from: fromAddress, to: [email], subject, text })
+    });
+  }
   if (!response.ok) throw new Error("EMAIL_DELIVERY_FAILED");
 }
 
 async function handleRegister(request, env) {
   if (!env.AUTH_JWT_SECRET || env.AUTH_JWT_SECRET.length < 32) return json({ error: "AUTH_NOT_CONFIGURED" }, 503);
   if (!env.DB) return json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
-  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return json({ error: "EMAIL_NOT_CONFIGURED" }, 503);
+  if (!env.EMAIL_FROM || (!env.RESEND_API_KEY && !env.BREVO_API_KEY)) return json({ error: "EMAIL_NOT_CONFIGURED" }, 503);
   const rate = await authRateLimit(request, env).catch(() => null);
   if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
   if (!rate.allowed) return json({ error: "RATE_LIMITED" }, 429);
@@ -771,7 +860,8 @@ async function handleCreateGroup(request, env) {
   try { body = await readJsonBody(request, 64000); }
   catch (error) { return json({ error: error.message }, 400); }
   const title = typeof body.title === "string" ? body.title.trim() : "";
-  const privateIds = Array.isArray(body.memberPrivateIds) ? [...new Set(body.memberPrivateIds)] : [];
+  const rawMemberPrivateIds = Array.isArray(body.memberPrivateIds) ? body.memberPrivateIds : [];
+  const privateIds = [...new Set(await Promise.all(rawMemberPrivateIds.map(value => resolvePrivateIdInput(env, value))))];
   const suppliedId = typeof body.conversationId === "string" ? body.conversationId : "";
   if (!title || title.length > 60 || privateIds.length < 1 || privateIds.length > 49 ||
       privateIds.some(id => !isValidPrivateId(id)) ||
@@ -916,7 +1006,7 @@ async function handleAddGroupMembers(request, env, conversationId) {
   if (!entries.length || entries.length > MAX_GROUP_MEMBERS) return json({ error: "INVALID_GROUP_MEMBERS" }, 400);
   const byPrivateId = new Map();
   for (const entry of entries) {
-    const privateId = entry && typeof entry.privateId === "string" ? entry.privateId : "";
+    const privateId = await resolvePrivateIdInput(env, entry && typeof entry.privateId === "string" ? entry.privateId : "");
     const envelope = entry && typeof entry.envelope === "string" ? entry.envelope : "";
     if (!isValidPrivateId(privateId) || !/^[A-Za-z0-9_-]{40,4096}$/.test(envelope)) {
       return json({ error: "INVALID_KEY_ENVELOPE" }, 400);
@@ -961,7 +1051,8 @@ async function handleAddGroupMembers(request, env, conversationId) {
 async function handleRemoveGroupMember(request, env, conversationId, privateId) {
   const identity = await requireIdentity(request, env);
   if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
-  if (!isValidPrivateId(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  privateId = await resolvePrivateIdInput(env, privateId || "");
+  if (!isValidPrivateId(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
   const role = await conversationRole(env, conversationId, identity.userId);
   if (!role) return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
   if (role !== "owner" && role !== "admin") return json({ error: "NOT_GROUP_ADMIN" }, 403);
@@ -1937,7 +2028,10 @@ async function handleCreateStatus(request, env) {
 
   const audience = await loadStatusAudience(env, identity.userId);
   const allowed = new Map();
-  for (const row of audience) allowed.set(String(row.privateId), row);
+  for (const row of audience) {
+    allowed.set(String(row.privateId), row);
+    allowed.set(String(await displayPrivateIdValue(env, row.userId, row.privateId)), row);
+  }
   const rawEnvelopes = Array.isArray(body.envelopes) ? body.envelopes.slice(0, MAX_STATUS_ENVELOPES) : [];
   const envelopes = [];
   for (const entry of rawEnvelopes) {
@@ -2575,6 +2669,9 @@ async function handleBlockUser(request, env, privateId, unblock = false) {
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (target.id === identity.userId) return json({ error: "CANNOT_BLOCK_SELF" }, 400);
   if (adminUserId && target.id === adminUserId) return json({ error: "ADMIN_CANNOT_BE_BLOCKED" }, 403);
+  if (!unblock && identity.userId !== adminUserId && await isProtectedUser(env, target.id)) {
+    return json({ error: "PROTECTED_USER" }, 403);
+  }
   if (unblock) {
     await env.DB.prepare("DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?")
       .bind(identity.userId, target.id).run();
@@ -2718,7 +2815,7 @@ async function handleResetIdentityKey(request, env) {
 async function handleGetIdentityKeys(request, env, url) {
   const identity = await requireIdentity(request, env);
   const rawIds = (url.searchParams.get("ids") || "").split(",").map(value => value.trim()).filter(Boolean);
-  const privateIds = [...new Set(rawIds)];
+  const privateIds = [...new Set(await Promise.all(rawIds.map(value => resolvePrivateIdInput(env, value))))];
   if (privateIds.length < 1 || privateIds.length > 49 ||
       privateIds.some(value => !isValidPrivateId(value))) {
     return json({ error: "INVALID_GROUP_DATA" }, 400);
@@ -2906,7 +3003,7 @@ async function handleStoreGroupEnvelope(request, env, conversationId) {
   let body;
   try { body = await readJsonBody(request, 8192); }
   catch (error) { return json({ error: error.message }, 400); }
-  const recipientPrivateId = typeof body.recipientPrivateId === "string" ? body.recipientPrivateId : "";
+  const recipientPrivateId = await resolvePrivateIdInput(env, typeof body.recipientPrivateId === "string" ? body.recipientPrivateId : "");
   const envelope = typeof body.envelope === "string" ? body.envelope : "";
   const requestedVersion = Number(body.keyVersion || 1);
   if (!isValidPrivateId(recipientPrivateId) ||
@@ -2954,6 +3051,9 @@ async function handleStoreGroupEnvelopes(request, env, conversationId) {
   const seen = new Set();
   let batchVersion = null;
   for (const item of envelopes) {
+    if (item && typeof item.recipientPrivateId === "string") {
+      item.recipientPrivateId = await resolvePrivateIdInput(env, item.recipientPrivateId);
+    }
     const version = Number(item?.keyVersion || 1);
     if (!item || typeof item.recipientPrivateId !== "string" ||
         !isValidPrivateId(item.recipientPrivateId) || seen.has(item.recipientPrivateId) ||
@@ -3045,6 +3145,19 @@ async function requirePrimaryAdmin(request, env) {
   return { ...identity, role: "admin" };
 }
 
+// Accounts on this list cannot be blocked, disabled or suspended by anyone
+// except the primary admin. The table is additive; a missing table or a read
+// error leaves behaviour exactly as it was before this feature existed.
+async function isProtectedUser(env, userId) {
+  if (!env || !env.DB || !userId) return false;
+  try {
+    const row = await env.DB.prepare("SELECT 1 AS guarded FROM protected_users WHERE user_id = ?").bind(userId).first();
+    return !!row;
+  } catch {
+    return false;
+  }
+}
+
 async function writeAdminAudit(env, actorId, targetId, action, reason = "", metadata = {}) {
   await env.DB.prepare(
     "INSERT INTO admin_audit_logs (actor_id, target_user_id, action, reason, metadata_json) VALUES (?, ?, ?, ?, ?)"
@@ -3073,6 +3186,7 @@ async function handleAdminUsers(request, env, url) {
   const offset = Number.isFinite(offsetValue) ? Math.max(0, Math.min(1000000, offsetValue)) : 0;
   const select = "SELECT u.id, u.private_id AS privateId, u.username, u.email, u.created_at AS createdAt, u.disabled_at AS disabledAt, u.suspended_until AS suspendedUntil, " +
     "EXISTS(SELECT 1 FROM user_blocks b WHERE b.blocker_id = ? AND b.blocked_id = u.id) AS blockedByAdmin, " +
+    "EXISTS(SELECT 1 FROM protected_users p WHERE p.user_id = u.id) AS protected, " +
     "(SELECT role FROM user_roles r WHERE r.user_id = u.id) AS role FROM users u ";
   let result;
   if (q.length >= 2) {
@@ -3131,15 +3245,21 @@ async function handleAdminUserAction(request, env, privateId, action) {
   const adminUserId = await getPrimaryAdminUserId(env);
   try { admin = await requirePrimaryAdmin(request, env); }
   catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
-  if (!isValidPrivateId(privateId || "")) return json({ error: "INVALID_PRIVATE_ID" }, 400);
+  privateId = await resolvePrivateIdInput(env, privateId || "");
+  if (!isValidPrivateId(privateId)) return json({ error: "INVALID_PRIVATE_ID" }, 400);
   const target = await env.DB.prepare(
     "SELECT id, private_id FROM users WHERE private_id = ?"
   ).bind(privateId).first();
   if (!target) return json({ error: "USER_NOT_FOUND" }, 404);
   if (adminUserId && target.id === adminUserId) return json({ error: "PRIMARY_ADMIN_PROTECTED" }, 403);
   if (target.id === admin.userId) return json({ error: "CANNOT_MODERATE_SELF" }, 400);
+  if (["block", "disable", "suspend"].includes(action) &&
+      admin.userId !== adminUserId &&
+      await isProtectedUser(env, target.id)) {
+    return json({ error: "PROTECTED_USER" }, 403);
+  }
   let body = {};
-  if (action === "role" || action === "disable" || action === "suspend") {
+  if (action === "role" || action === "disable" || action === "suspend" || action === "protect" || action === "unprotect") {
     try { body = await readJsonBody(request, 4096); }
     catch (error) { return json({ error: error.message }, 400); }
   }
@@ -3177,6 +3297,17 @@ async function handleAdminUserAction(request, env, privateId, action) {
       "INSERT INTO user_roles (user_id, role, assigned_by) VALUES (?, ?, ?) " +
       "ON CONFLICT(user_id) DO UPDATE SET role = excluded.role, assigned_by = excluded.assigned_by, assigned_at = CURRENT_TIMESTAMP"
     ).bind(target.id, role, admin.userId).run();
+  }
+  if (action === "protect" || action === "unprotect") {
+    if (action === "protect") {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO protected_users (user_id, added_by) VALUES (?, ?)"
+      ).bind(target.id, admin.userId).run();
+    } else {
+      await env.DB.prepare("DELETE FROM protected_users WHERE user_id = ?").bind(target.id).run();
+    }
+    await writeAdminAudit(env, admin.userId, target.id, "user_" + action, body.reason || "", { privateId });
+    return json({ ok: true, action, privateId, protected: action === "protect" });
   }
   await writeAdminAudit(env, admin.userId, target.id, "user_" + action, body.reason || "", { privateId });
   return json({ ok: true, action, privateId });
@@ -3390,9 +3521,9 @@ async function handleAdminRoute(request, env, url) {
   }
   let match = path.match(/^\/v1\/admin\/reports\/([0-9a-f-]{36})\/status$/i);
   if (match && request.method === "POST") return handleAdminReportStatus(request, env, match[1]);
-  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable|role|suspend)$/);
+  match = path.match(/^\/v1\/admin\/users\/(\d{2,10}|0)\/(block|disable|role|suspend|protect|unprotect)$/);
   if (match && request.method === "POST") return handleAdminUserAction(request, env, match[1], match[2]);
-  match = path.match(/^\/v1\/admin\/users\/(\d{2,10})\/(block|disable|suspend)$/);
+  match = path.match(/^\/v1\/admin\/users\/(\d{2,10}|0)\/(block|disable|suspend|protect|unprotect)$/);
   if (match && request.method === "DELETE") {
     const action = match[2] === "block" ? "unblock" : match[2] === "suspend" ? "unsuspend" : "enable";
     return handleAdminUserAction(request, env, match[1], action);
@@ -3433,7 +3564,7 @@ async function handleMessagingRoute(request, env, url) {
   let membersMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members$/);
   if (membersMatch && request.method === "GET") return handleConversationMembers(request, env, decodeURIComponent(membersMatch[1]));
   if (membersMatch && request.method === "POST") return handleAddGroupMembers(request, env, decodeURIComponent(membersMatch[1]));
-  let memberMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members\/(\d{2,10})$/);
+  let memberMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members\/(\d{2,10}|0)$/);
   if (memberMatch && request.method === "DELETE") return handleRemoveGroupMember(request, env, decodeURIComponent(memberMatch[1]), memberMatch[2]);
   let leaveMatch = path.match(/^\/v1\/conversations\/([^/]+)\/leave$/);
   if (leaveMatch && request.method === "POST") return handleLeaveGroup(request, env, decodeURIComponent(leaveMatch[1]));
@@ -3528,8 +3659,9 @@ export default {
     if (request.method === "GET" && url.pathname === "/ready") {
       const databaseConfigured = !!env.DB;
       const authenticationConfigured = typeof env.AUTH_JWT_SECRET === "string" && env.AUTH_JWT_SECRET.length >= 32;
-      const emailConfigured = typeof env.RESEND_API_KEY === "string" && !!env.RESEND_API_KEY &&
-        typeof env.EMAIL_FROM === "string" && !!env.EMAIL_FROM;
+      const emailConfigured = typeof env.EMAIL_FROM === "string" && !!env.EMAIL_FROM &&
+        ((typeof env.RESEND_API_KEY === "string" && !!env.RESEND_API_KEY) ||
+          (typeof env.BREVO_API_KEY === "string" && !!env.BREVO_API_KEY));
       let databaseReachable = false;
       if (databaseConfigured) {
         try {
@@ -3585,10 +3717,11 @@ export default {
       response = json({ error: code, diagnosticId, diagnosticName: error?.name || "Error", diagnosticMessage }, httpStatus);
     }
     if (response) {
-      const merged = new Headers(response.headers);
+      const mappedResponse = await mapAdminPrivateIdsInResponse(response, env);
+      const merged = new Headers(mappedResponse.headers);
       for (const [key, value] of Object.entries(headers)) if (value) merged.set(key, value);
       merged.set("cache-control", "no-store");
-      return new Response(response.body, { status: response.status, headers: merged });
+      return new Response(mappedResponse.body, { status: mappedResponse.status, headers: merged });
     }
     return json({ error: "NOT_FOUND" }, 404, headers);
   }
