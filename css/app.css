@@ -2377,3 +2377,36 @@ body[data-theme="dark"] .message-action.danger .message-action-icon { background
 .status-views-list li { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 10px; }
 .status-views-list li span.views-avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--pc-surface-2); font-weight: 800; }
 .status-views-list li small { margin-inline-start: auto; color: var(--pc-ink-3); }
+/* --- search ------------------------------------------------------------ */
+.chat-search {
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 10px; margin: 0 0 6px;
+  background: var(--pc-surface); border-bottom: 1px solid var(--pc-line);
+}
+.chat-search[hidden] { display: none; }
+.chat-search-icon { color: var(--pc-ink-3); flex: 0 0 auto; }
+.chat-search input {
+  flex: 1; min-width: 0; border: 0; background: transparent; outline: none;
+  font: inherit; font-size: 14px; color: var(--pc-ink);
+}
+.chat-search-count { font-size: 12px; color: var(--pc-ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chat-search-step { width: 30px; min-height: 30px; height: 30px; padding: 0; border-radius: 9px; font-size: 17px; line-height: 1; }
+.chat-search-step svg { width: 16px; height: 16px; }
+
+mark.search-hit { background: #ffe27a; color: inherit; border-radius: 4px; padding: 0 1px; }
+body[data-theme="dark"] mark.search-hit { background: #7a6516; color: #fff; }
+.chat-message.search-current { box-shadow: 0 0 0 2px var(--pc-brand-600); }
+.chat-message.search-flash { animation: search-flash 1.6s ease; }
+@keyframes search-flash {
+  0%, 40% { box-shadow: 0 0 0 2px var(--pc-brand-600); }
+  100% { box-shadow: 0 0 0 0 rgba(8, 120, 238, 0); }
+}
+.message-search-results { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--pc-line); }
+.message-search-heading { margin: 0 0 4px; font-size: 11.5px; font-weight: 700; color: var(--pc-ink-3); }
+.message-search-row {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: start;
+  padding: 8px 10px; border: 0; border-radius: 12px; background: transparent; cursor: pointer; color: inherit;
+}
+.message-search-row:hover { background: var(--pc-surface-2); }
+.message-search-row strong { font-size: 13px; }
+.message-search-snippet { font-size: 12px; color: var(--pc-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
