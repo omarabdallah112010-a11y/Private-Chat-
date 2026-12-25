@@ -1327,6 +1327,9 @@
     lastSeq: 0, poll: null, ticker: null, startedAt: null, muted: false
   };
   const CALL_POLL_MS = 700;
+  // A call that nobody answers used to sit on "جارٍ الاتصال…" forever, which
+  // looks like a frozen app. It now ends on its own with a reason.
+  const CALL_RING_TIMEOUT_MS = 45000;
   const STUN_SERVERS = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
   // STUN first, TURN after it: STUN connects most calls directly, TURN is the
   // relay for the networks where that fails. A call never waits on TURN: if the
@@ -1379,6 +1382,7 @@
   function stopCallTimers() {
     if (call.poll) { clearInterval(call.poll); call.poll = null; }
     if (call.ticker) { clearInterval(call.ticker); call.ticker = null; }
+    if (call.ringTimer) { clearTimeout(call.ringTimer); call.ringTimer = null; }
   }
 
   async function teardownCall() {
@@ -1483,6 +1487,7 @@
         overlay.dataset.signaling = pc.signalingState;
       }
       if (pc.connectionState === "connected" && !call.startedAt) {
+        if (call.ringTimer) { clearTimeout(call.ringTimer); call.ringTimer = null; }
         call.startedAt = Date.now();
         setCallStatus("متصل");
         if (call.ticker) clearInterval(call.ticker);
@@ -1500,8 +1505,32 @@
     return pc;
   }
 
+  // A blocked microphone used to surface the browser's own words ("Permission
+  // denied"), which reads like a broken app. Say what happened and what to do.
+  function describeMicrophoneError(error) {
+    const name = String(error && error.name || "");
+    if (name === "NotAllowedError" || name === "SecurityError") {
+      return "الميكروفون مقفول. اسمح للميكروفون من إعدادات المتصفح أو التطبيق وجرب تاني.";
+    }
+    if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+      return "مفيش ميكروفون متصل بالجهاز.";
+    }
+    if (name === "NotReadableError" || name === "TrackStartError") {
+      return "الميكروفون مشغول بتطبيق تاني. اقفله وجرب تاني.";
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return "الجهاز ده مش بيدعم المكالمات الصوتية.";
+    }
+    return "تعذر تشغيل الميكروفون. جرب تاني.";
+  }
+
   async function getMicrophone() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch (error) {
+      throw new Error(describeMicrophoneError(error));
+    }
     call.stream = stream;
     return stream;
   }
@@ -1523,9 +1552,19 @@
       await call.pc.setLocalDescription(offer);
       await sendSignal("offer", offer);
       startCallPolling();
+      call.ringTimer = setTimeout(() => {
+        if (!call.id || call.startedAt) return;
+        setCallStatus("الطرف التاني ما ردش.");
+        status("المكالمة ما اتردش عليها.", true);
+        endVoiceCall("end").catch(() => teardownCall());
+      }, CALL_RING_TIMEOUT_MS);
     } catch (error) {
       setCallStatus(error.message || "تعذر بدء المكالمة");
-      await teardownCall();
+      // The call row exists on the server the moment we asked for it. Leaving it
+      // behind made the history say "جاري الرنين" for a call that never rang, and
+      // kept the other side ringing. End it before closing the screen.
+      if (call.id) await endVoiceCall("end");
+      else await teardownCall();
       status("تعذر بدء المكالمة: " + (error.message || "خطأ غير معروف"), true);
     }
   }
