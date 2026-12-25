@@ -4488,6 +4488,14 @@
       openDialog("#logout-confirm-dialog");
     });
     $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
+    // Leaving for the landing page drops the session just like logging out, so it
+    // asks first instead of throwing the person back to the auth screen.
+    $("#home-button").addEventListener("click", (event) => {
+      event.preventDefault();
+      closeAppMenu();
+      openDialog("#home-confirm-dialog");
+    });
+    $("#cancel-home").addEventListener("click", () => closeDialog("#home-confirm-dialog"));
     $("#message-action-reply").addEventListener("click", startReply);
     $("#rotate-group-key")?.addEventListener("click", () => { rotateGroupKeyNow().catch((error) => status(error.message, true)); });
     $("#message-action-edit").addEventListener("click", startEdit);
@@ -4562,6 +4570,10 @@
     $("#confirm-logout").addEventListener("click", async () => {
       closeDialog("#logout-confirm-dialog");
       await logout();
+    });
+    $("#confirm-home").addEventListener("click", () => {
+      closeDialog("#home-confirm-dialog");
+      window.location.href = "index.html";
     });
     $("#close-settings").addEventListener("click", closeSettings);
     $("#save-local-profile").addEventListener("click", saveLocalProfile);

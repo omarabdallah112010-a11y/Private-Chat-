@@ -118,7 +118,14 @@ async function checkSelfHostedBundle() {
   const timeout = setTimeout(() => controller.abort(), 7000);
   try {
     const current = await CapacitorUpdater.current();
-    const running = current?.bundle?.version;
+    // A fresh install reports the builtin bundle, whose version name can be the
+    // literal "builtin"; without the native version the first published update
+    // would never look newer than what is running.
+    let running = current?.bundle?.version;
+    if (!running || running === "builtin") {
+      const builtin = await CapacitorUpdater.getBuiltinVersion().catch(() => null);
+      running = builtin?.version || running;
+    }
     const response = await fetch(BUNDLE_MANIFEST_URL, { cache: "no-store", signal: controller.signal });
     if (!response.ok) return;
     const manifest = await response.json();
