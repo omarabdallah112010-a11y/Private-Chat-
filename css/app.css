@@ -2492,3 +2492,11 @@ body[data-theme="dark"] mark.search-hit { background: #7a6516; color: #fff; }
 .chat-more-item:hover, .chat-more-item:focus-visible { background: var(--pc-surface-2); }
 .chat-more-item svg { width: 17px; height: 17px; color: var(--pc-brand-700); }
 body[data-theme="dark"] .chat-more-menu { background: var(--pc-surface); border-color: rgba(255,255,255,.08); }
+
+/* --- chat options sheet: destructive block row -------------------------- */
+.chat-menu-separator { height: 1px; margin: 12px 4px 8px; background: var(--pc-line); }
+.chat-menu-row.danger { justify-content: flex-start; gap: 10px; color: #b3261e; border-color: rgba(179, 38, 30, .28); background: rgba(239, 106, 94, .07); }
+.chat-menu-row.danger:hover { background: rgba(239, 106, 94, .14); border-color: rgba(179, 38, 30, .45); }
+.chat-menu-row.danger .chat-menu-label { font-weight: 700; }
+.chat-menu-row.danger svg { width: 17px; height: 17px; }
+body[data-theme="dark"] .chat-menu-row.danger { color: #ff9a91; border-color: rgba(255, 154, 145, .3); background: rgba(239, 106, 94, .12); }

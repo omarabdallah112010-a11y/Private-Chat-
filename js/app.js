@@ -3498,7 +3498,11 @@
       $("#status-compose-text-preview").hidden = false;
       $("#status-clear-image").hidden = true;
     });
-    $("#block-peer").addEventListener("click", () => blockCurrentPeer().catch((error) => status(error.message, true)));
+    $("#block-peer").addEventListener("click", () => {
+      // Close the options sheet first so the confirmation and the toast are visible.
+      closeDialog("#chat-menu-dialog");
+      blockCurrentPeer().catch((error) => status(error.message, true));
+    });
     $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
     $("#open-admin").addEventListener("click", () => openAdminPanel().catch((error) => status(error.message, true)));
     $("#close-admin").addEventListener("click", () => {

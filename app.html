@@ -165,7 +165,6 @@
             <span id="chat-avatar" class="chat-avatar" aria-hidden="true"></span><div class="chat-title-block"><h2 id="chat-title">المحادثة</h2><small id="chat-subtitle"></small></div>
             <div class="chat-tools">
               <button id="start-call" class="quiet-button" hidden aria-label="مكالمة صوتية"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span class="tool-label">مكالمة</span></button>
-              <button id="block-peer" class="quiet-button" hidden aria-label="حظر الحساب"><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="tool-label">حظر الحساب</span></button>
               <button id="chat-more" class="quiet-button chat-more-button" type="button" aria-label="خيارات المحادثة" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-more-menu"><svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg></button>
               <div id="chat-more-menu" class="chat-more-menu" role="menu" aria-label="خيارات المحادثة" hidden>
                 <button id="menu-chat-search" class="chat-more-item" type="button" role="menuitem"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><span>بحث في المحادثة</span></button>
@@ -305,6 +304,8 @@
         <button id="toggle-pin" class="chat-menu-row" type="button"><span class="chat-menu-label">تثبيت المحادثة</span><span class="chat-menu-state" id="pin-state">غير مثبتة</span></button>
         <button id="toggle-mute" class="chat-menu-row" type="button"><span class="chat-menu-label">كتم الإشعارات</span><span class="chat-menu-state" id="mute-state">غير مكتومة</span></button>
         <p class="field-hint">التثبيت بيفضل المحادثة في أعلى القائمة، والكتم بيوقف إشعارات هذه المحادثة بس.</p>
+        <div class="chat-menu-separator" role="separator" aria-hidden="true"></div>
+        <button id="block-peer" class="chat-menu-row danger" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="chat-menu-label">حظر الحساب</span></button>
       </div>
     </dialog>
 
