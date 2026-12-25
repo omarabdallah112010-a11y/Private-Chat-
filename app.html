@@ -39,6 +39,8 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L21 21"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 10l6 6 6-6"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4v2h-5v6l-1 1-1-1v-6H6v-2l4-4z"/></symbol>
+    <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 9.3-5"/><path d="M18 9.5V14l2 3H8"/><path d="M4 4l16 16"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.1"/></symbol>
     <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c0-3.7 3.1-5.6 7-5.6s7 1.9 7 5.6"/></symbol>
   </svg>
@@ -160,7 +162,7 @@
           <header class="chat-header">
             <button id="chat-back" class="quiet-button chat-back" type="button" aria-label="العودة إلى المحادثات"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg></button>
             <span id="chat-avatar" class="chat-avatar" aria-hidden="true"></span><div class="chat-title-block"><h2 id="chat-title">المحادثة</h2><small id="chat-subtitle"></small></div>
-            <div class="chat-tools"><button id="start-call" class="quiet-button" hidden aria-label="مكالمة صوتية"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span class="tool-label">مكالمة</span></button><button id="block-peer" class="quiet-button" hidden aria-label="حظر الحساب"><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="tool-label">حظر الحساب</span></button><button id="search-messages" class="quiet-button" aria-label="بحث في المحادثة"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="tool-label">بحث</span></button><button id="refresh-messages" class="quiet-button" aria-label="تحديث الرسائل"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span class="tool-label">تحديث</span></button></div>
+            <div class="chat-tools"><button id="start-call" class="quiet-button" hidden aria-label="مكالمة صوتية"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span class="tool-label">مكالمة</span></button><button id="block-peer" class="quiet-button" hidden aria-label="حظر الحساب"><svg class="icon" aria-hidden="true"><use href="#i-ban"></use></svg><span class="tool-label">حظر الحساب</span></button><button id="search-messages" class="quiet-button" aria-label="بحث في المحادثة"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="tool-label">بحث</span></button><button id="chat-menu" class="quiet-button" aria-label="خيارات المحادثة"><svg class="icon" aria-hidden="true"><use href="#i-gear"></use></svg><span class="tool-label">خيارات</span></button><button id="refresh-messages" class="quiet-button" aria-label="تحديث الرسائل"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span class="tool-label">تحديث</span></button></div>
           </header>
           <div id="chat-search" class="chat-search" hidden>
             <svg class="icon chat-search-icon" aria-hidden="true"><use href="#i-search"></use></svg>
@@ -286,6 +288,15 @@
         <button id="status-delete" class="status-delete-button" type="button">حذف الحالة</button>
       </footer>
     </section>
+
+    <dialog id="chat-menu-dialog" class="app-dialog chat-menu-dialog" aria-labelledby="chat-menu-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="chat-menu-title">خيارات المحادثة</h2><button id="close-chat-menu" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
+        <button id="toggle-pin" class="chat-menu-row" type="button"><span class="chat-menu-label">تثبيت المحادثة</span><span class="chat-menu-state" id="pin-state">غير مثبتة</span></button>
+        <button id="toggle-mute" class="chat-menu-row" type="button"><span class="chat-menu-label">كتم الإشعارات</span><span class="chat-menu-state" id="mute-state">غير مكتومة</span></button>
+        <p class="field-hint">التثبيت بيفضل المحادثة في أعلى القائمة، والكتم بيوقف إشعارات هذه المحادثة بس.</p>
+      </div>
+    </dialog>
 
     <dialog id="status-compose-dialog" class="app-dialog status-compose-dialog" aria-labelledby="status-compose-title">
       <div class="dialog-card">

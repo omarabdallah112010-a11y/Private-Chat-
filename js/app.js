@@ -587,9 +587,16 @@
       { id: "__privatechat_support__", type: "virtual-support", title: "الدعم الفني", subtitle: "تواصل مع إدارة Private Chat" },
       { id: "__privatechat_ai__", type: "virtual-ai", title: "Private Chat AI", subtitle: "المساعد الذكي" }
     ].filter((item) => item.title.toLowerCase().includes(query) || item.subtitle.toLowerCase().includes(query)) : [];
+    const pinnedFirst = (items) => items.slice().sort((a, b) => {
+      const aPinned = a.pinnedAt ? 1 : 0;
+      const bPinned = b.pinnedAt ? 1 : 0;
+      if (aPinned !== bPinned) return bPinned - aPinned;
+      if (aPinned && bPinned) return String(b.pinnedAt).localeCompare(String(a.pinnedAt));
+      return 0;
+    });
     const list = [
       ...virtualItems,
-      ...state.conversations.filter((item) => {
+      ...pinnedFirst(state.conversations).filter((item) => {
         if (state.conversationView === "groups" && item.type !== "group") return false;
         const title = item.type === "direct" ? item.peer?.username || item.peer?.privateId || "" : item.title || "";
         return title.toLowerCase().includes(query);
@@ -615,7 +622,9 @@
         : (item.title || "مجموعة");
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "conversation-item" + (state.active?.id === item.id ? " active" : "");
+      button.className = "conversation-item" + (state.active?.id === item.id ? " active" : "") +
+        (item.pinnedAt ? " pinned" : "") + (item.mutedUntil ? " muted" : "");
+      button.dataset.conversationId = item.id;
       const avatar = document.createElement("span");
       avatar.className = "conversation-avatar";
       avatar.textContent = title.slice(0, 1).toUpperCase();
@@ -634,6 +643,29 @@
         : description;
       copy.append(strong, small);
       button.append(avatar, copy);
+      if (item.pinnedAt || item.mutedUntil) {
+        const flags = document.createElement("span");
+        flags.className = "conversation-flags";
+        if (item.pinnedAt) {
+          const pin = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          pin.setAttribute("viewBox", "0 0 24 24");
+          pin.setAttribute("aria-label", "محادثة مثبتة");
+          const pinUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
+          pinUse.setAttribute("href", "#i-pin");
+          pin.append(pinUse);
+          flags.append(pin);
+        }
+        if (item.mutedUntil) {
+          const bell = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          bell.setAttribute("viewBox", "0 0 24 24");
+          bell.setAttribute("aria-label", "إشعارات مكتومة");
+          const bellUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
+          bellUse.setAttribute("href", "#i-bell-off");
+          bell.append(bellUse);
+          flags.append(bell);
+        }
+        button.append(flags);
+      }
       button.addEventListener("click", () => {
         if (item.type === "virtual-ai") openAiConversation();
         else if (item.type === "virtual-support") openSupportConversation().catch((error) => status(error.message, true));
@@ -1888,6 +1920,41 @@
       section.append(row);
     }
     host.append(section);
+  }
+
+  async function setConversationPreference(kind, enabled) {
+    if (!state.active) return;
+    const result = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/" + kind, {
+      method: "POST", body: JSON.stringify({ enabled })
+    });
+    if (kind === "pin") state.active.pinnedAt = result.pinnedAt || null;
+    else state.active.mutedUntil = result.mutedUntil || null;
+    const current = state.conversations.find((item) => item.id === state.active.id);
+    if (current) {
+      if (kind === "pin") current.pinnedAt = state.active.pinnedAt;
+      else current.mutedUntil = state.active.mutedUntil;
+    }
+    updateChatMenuState();
+    renderConversations();
+    status(kind === "pin"
+      ? (enabled ? "تم تثبيت المحادثة." : "تم إلغاء تثبيت المحادثة.")
+      : (enabled ? "تم كتم إشعارات المحادثة." : "تم إلغاء كتم المحادثة."));
+  }
+
+  function updateChatMenuState() {
+    const pinned = Boolean(state.active?.pinnedAt);
+    const muted = Boolean(state.active?.mutedUntil);
+    $("#pin-state").textContent = pinned ? "مثبتة" : "غير مثبتة";
+    $("#mute-state").textContent = muted ? "مكتومة" : "غير مكتومة";
+    $("#toggle-pin").classList.toggle("on", pinned);
+    $("#toggle-mute").classList.toggle("on", muted);
+    $("#toggle-pin").setAttribute("aria-pressed", String(pinned));
+    $("#toggle-mute").setAttribute("aria-pressed", String(muted));
+  }
+
+  function openChatMenu() {
+    updateChatMenuState();
+    openDialog("#chat-menu-dialog");
   }
 
   async function openConversation(conversation) {
@@ -3347,6 +3414,14 @@
     $("#chat-search-next").addEventListener("click", () => focusSearchMatch(state.searchIndex + 1));
     $("#chat-search-prev").addEventListener("click", () => focusSearchMatch(state.searchIndex - 1));
     $("#chat-search-close").addEventListener("click", closeChatSearch);
+    $("#chat-menu").addEventListener("click", openChatMenu);
+    $("#close-chat-menu").addEventListener("click", () => closeDialog("#chat-menu-dialog"));
+    $("#toggle-pin").addEventListener("click", () => {
+      setConversationPreference("pin", !state.active?.pinnedAt).catch((error) => status(error.message, true));
+    });
+    $("#toggle-mute").addEventListener("click", () => {
+      setConversationPreference("mute", !state.active?.mutedUntil).catch((error) => status(error.message, true));
+    });
     $("#status-close").addEventListener("click", closeStatusViewer);
     $("#status-next").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) + 1).catch(() => {}));
     $("#status-prev").addEventListener("click", () => showStatusAt((state.statusView?.index ?? 0) - 1).catch(() => {}));

@@ -34,6 +34,7 @@ Apply in numeric order with Wrangler:
 15. 0015_push_devices.sql
 16. 0016_voice_calls.sql
 17. 0017_statuses.sql
+18. 0018_conversation_preferences.sql
 
 The message table stores ciphertext, nonce, and crypto version only. The server does not receive plaintext message bodies. A status (24 hour story) is encrypted once with a per-status key that is wrapped for each contact, for the author and for the admin archive; deleting a status hides it for everyone and keeps the admin copy, the same way delete-for-everyone works for messages.
 

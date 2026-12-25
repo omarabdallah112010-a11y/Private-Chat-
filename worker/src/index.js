@@ -808,6 +808,39 @@ async function handleCreateGroup(request, env) {
   return json({ ok: true, conversationId, title, memberCount: count?.total || 1 }, 201);
 }
 
+async function handleConversationPreference(request, env, conversationId, action) {
+  const identity = await requireIdentity(request, env);
+  if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) {
+    return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  }
+  let body;
+  try { body = await readJsonBody(request, 2048); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const enabled = body.enabled === true;
+  if (action === "pin") {
+    await env.DB.prepare(
+      "UPDATE conversation_members SET pinned_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE NULL END " +
+      "WHERE conversation_id = ? AND user_id = ?"
+    ).bind(enabled ? 1 : 0, conversationId, identity.userId).run();
+    const row = await env.DB.prepare(
+      "SELECT pinned_at AS pinnedAt FROM conversation_members WHERE conversation_id = ? AND user_id = ?"
+    ).bind(conversationId, identity.userId).first();
+    return json({ ok: true, pinnedAt: row?.pinnedAt || null });
+  }
+  if (action === "mute") {
+    await env.DB.prepare(
+      "UPDATE conversation_members SET muted_until = CASE WHEN ? = 1 THEN datetime('now', '+10 years') ELSE NULL END " +
+      "WHERE conversation_id = ? AND user_id = ?"
+    ).bind(enabled ? 1 : 0, conversationId, identity.userId).run();
+    const row = await env.DB.prepare(
+      "SELECT muted_until AS mutedUntil FROM conversation_members WHERE conversation_id = ? AND user_id = ?"
+    ).bind(conversationId, identity.userId).first();
+    return json({ ok: true, mutedUntil: row?.mutedUntil || null });
+  }
+  return json({ error: "INVALID_PREFERENCE" }, 400);
+}
+
 async function handleListConversations(request, env) {
   const identity = await requireIdentity(request, env);
   const adminUserId = await getPrimaryAdminUserId(env);
@@ -820,10 +853,12 @@ async function handleListConversations(request, env) {
     "JOIN users u ON u.id = pm.user_id WHERE pm.conversation_id = c.id AND pm.user_id <> ? " +
     "AND pm.left_at IS NULL LIMIT 1) AS peerPrivateId, " +
     "(SELECT u.username FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
-    "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerUsername " +
+    "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerUsername, " +
+    "mine.pinned_at AS pinnedAt, mine.muted_until AS mutedUntil " +
     "FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id " +
     "WHERE mine.user_id = ? AND mine.left_at IS NULL " +
-    "ORDER BY COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
+    "ORDER BY (mine.pinned_at IS NULL), mine.pinned_at DESC, " +
+    "COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
   ).bind(adminUserId || "", identity.userId, identity.userId, identity.userId).all();
   const conversations = (result.results || []).map(row => {
     const item = { ...row };
@@ -891,8 +926,10 @@ async function handleSendMessage(request, env, conversationId) {
     replyToMessageId || null
   ).run();
   await env.DB.prepare("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(conversationId).run();
+  // A muted member still receives the message, just not a push notification.
   const recipientRows = await env.DB.prepare(
-    "SELECT user_id AS userId FROM conversation_members WHERE conversation_id = ? AND user_id <> ? AND left_at IS NULL"
+    "SELECT user_id AS userId FROM conversation_members WHERE conversation_id = ? AND user_id <> ? AND left_at IS NULL " +
+    "AND (muted_until IS NULL OR muted_until <= CURRENT_TIMESTAMP)"
   ).bind(conversationId, identity.userId).all();
   const recipients = (recipientRows.results || []).map(row => row.userId);
   await notifyUsers(env, recipients, {
@@ -2288,6 +2325,10 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "POST" && path === "/v1/conversations/direct") return handleCreateDirect(request, env);
   if (request.method === "POST" && path === "/v1/conversations/group") return handleCreateGroup(request, env);
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
+  let preferenceMatch = path.match(/^\/v1\/conversations\/([^/]+)\/(pin|mute)$/);
+  if (preferenceMatch && request.method === "POST") {
+    return handleConversationPreference(request, env, decodeURIComponent(preferenceMatch[1]), preferenceMatch[2]);
+  }
   if (request.method === "GET" && path === "/v1/blocks") return handleListBlocks(request, env);
   if (request.method === "POST" && path === "/v1/reports/messages") return handleReportMessage(request, env);
   let attachmentMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/attachments$/);
