@@ -8,6 +8,7 @@
   "plugins": {
     "CapacitorUpdater": {
       "appId": "com.privatechat.app",
+      "version": "1.0.0",
       "defaultChannel": "production",
       "updateUrl": "https://omarabdallah112010-a11y.github.io/Private-Chat-/updates/updates.json",
       "autoUpdate": "off",

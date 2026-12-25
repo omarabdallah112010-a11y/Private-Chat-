@@ -2,9 +2,45 @@
   "use strict";
 
   const $ = (selector) => document.querySelector(selector);
+
+  // The session has to survive the app being closed, so both tokens live in
+  // localStorage. The access token is short lived; the refresh token is what
+  // keeps the person signed in without typing a password again.
+  const ACCESS_TOKEN_KEY = "pc_access_token";
+  const REFRESH_TOKEN_KEY = "pc_refresh_token";
+  const ACCESS_EXPIRY_KEY = "pc_access_expires";
+  const REFRESH_MARGIN_MS = 2 * 60 * 1000;
+
+  function readStored(key) {
+    try { return localStorage.getItem(key) || ""; } catch { return ""; }
+  }
+
+  function writeStored(key, value) {
+    try {
+      if (value) localStorage.setItem(key, String(value));
+      else localStorage.removeItem(key);
+    } catch { /* storage can be full or blocked; the session then lasts this run */ }
+  }
+
+  // A session opened by an older build kept its token in sessionStorage. Move it
+  // once so nobody is logged out by the update itself.
+  function adoptLegacyToken() {
+    try {
+      const legacy = sessionStorage.getItem(ACCESS_TOKEN_KEY);
+      if (!legacy) return;
+      if (!localStorage.getItem(ACCESS_TOKEN_KEY)) localStorage.setItem(ACCESS_TOKEN_KEY, legacy);
+      sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+    } catch { /* nothing to migrate */ }
+  }
+
+  adoptLegacyToken();
+
   const state = {
     api: "https://private-chat-api.omar-abdallah112010.workers.dev",
-    token: sessionStorage.getItem("pc_access_token") || "",
+    token: readStored(ACCESS_TOKEN_KEY),
+    refreshToken: readStored(REFRESH_TOKEN_KEY),
+    tokenExpiresAt: Number(readStored(ACCESS_EXPIRY_KEY)) || 0,
+    refreshPromise: null,
     user: null,
     sessionLocked: false,
     identityPrivateKey: null,
@@ -130,7 +166,83 @@
     }
   }
 
+  function storeSessionTokens(data) {
+    if (data && data.accessToken) {
+      state.token = data.accessToken;
+      writeStored(ACCESS_TOKEN_KEY, data.accessToken);
+      const seconds = Number(data.expiresIn) > 0 ? Number(data.expiresIn) : 43200;
+      state.tokenExpiresAt = Date.now() + seconds * 1000;
+      writeStored(ACCESS_EXPIRY_KEY, state.tokenExpiresAt);
+    }
+    if (data && data.refreshToken) {
+      state.refreshToken = data.refreshToken;
+      writeStored(REFRESH_TOKEN_KEY, data.refreshToken);
+    }
+  }
+
+  function clearSessionTokens() {
+    state.token = "";
+    state.refreshToken = "";
+    state.tokenExpiresAt = 0;
+    writeStored(ACCESS_TOKEN_KEY, "");
+    writeStored(REFRESH_TOKEN_KEY, "");
+    writeStored(ACCESS_EXPIRY_KEY, "");
+  }
+
+  // One refresh at a time: several calls can notice the expiry together, and
+  // they must not each rotate the refresh token out from under the others.
+  function refreshSession() {
+    if (!state.refreshToken) {
+      return Promise.reject(new Error("انتهت الجلسة. سجّل الدخول من جديد."));
+    }
+    if (state.refreshPromise) return state.refreshPromise;
+    const attempt = (refreshToken) => fetch(apiUrl("/v1/auth/refresh"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken })
+    });
+    const pending = (async () => {
+      let presented = state.refreshToken;
+      let response;
+      try {
+        response = await attempt(presented);
+      } catch {
+        throw new Error("تعذر الاتصال بالخادم. تأكد من الإنترنت وحاول مرة أخرى.");
+      }
+      if (response.status === 401) {
+        // Another tab or an earlier reload may have rotated the token already.
+        // If the stored one changed, that is the live one, not a dead session.
+        const stored = readStored(REFRESH_TOKEN_KEY);
+        if (stored && stored !== presented) {
+          presented = stored;
+          state.refreshToken = stored;
+          try { response = await attempt(presented); }
+          catch { throw new Error("تعذر الاتصال بالخادم. تأكد من الإنترنت وحاول مرة أخرى."); }
+        }
+      }
+      if (!response.ok) {
+        clearSessionTokens();
+        throw new Error("انتهت الجلسة. سجّل الدخول من جديد.");
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!data.accessToken) {
+        clearSessionTokens();
+        throw new Error("انتهت الجلسة. سجّل الدخول من جديد.");
+      }
+      storeSessionTokens(data);
+      return data.accessToken;
+    })();
+    state.refreshPromise = pending.finally(() => { state.refreshPromise = null; });
+    return state.refreshPromise;
+  }
+
   async function api(path, options = {}) {
+    // Refresh shortly before the access token runs out instead of waiting for a
+    // rejection the person would see as a broken app.
+    if (!options.skipRefresh && state.refreshToken && state.tokenExpiresAt &&
+        Date.now() > state.tokenExpiresAt - REFRESH_MARGIN_MS) {
+      try { await refreshSession(); } catch { /* the retry below handles it */ }
+    }
     const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
     if (state.token) headers.Authorization = "Bearer " + state.token;
     let response;
@@ -143,6 +255,12 @@
       throw new Error("تعذر الاتصال بالخادم. تأكد من الإنترنت وحاول مرة أخرى.");
     }
     const data = await response.json().catch(() => ({}));
+    if (response.status === 401 && !options.retriedAfterRefresh && state.refreshToken) {
+      try {
+        await refreshSession();
+        return api(path, { ...options, retriedAfterRefresh: true });
+      } catch { /* the error below is the real answer */ }
+    }
     if (!response.ok) {
       const messages = {
         AUTH_NOT_CONFIGURED: "الخادم لم يُجهّز سرّ تسجيل الدخول بعد.",
@@ -4280,9 +4398,8 @@
   }
 
   async function finishAuthentication(data, password) {
-    state.token = data.accessToken;
     state.user = data.user;
-    sessionStorage.setItem("pc_access_token", state.token);
+    storeSessionTokens(data);
     showSessionUnlockView();
     await unlockIdentity(password);
     enterMessenger();
@@ -4391,10 +4508,16 @@
   }
 
   async function logout() {
-    try { await api("/v1/auth/logout", { method: "POST", body: "{}" }); } catch {}
+    const refreshToken = state.refreshToken;
+    try {
+      await api("/v1/auth/logout", {
+        method: "POST",
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
+        skipRefresh: true
+      });
+    } catch { /* signing out locally must work even with no server */ }
     stopMessagePolling();
-    sessionStorage.removeItem("pc_access_token");
-    state.token = "";
+    clearSessionTokens();
     state.user = null;
     state.sessionLocked = false;
     state.identityPrivateKey = null;
@@ -4488,14 +4611,6 @@
       openDialog("#logout-confirm-dialog");
     });
     $("#cancel-logout").addEventListener("click", () => closeDialog("#logout-confirm-dialog"));
-    // Leaving for the landing page drops the session just like logging out, so it
-    // asks first instead of throwing the person back to the auth screen.
-    $("#home-button").addEventListener("click", (event) => {
-      event.preventDefault();
-      closeAppMenu();
-      openDialog("#home-confirm-dialog");
-    });
-    $("#cancel-home").addEventListener("click", () => closeDialog("#home-confirm-dialog"));
     $("#message-action-reply").addEventListener("click", startReply);
     $("#rotate-group-key")?.addEventListener("click", () => { rotateGroupKeyNow().catch((error) => status(error.message, true)); });
     $("#message-action-edit").addEventListener("click", startEdit);
@@ -4570,10 +4685,6 @@
     $("#confirm-logout").addEventListener("click", async () => {
       closeDialog("#logout-confirm-dialog");
       await logout();
-    });
-    $("#confirm-home").addEventListener("click", () => {
-      closeDialog("#home-confirm-dialog");
-      window.location.href = "index.html";
     });
     $("#close-settings").addEventListener("click", closeSettings);
     $("#save-local-profile").addEventListener("click", saveLocalProfile);
@@ -4787,6 +4898,11 @@
       $("#messenger").hidden = false;
     });
 
+    // A refresh token alone is enough to come back into the account: get a fresh
+    // access token before deciding the person was signed out.
+    if (!state.token && state.refreshToken) {
+      try { await refreshSession(); } catch { /* fall back to the login screen */ }
+    }
     if (state.token) {
       try {
         const me = await api("/v1/auth/me");
@@ -4794,8 +4910,7 @@
         showSessionUnlockView();
       } catch (error) {
         if (error.message === "انتهت الجلسة. سجّل الدخول من جديد.") {
-          sessionStorage.removeItem("pc_access_token");
-          state.token = "";
+          clearSessionTokens();
           state.user = null;
         } else {
           status("تعذر استعادة الجلسة الآن. تحقق من اتصال الخادم ثم حاول مرة أخرى.", true);

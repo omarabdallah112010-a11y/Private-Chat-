@@ -1,19 +1,18 @@
 import { Capacitor } from "@capacitor/core";
 import { CapacitorUpdater } from "@capgo/capacitor-updater";
 
-const REPOSITORY = "omarabdallah112010-a11y/Private-Chat-";
-const RELEASE_API = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest";
 // The web bundle is served from the project's own GitHub Pages site, so an
 // update costs nothing and needs no third-party service. The native plugin
 // posts to updateUrl, and a static host cannot answer a POST, so the check is
 // done here over plain GET and the plugin is only asked to download.
 const BUNDLE_MANIFEST_URL = "https://omarabdallah112010-a11y.github.io/Private-Chat-/updates/updates.json";
-let promptShown = false;
 
 function parseVersion(value) {
-  const match = String(value || "").trim().replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)(?:[-+]([0-9A-Za-z.-]+))?$/);
+  // The installed app reports a two-part version ("1.0"), and a version that
+  // cannot be parsed used to make every comparison quietly give up.
+  const match = String(value || "").trim().replace(/^v/i, "").match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+]([0-9A-Za-z.-]+))?$/);
   if (!match) return null;
-  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), suffix: match[4] || "" };
+  return { major: Number(match[1]), minor: Number(match[2] || 0), patch: Number(match[3] || 0), suffix: match[4] || "" };
 }
 
 function isNewer(latest, current) {
@@ -27,78 +26,7 @@ function isNewer(latest, current) {
   return !a.suffix && Boolean(b.suffix);
 }
 
-function showUpdateDialog(version, downloadUrl) {
-  if (promptShown || document.getElementById("pc-update-dialog")) return;
-  promptShown = true;
 
-  const dialog = document.createElement("dialog");
-  dialog.id = "pc-update-dialog";
-  dialog.setAttribute("aria-labelledby", "pc-update-title");
-  dialog.style.cssText = "width:min(90vw,390px);border:0;border-radius:18px;padding:24px;color:#17383d;background:#fff;box-shadow:0 18px 60px #0005;text-align:right";
-  const title = document.createElement("h2");
-  title.id = "pc-update-title";
-  title.textContent = "يتوفر تحديث جديد لـ Private Chat";
-  const detail = document.createElement("p");
-  detail.textContent = "الإصدار الجديد: " + version;
-  const note = document.createElement("p");
-  note.textContent = "حمّل ملف التحديث وثبّته للحفاظ على أحدث نسخة.";
-  const actions = document.createElement("div");
-  actions.style.cssText = "display:flex;gap:10px;justify-content:flex-start;margin-top:20px";
-  const download = document.createElement("button");
-  download.type = "button";
-  download.textContent = "تحميل التحديث";
-  download.style.cssText = "border:0;border-radius:10px;padding:12px 16px;background:#078b98;color:#fff;font-weight:700";
-  download.addEventListener("click", () => {
-    // _system asks Capacitor's WebView to open the APK URL outside the app.
-    const opened = window.open(downloadUrl, "_system");
-    if (!opened) window.location.href = downloadUrl;
-    dialog.close();
-  });
-  const later = document.createElement("button");
-  later.type = "button";
-  later.textContent = "لاحقًا";
-  later.style.cssText = "border:1px solid #cbd5d7;border-radius:10px;padding:12px 16px;background:#fff;color:#17383d";
-  later.addEventListener("click", () => dialog.close());
-  actions.append(download, later);
-  dialog.append(title, detail, note, actions);
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
-  document.body.append(dialog);
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "");
-}
-
-async function checkForUpdate() {
-  if (!Capacitor.isNativePlatform() || promptShown) return;
-  const currentVersion = window.PRIVATE_CHAT_BUILD_VERSION;
-  if (!currentVersion) return;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
-  try {
-    const response = await fetch(RELEASE_API, {
-      headers: { Accept: "application/vnd.github+json" },
-      cache: "no-store",
-      signal: controller.signal
-    });
-    if (!response.ok) return;
-    const release = await response.json();
-    if (!release || release.draft || release.prerelease || !isNewer(release.tag_name, currentVersion)) return;
-    const apk = Array.isArray(release.assets)
-      ? release.assets.find((asset) => asset.name === "Private-Chat.apk" && asset.browser_download_url)
-      : null;
-    if (!apk) return;
-    showUpdateDialog(release.tag_name, apk.browser_download_url);
-  } catch (error) {
-    // Offline or GitHub unavailable: never interrupt app startup.
-    console.info("Private Chat update check skipped:", error?.name || "network error");
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-window.addEventListener("privatechat:ready", () => {
-  checkForUpdate().catch(() => {});
-}, { once: true });
 
 // A downloaded bundle becomes current on the next launch, and the plugin rolls
 // back unless the app confirms it started. Without this the update would be
@@ -124,7 +52,7 @@ async function checkSelfHostedBundle() {
     let running = current?.bundle?.version;
     if (!running || running === "builtin") {
       const builtin = await CapacitorUpdater.getBuiltinVersion().catch(() => null);
-      running = builtin?.version || running;
+      running = builtin?.version || "0.0.0";
     }
     const response = await fetch(BUNDLE_MANIFEST_URL, { cache: "no-store", signal: controller.signal });
     if (!response.ok) return;
@@ -136,10 +64,17 @@ async function checkSelfHostedBundle() {
       version: String(manifest.version),
       checksum: String(manifest.checksum)
     });
-    if (bundle?.id) await CapacitorUpdater.next({ id: bundle.id });
+    if (!bundle || !bundle.id) {
+      // A download that returns nothing is a failed update, not a quiet no-op.
+      console.warn("Private Chat update " + manifest.version + " downloaded without a bundle id; not scheduled.");
+      return;
+    }
+    await CapacitorUpdater.next({ id: bundle.id });
+    console.info("Private Chat update " + manifest.version + " is downloaded and applies on the next launch.");
   } catch (error) {
-    // Offline, or the manifest is not published yet: startup must never break.
-    console.info("Private Chat bundle check skipped:", error?.message || "network error");
+    // Offline, or the manifest is not published yet: startup must never break,
+    // but a failed update must be visible in the device log instead of silent.
+    console.warn("Private Chat bundle check failed:", error?.message || "network error");
   } finally {
     clearTimeout(timeout);
   }
