@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0878ee">
+
+    <title>A messaging app without a phone number: what Private Chat is and does</title>
+    <meta name="description" content="A plain explanation of Private Chat for Android: sign up with an email address instead of a phone number, share a private ID to talk, plus what its encryption does and does not do.">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html">
+    <link rel="alternate" hreflang="ar" href="https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat.html">
+    <link rel="alternate" hreflang="en" href="https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html">
+    <link rel="alternate" hreflang="x-default" href="https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat.html">
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Private Chat">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:locale:alternate" content="ar_EG">
+    <meta property="og:title" content="A messaging app without a phone number: what Private Chat is and does">
+    <meta property="og:description" content="Sign up with an email address instead of a phone number, share a private ID to talk, and read what the encryption does and does not do.">
+    <meta property="og:url" content="https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html">
+    <meta property="og:image" content="https://omarabdallah112010-a11y.github.io/Private-Chat-/assets/og-cover-20261225.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:alt" content="Private Chat cover: an Android messaging app without a phone number">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="A messaging app without a phone number: what Private Chat is">
+    <meta name="twitter:description" content="Email sign-up instead of a phone number, a private ID for talking, and an honest note on what the encryption covers.">
+    <meta name="twitter:image" content="https://omarabdallah112010-a11y.github.io/Private-Chat-/assets/og-cover-20261225.png">
+    <meta name="twitter:image:alt" content="Private Chat cover">
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebPage",
+          "@id": "https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html#webpage",
+          "url": "https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html",
+          "name": "A messaging app without a phone number: what Private Chat is and does",
+          "description": "Private Chat for Android: email sign-up instead of a phone number, a private ID for talking, direct chats, groups, statuses, calls, and what the encryption does and does not cover.",
+          "inLanguage": "en",
+          "dateModified": "2026-12-26",
+          "isPartOf": {
+            "@id": "https://omarabdallah112010-a11y.github.io/Private-Chat-/#website"
+          },
+          "about": {
+            "@id": "https://omarabdallah112010-a11y.github.io/Private-Chat-/#app"
+          },
+          "primaryImageOfPage": {
+            "@type": "ImageObject",
+            "url": "https://omarabdallah112010-a11y.github.io/Private-Chat-/assets/og-cover-20261225.png"
+          },
+          "breadcrumb": {
+            "@id": "https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html#breadcrumb"
+          }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "@id": "https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html#breadcrumb",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://omarabdallah112010-a11y.github.io/Private-Chat-/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "A messaging app without a phone number",
+              "item": "https://omarabdallah112010-a11y.github.io/Private-Chat-/pages/what-is-private-chat-en.html"
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+
+    <link rel="icon" type="image/png" sizes="16x16" href="../assets/app-icon-20261225-16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="../assets/app-icon-20261225-32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="../assets/app-icon-20261225-48.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="../assets/app-icon-20261225-192.png">
+    <link rel="icon" type="image/png" sizes="512x512" href="../assets/app-icon-20261225-512.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="../assets/app-icon-20261225-180.png">
+
+    <link rel="stylesheet" href="../css/styles.css">
+    <link rel="stylesheet" href="../css/about.css">
+    <link rel="stylesheet" href="../css/animations.css">
+
+    <style>
+      /* The shared page styles are written for the Arabic site; keep English
+         paragraphs and blocks reading from the left. */
+      .about-block, .about-block p, .about-block h2, .about-message p, .about-content p { text-align: start; }
+      .about-block p { line-height: 1.65; }
+    </style>
+
+    <script src="../js/script.js" defer></script>
+    <script src="../js/theme.js" defer></script>
+    <script src="../js/navigation.js" defer></script>
+    <script src="../js/animations.js" defer></script>
+</head>
+
+<body>
+
+<header class="header">
+    <nav class="container nav">
+
+        <a class="brand" href="../">
+            <img class="logo" src="../assets/app-icon-20261225-192.png" alt="Private Chat">
+            <span>Private <b>Chat</b></span>
+        </a>
+
+        <button class="menu-toggle"
+                id="menu-toggle"
+                aria-label="Open the menu"
+                aria-expanded="false">
+            ☰
+        </button>
+
+        <div class="nav-links" id="nav-menu">
+            <a href="../">Home</a>
+            <a href="features.html">Features</a>
+            <a href="privacy-policy.html">Privacy</a>
+            <a href="about.html">About</a>
+            <a href="faq.html">FAQ</a>
+            <a href="download.html">Download</a>
+        </div>
+
+        <button class="theme-toggle"
+                id="theme-toggle"
+                aria-label="Switch theme"
+                aria-pressed="false">
+            🌙
+        </button>
+
+    </nav>
+</header>
+
+<main>
+
+    <section class="about-hero">
+        <div class="container">
+
+            <span class="tag">What it is</span>
+
+            <h1>
+                A messaging app
+                <span>without a phone number.</span>
+            </h1>
+
+            <p>
+                Private Chat is an Android messaging app. You sign up with an email
+                address instead of a phone number, and you talk to people through a
+                private ID you choose to share. This page explains what the app does,
+                and what it does not do yet.
+            </p>
+
+            <p>
+                <a href="what-is-private-chat.html" hreflang="ar" lang="ar" dir="rtl">اقرأ الصفحة بالعربي</a>
+            </p>
+
+        </div>
+    </section>
+
+    <section class="about-content container">
+
+        <div class="section-title">
+            <span class="tag">Getting started</span>
+            <h2>Three steps to start</h2>
+            <p>No phone number, and no SMS code to wait for.</p>
+        </div>
+
+        <div class="about-grid">
+
+            <article class="about-block">
+                <span class="about-icon">📥</span>
+                <h2>1. Download the APK</h2>
+                <p>
+                    The app is published as an APK on this site's download page, and
+                    you install it on Android without going through Google Play.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">✉️</span>
+                <h2>2. Create an account with email</h2>
+                <p>
+                    You pick a username, an email address and a password, then confirm
+                    the account with a six-digit code sent to that email. The code is
+                    valid for ten minutes.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🆔</span>
+                <h2>3. Share your private ID</h2>
+                <p>
+                    Every account has a private ID instead of a phone number. Someone
+                    who has that ID can open a conversation with you.
+                </p>
+            </article>
+
+        </div>
+
+    </section>
+
+    <section class="about-content container">
+
+        <div class="section-title">
+            <span class="tag">Features</span>
+            <h2>What the app does today</h2>
+            <p>These are in the app's code and in the build published on the download page.</p>
+        </div>
+
+        <div class="about-grid">
+
+            <article class="about-block">
+                <span class="about-icon">💬</span>
+                <h2>Direct chats and groups</h2>
+                <p>
+                    One-to-one conversations, or a group you fill by adding members by
+                    their IDs. Sent message text can be edited afterwards.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">📸</span>
+                <h2>Statuses</h2>
+                <p>
+                    Post a text or image status that people who have your ID can see,
+                    with control over who is in the audience. A status disappears after
+                    24 hours.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">📞</span>
+                <h2>Voice and video calls</h2>
+                <p>
+                    Calls happen inside the app. Connecting between different networks
+                    relies on TURN servers, so on a network that blocks them a call may
+                    not get through.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🔔</span>
+                <h2>Android notifications</h2>
+                <p>
+                    Notifications for new messages on the phone, and you can turn them
+                    off from the system settings at any time.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🚫</span>
+                <h2>Blocking and reporting</h2>
+                <p>
+                    Block an account that keeps messaging you, or report a specific
+                    message for review.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🤖</span>
+                <h2>An assistant inside the app</h2>
+                <p>
+                    An assistant answers questions in the app, with daily and
+                    per-minute limits so the service stays available for everyone.
+                </p>
+            </article>
+
+        </div>
+
+    </section>
+
+    <section class="about-content container">
+
+        <div class="section-title">
+            <span class="tag">Encryption</span>
+            <h2>What the encryption actually does</h2>
+            <p>This part is written plainly because it is the most important thing to understand before you use the app.</p>
+        </div>
+
+        <div class="about-grid">
+
+            <article class="about-block">
+                <span class="about-icon">🔐</span>
+                <h2>Messages are encrypted on your device</h2>
+                <p>
+                    Message text is encrypted on the device with the conversation key
+                    (AES-GCM) before it is sent. The server stores the encrypted text,
+                    not the original.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🗝️</span>
+                <h2>One key per conversation</h2>
+                <p>
+                    Each conversation has its own key, and that key is wrapped for each
+                    member with that member's own key, so only that member can unwrap it.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🗄️</span>
+                <h2>A copy for the admin archive</h2>
+                <p>
+                    Each message also gets a copy encrypted to the administration
+                    account's key, so the administration can review messages when it
+                    needs to. That means this is not end-to-end encryption in the strict
+                    sense.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🧪</span>
+                <h2>No independent security review</h2>
+                <p>
+                    The encryption has not had an independent security audit, and how it
+                    works may change in later versions. Read the
+                    <a href="privacy-policy.html">privacy policy</a> before you use the app.
+                </p>
+            </article>
+
+        </div>
+
+    </section>
+
+    <section class="about-content container">
+
+        <div class="section-title">
+            <span class="tag">Honestly</span>
+            <h2>Things the app does not do</h2>
+            <p>So you can choose with the whole picture in front of you.</p>
+        </div>
+
+        <div class="about-grid">
+
+            <article class="about-block">
+                <span class="about-icon">📱</span>
+                <h2>No iOS version</h2>
+                <p>The app is Android only right now.</p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">🏪</span>
+                <h2>Not on Google Play</h2>
+                <p>
+                    Installation is by APK from this site, which means Android will ask
+                    you to allow installing from a source other than the store.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <span class="about-icon">📵</span>
+                <h2>No phone-number sign-up</h2>
+                <p>
+                    The account is entirely email-based. There is no sign-up with Google,
+                    Apple or a mobile number.
+                </p>
+            </article>
+
+        </div>
+
+    </section>
+
+    <section class="about-message">
+        <div class="container">
+
+            <span class="tag">Requirements and download</span>
+
+            <h2>What you need to run it</h2>
+
+            <p>
+                An Android phone on version 7.0 or newer, about 7 megabytes of space
+                for the install file, and an internet connection. Releases are published
+                on the download page and on the releases page of the project's GitHub
+                repository.
+            </p>
+            <p>
+                After installing, the app updates itself from this site, so you do not
+                need to download a new file every time.
+            </p>
+
+            <a href="download.html" class="about-button">
+                Go to the download page
+            </a>
+
+        </div>
+    </section>
+
+    <section class="about-content container">
+
+        <div class="section-title">
+            <span class="tag">Quick answers</span>
+            <h2>Common questions</h2>
+        </div>
+
+        <div class="about-grid">
+
+            <article class="about-block">
+                <h2>Is the app free?</h2>
+                <p>Yes. Downloading and using it costs nothing.</p>
+            </article>
+
+            <article class="about-block">
+                <h2>Do I need a phone number?</h2>
+                <p>No. You sign up with email and talk through a private ID.</p>
+            </article>
+
+            <article class="about-block">
+                <h2>Are messages completely private?</h2>
+                <p>
+                    Messages are encrypted on your device, but an encrypted copy exists
+                    for the admin archive and there has been no independent audit. The
+                    details are in the <a href="privacy-policy.html">privacy policy</a>.
+                </p>
+            </article>
+
+            <article class="about-block">
+                <h2>How do I install the file?</h2>
+                <p>
+                    The <a href="install-guide.html">install guide</a> walks through it,
+                    and the <a href="faq.html">FAQ</a> covers the usual problems.
+                </p>
+            </article>
+
+        </div>
+
+    </section>
+
+</main>
+
+<footer class="footer">
+    <div class="container">
+        <strong>Private Chat</strong>
+
+        <p>
+            © <span id="year"></span>
+            All rights reserved.
+        </p>
+    </div>
+</footer>
+
+</body>
+</html>
