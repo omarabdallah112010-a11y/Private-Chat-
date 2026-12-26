@@ -300,6 +300,7 @@
         INVALID_DELETE_SCOPE: "نوع الحذف غير صحيح.",
         CANNOT_MESSAGE_SELF: "لا يمكنك بدء محادثة مع حسابك.",
         CANNOT_BLOCK_SELF: "لا يمكنك حظر حسابك.",
+        PROTECTED_USER: "الحساب محمي: الحظر والإيقاف بيتنفذوا من صاحب الإدارة بس.",
         ADMIN_CANNOT_BE_BLOCKED: "لا يمكن حظر حساب الإدارة.",
         RATE_LIMITED: "طلبات كثيرة في وقت قصير. انتظر قليلًا ثم حاول مجددًا.",
         RATE_LIMIT_STORE_UNAVAILABLE: "خدمة حماية الخادم مشغولة مؤقتًا. حاول بعد قليل.",
@@ -3609,8 +3610,7 @@
     $("#messenger").classList.remove("mobile-chat-open");
     renderBlockList($("#blocked-by-me"), data.blockedByMe || [], true);
     renderBlockList($("#blocked-me"), data.blockedMe || [], false);
-    $("#messenger").hidden = true;
-    $("#blocks-panel").hidden = false;
+    showSinglePage("#blocks-panel");
   }
 
   function renderBlockList(host, users, canUnblock) {
@@ -3769,9 +3769,7 @@
   async function openAdminPanel() {
     if (!state.adminRole) return;
     $("#messenger").classList.remove("mobile-chat-open");
-    $("#messenger").hidden = true;
-    $("#blocks-panel").hidden = true;
-    $("#admin-panel").hidden = false;
+    showSinglePage("#admin-panel");
     state.adminWorkspace = { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false };
     try {
       await Promise.all([loadAdminReports(), loadAdminUsers(true)]);
@@ -3847,10 +3845,11 @@
     conversationsButton.textContent = "محادثات المستخدم";
     conversationsButton.addEventListener("click", () => filterAdminConversationsForUser(user));
     actions.append(conversationsButton);
-    const makeAction = (label, handler) => {
+    const makeAction = (label, handler, hint) => {
       const button = document.createElement("button");
       button.className = "quiet-button";
       button.textContent = label;
+      if (hint) button.title = hint;
       button.addEventListener("click", () => handler().catch((error) => status(error.message, true)));
       actions.append(button);
     };
@@ -3907,22 +3906,28 @@
         await refreshAdminAudit();
       });
     }
-    // Protecting an account keeps the primary admin from ever acting on it by
-    // accident, so it is a toggle the admin sets per account.
+    // Protection stops everyone else from blocking, banning or suspending an
+    // account. The primary admin keeps full control over it either way.
     if (state.adminRole === "admin") {
-      makeAction(user.protected ? "إلغاء الحماية" : "حماية الحساب", async () => {
+      const protectionLabel = user.protected ? "إلغاء الحماية" : "حماية الحساب";
+      const protectionHint = user.protected
+        ? "الحساب محمي: مش هيتحظر أو يتوقف من أي حد غيرك، وإنت لسه تقدر."
+        : "الحماية بتقفل الحظر والإيقاف على أي حد غيرك، وإنت لسه تقدر.";
+      makeAction(protectionLabel, async () => {
         const question = user.protected
-          ? "ألغي حماية حساب " + user.username + "؟"
-          : "أحمي حساب " + user.username + "؟ الحساب المحمي مايتلمسش من لوحة الإدارة.";
+          ? "ألغي حماية حساب " + user.username + "؟ أي إجراء إداري هيأثر عليه زي أي حساب تاني."
+          : "أحمي حساب " + user.username + "؟ مش هيتحظر ولا يتوقف من أي حد غيرك، وإنت لسه تقدر تحظره أو توقفه.";
         if (!window.confirm(question)) return;
         await api("/v1/admin/users/" + user.privateId + (user.protected ? "/unprotect" : "/protect"), {
           method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" })
         });
         user.protected = !user.protected;
-        status(user.protected ? "تم تفعيل حماية الحساب." : "تم إلغاء حماية الحساب.");
+        status(user.protected
+          ? "تم تفعيل الحماية — الحساب مش هيتحظر أو يتوقف من أي حد غيرك."
+          : "تم إلغاء الحماية — الحساب رجع زي أي حساب تاني.");
         await refreshAdminUsers();
         await refreshAdminAudit();
-      });
+      }, protectionHint);
     }
     row.append(info, actions);
     return row;
@@ -4309,17 +4314,13 @@
   function openSettings() {
     $("#app-menu").hidden = true;
     $("#app-menu-toggle").setAttribute("aria-expanded", "false");
-    $("#messenger").hidden = true;
-    $("#blocks-panel").hidden = true;
-    $("#admin-panel").hidden = true;
-    $("#settings-panel").hidden = false;
+    showSinglePage("#settings-panel");
     loadLocalProfile();
     renderProfileSettings();
   }
 
   function closeSettings() {
-    $("#settings-panel").hidden = true;
-    $("#messenger").hidden = false;
+    showSinglePage("#messenger");
     backToConversationList();
   }
 
@@ -4438,12 +4439,21 @@
     }
   }
 
+  // Only one page is on screen at a time. Opening settings, the block list or
+  // the admin panel used to leave the previous one visible underneath, so the
+  // screens stacked on top of each other.
+  function showSinglePage(pageId) {
+    for (const id of ["#messenger", "#settings-panel", "#blocks-panel", "#admin-panel"]) {
+      const node = $(id);
+      if (node) node.hidden = id !== pageId;
+    }
+  }
+
   function enterMessenger() {
     state.sessionLocked = false;
     $("#messenger").classList.remove("mobile-chat-open");
     $("#setup-panel").hidden = true;
-    $("#messenger").hidden = false;
-    $("#blocks-panel").hidden = true;
+    showSinglePage("#messenger");
     $("#logout-button").hidden = false;
     $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
     loadLocalProfile();
@@ -4591,9 +4601,7 @@
     state.active = null;
     state.conversationKey = null;
     $("#messenger").classList.remove("mobile-chat-open");
-    $("#messenger").hidden = true;
-    $("#blocks-panel").hidden = true;
-    $("#admin-panel").hidden = true;
+    showSinglePage("");
     adminArchiveContext = null;
     $("#admin-conversations").replaceChildren();
     $("#admin-conversation-messages").replaceChildren();
@@ -4648,9 +4656,7 @@
       });
       $("#menu-open-conversations").addEventListener("click", () => {
         closeAppMenu();
-        $("#admin-panel").hidden = true;
-        $("#blocks-panel").hidden = true;
-        $("#messenger").hidden = false;
+        showSinglePage("#messenger");
         backToConversationList();
       });
       $("#menu-new-direct").addEventListener("click", () => {
@@ -4963,8 +4969,7 @@
     $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
     $("#open-admin").addEventListener("click", () => openAdminPanel().catch((error) => status(error.message, true)));
     $("#close-admin").addEventListener("click", () => {
-      $("#admin-panel").hidden = true;
-      $("#messenger").hidden = false;
+      showSinglePage("#messenger");
     });
     $("#admin-ai-form").addEventListener("submit", (event) => sendAdminAiMessage(event).catch((error) => status(error.message, true)));
     $("#admin-users-more").addEventListener("click", () => loadMoreAdminUsers().catch(error => status(error.message, true)));
@@ -4975,8 +4980,7 @@
       if (event.key === "Enter") searchAdminUsers().catch((error) => status(error.message, true));
     });
     $("#close-blocks").addEventListener("click", () => {
-      $("#blocks-panel").hidden = true;
-      $("#messenger").hidden = false;
+      showSinglePage("#messenger");
     });
 
     // A refresh token alone is enough to come back into the account: get a fresh
