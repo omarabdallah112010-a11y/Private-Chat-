@@ -54,6 +54,10 @@ async function checkSelfHostedBundle() {
       const builtin = await CapacitorUpdater.getBuiltinVersion().catch(() => null);
       running = builtin?.version || "0.0.0";
     }
+    // The menu shows this, so a bundle that did or did not apply is visible on
+    // the device instead of only in a log.
+    window.__pcRunningVersion = running;
+    window.dispatchEvent(new CustomEvent("privatechat:version", { detail: { version: running } }));
     const response = await fetch(BUNDLE_MANIFEST_URL, { cache: "no-store", signal: controller.signal });
     if (!response.ok) return;
     const manifest = await response.json();

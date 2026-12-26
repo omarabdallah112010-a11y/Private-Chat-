@@ -322,7 +322,7 @@
 
   function openLocalDb() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("PrivateChatLocalVault", 4);
+      const request = indexedDB.open("PrivateChatLocalVault", 5);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities");
@@ -335,6 +335,10 @@
         // not make the older messages unreadable.
         if (!db.objectStoreNames.contains("conversationKeyHistory")) db.createObjectStore("conversationKeyHistory");
         if (!db.objectStoreNames.contains("conversationKeyMeta")) db.createObjectStore("conversationKeyMeta");
+        // A device-held key that unwraps the identity key on launch, so coming
+        // back to the app does not ask for the password again.
+        if (!db.objectStoreNames.contains("deviceKeys")) db.createObjectStore("deviceKeys");
+        if (!db.objectStoreNames.contains("autoUnlock")) db.createObjectStore("autoUnlock");
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -383,6 +387,17 @@
     });
   }
 
+  async function vaultDelete(store, key) {
+    const db = await openLocalDb();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(store, "readwrite");
+      transaction.objectStore(store).delete(key);
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onerror = () => { db.close(); reject(transaction.error); };
+      transaction.onabort = () => { db.close(); reject(transaction.error || new Error("تعذر حذف بيانات محلية.")); };
+    });
+  }
+
   const IDENTITY_KEY_KDF_ITERATIONS = 100000;
 
   async function derivePasswordWrappingKey(password, salt, iterations = IDENTITY_KEY_KDF_ITERATIONS) {
@@ -394,6 +409,52 @@
       false,
       ["encrypt", "decrypt"]
     );
+  }
+
+  // Wraps the identity key with a key that never leaves this device's vault, so
+  // the next launch can open the account without the password. Logging out
+  // deletes it; the password still unwraps the original copy.
+  async function rememberDeviceUnlock(privateJwk, publicJwk) {
+    if (!state.user) return;
+    try {
+      const deviceKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, deviceKey, encoder.encode(JSON.stringify(privateJwk)));
+      await vaultPut("deviceKeys", state.user.id, deviceKey);
+      await vaultPut("autoUnlock", state.user.id, {
+        iv: b64(iv), ciphertext: b64(new Uint8Array(sealed)), publicJwk, createdAt: new Date().toISOString()
+      });
+    } catch {
+      // No device copy is fine: the app simply asks for the password next time.
+    }
+  }
+
+  async function tryAutoUnlock() {
+    if (!state.user) return false;
+    try {
+      const deviceKey = await vaultGet("deviceKeys", state.user.id);
+      const record = await vaultGet("autoUnlock", state.user.id);
+      if (!deviceKey || !record) return false;
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: unb64(record.iv) },
+        deviceKey,
+        unb64(record.ciphertext)
+      );
+      const privateJwk = JSON.parse(decoder.decode(plain));
+      state.identityPrivateKey = await crypto.subtle.importKey(
+        "jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
+      );
+      state.identityPublicJwk = record.publicJwk;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function forgetDeviceUnlock(userId) {
+    if (!userId) return;
+    try { await vaultDelete("autoUnlock", userId); } catch { /* nothing stored */ }
+    try { await vaultDelete("deviceKeys", userId); } catch { /* nothing stored */ }
   }
 
   async function saveIdentity(privateJwk, publicJwk, password) {
@@ -410,6 +471,7 @@
       kdfIterations: IDENTITY_KEY_KDF_ITERATIONS,
       publicJwk, createdAt: new Date().toISOString()
     });
+    await rememberDeviceUnlock(privateJwk, publicJwk);
   }
 
   async function unlockIdentity(password) {
@@ -429,6 +491,8 @@
           "jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
         );
         state.identityPublicJwk = local.publicJwk;
+        // Next launch opens straight into the account on this device.
+        await rememberDeviceUnlock(privateJwk, local.publicJwk);
         // Repair a previously interrupted key publication without rotating the key.
         await api("/v1/me/key", {
           method: "POST",
@@ -4509,6 +4573,7 @@
 
   async function logout() {
     const refreshToken = state.refreshToken;
+    const userId = state.user?.id;
     try {
       await api("/v1/auth/logout", {
         method: "POST",
@@ -4518,6 +4583,7 @@
     } catch { /* signing out locally must work even with no server */ }
     stopMessagePolling();
     clearSessionTokens();
+    await forgetDeviceUnlock(userId);
     state.user = null;
     state.sessionLocked = false;
     state.identityPrivateKey = null;
@@ -4546,7 +4612,21 @@
     status("تم تسجيل الخروج.");
   }
 
+  function paintRunningVersion(event) {
+    const label = $("#app-version");
+    const version = window.__pcRunningVersion || event?.detail?.version;
+    if (!label || !version) return;
+    label.textContent = "الإصدار " + version;
+    label.hidden = false;
+  }
+  window.addEventListener("privatechat:version", paintRunningVersion);
+
   async function initialize() {
+    // The identity key and the device key live in IndexedDB; ask the platform
+    // not to evict them, so coming back does not need the password again.
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
     const menuToggle = $("#app-menu-toggle");
     const appMenu = $("#app-menu");
     const closeAppMenu = () => {
@@ -4556,6 +4636,7 @@
     };
     if (menuToggle && appMenu) {
       menuToggle.addEventListener("click", () => {
+        paintRunningVersion();
         appMenu.hidden = !appMenu.hidden;
         menuToggle.setAttribute("aria-expanded", String(!appMenu.hidden));
       });
@@ -4907,7 +4988,19 @@
       try {
         const me = await api("/v1/auth/me");
         state.user = me.user;
-        showSessionUnlockView();
+        if (await tryAutoUnlock()) {
+          enterMessenger();
+          // The account is open already; a slow or missing network must not
+          // turn that into an error screen. Polling fills the list in.
+          try {
+            await refreshConversations();
+            await detectAdminRole();
+          } catch { /* the list retries on its own */ }
+          status("مرحبًا بعودتك.");
+        } else {
+          console.warn("Private Chat: no device key on this install, asking for the password.");
+          showSessionUnlockView();
+        }
       } catch (error) {
         if (error.message === "انتهت الجلسة. سجّل الدخول من جديد.") {
           clearSessionTokens();

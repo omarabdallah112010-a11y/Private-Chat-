@@ -251,6 +251,17 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 
 .app-page .app-menu[hidden] { display: none; }
 
+.app-page .app-version {
+  margin: 4px 4px 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pc-line);
+  color: var(--pc-ink-3, #6b7280);
+  font-size: 11.5px;
+  text-align: start;
+  direction: rtl;
+}
+.app-page .app-version[hidden] { display: none; }
+
 .app-page .app-menu button,
 .app-page .app-menu a {
   display: flex;
