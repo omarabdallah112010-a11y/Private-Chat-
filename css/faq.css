@@ -112,6 +112,11 @@
     line-height: 1.8;
 }
 
+.faq-item summary h2 {
+    font: inherit;
+    color: inherit;
+}
+
 .faq-item summary::-webkit-details-marker {
     display: none;
 }

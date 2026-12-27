@@ -99,10 +99,10 @@
 <body>
 
 <header class="header">
-    <nav class="container nav">
+    <nav class="container nav" aria-label="القائمة الرئيسية">
 
         <a class="brand" href="../">
-            <img class="logo" src="../assets/app-icon-20261225-192.png" alt="Private Chat">
+            <img class="logo" src="../assets/app-icon-20261225-192.png" alt="شعار Private Chat">
             <span>Private <b>Chat</b></span>
         </a>
 
@@ -134,12 +134,12 @@
 
 <main>
 
-    <section class="about-hero">
+    <section class="about-hero" aria-labelledby="sec-1">
         <div class="container">
 
             <span class="tag">شرح التطبيق</span>
 
-            <h1>
+            <h1 id="sec-1">
                 تطبيق مراسلة
                 <span>بدون رقم هاتف.</span>
             </h1>
@@ -157,19 +157,19 @@
         </div>
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-2">
 
         <div class="section-title">
             <span class="tag">البداية</span>
-            <h2>إزاي بتبدأ في ٣ خطوات</h2>
+            <h2 id="sec-2">إزاي بتبدأ في ٣ خطوات</h2>
             <p>مفيش رقم هاتف ومفيش كود بيتوصلك في رسالة SMS.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">📥</span>
-                <h2>١. نزّل ملف APK</h2>
+                <span class="about-icon" aria-hidden="true">📥</span>
+                <h3>١. نزّل ملف APK</h3>
                 <p>
                     التطبيق بيتنزّل من صفحة التحميل على الموقع الرسمي كملف APK،
                     وبتثبّته على أندرويد من غير Google Play.
@@ -177,8 +177,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">✉️</span>
-                <h2>٢. اعمل حساب بالبريد</h2>
+                <span class="about-icon" aria-hidden="true">✉️</span>
+                <h3>٢. اعمل حساب بالبريد</h3>
                 <p>
                     بتكتب اسم مستخدم وبريد إلكتروني وكلمة سر، وبيوصلك كود
                     ٦ أرقام على بريدك لتأكيد الحساب. الكود صالح ١٠ دقايق.
@@ -186,8 +186,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🆔</span>
-                <h2>٣. شارك معرّفك</h2>
+                <span class="about-icon" aria-hidden="true">🆔</span>
+                <h3>٣. شارك معرّفك</h3>
                 <p>
                     كل حساب ليه معرّف خاص (Private ID) بدل رقم الهاتف.
                     اللي عنده المعرّف ده يقدر يفتح معاك محادثة.
@@ -198,19 +198,19 @@
 
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-3">
 
         <div class="section-title">
             <span class="tag">الوظائف</span>
-            <h2>إيه اللي التطبيق بيعمله دلوقتي</h2>
+            <h2 id="sec-3">إيه اللي التطبيق بيعمله دلوقتي</h2>
             <p>الوظائف دي موجودة في كود التطبيق وفي الإصدار المنشور على صفحة التحميل.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">💬</span>
-                <h2>محادثات فردية ومجموعات</h2>
+                <span class="about-icon" aria-hidden="true">💬</span>
+                <h3>محادثات فردية ومجموعات</h3>
                 <p>
                     محادثة بين شخصين، أو مجموعة بتضيف فيها أعضاء بمعرّفاتهم،
                     مع إمكانية تعديل نص الرسالة بعد إرسالها.
@@ -218,8 +218,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">📸</span>
-                <h2>حالات</h2>
+                <span class="about-icon" aria-hidden="true">📸</span>
+                <h3>حالات</h3>
                 <p>
                     تقدر تنشر حالة نصية أو صورة تظهر للحسابات اللي عندها
                     المعرّف بتاعك، مع تحكم في مين يشوفها. الحالة بتختفي بعد ٢٤ ساعة.
@@ -227,8 +227,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">📞</span>
-                <h2>مكالمات صوت وفيديو</h2>
+                <span class="about-icon" aria-hidden="true">📞</span>
+                <h3>مكالمات صوت وفيديو</h3>
                 <p>
                     مكالمات جوه التطبيق. عشان تشتغل بين شبكات مختلفة بتعتمد
                     على سيرفرات TURN، ولو الشبكة مقفولة المكالمة ممكن ما توصلش.
@@ -236,8 +236,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🔔</span>
-                <h2>إشعارات على أندرويد</h2>
+                <span class="about-icon" aria-hidden="true">🔔</span>
+                <h3>إشعارات على أندرويد</h3>
                 <p>
                     إشعارات للرسائل الجديدة على الموبايل، وتقدر تقفلها من
                     إعدادات النظام في أي وقت.
@@ -245,8 +245,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🚫</span>
-                <h2>حظر وإبلاغ</h2>
+                <span class="about-icon" aria-hidden="true">🚫</span>
+                <h3>حظر وإبلاغ</h3>
                 <p>
                     تقدر تحظر حساب يبعتلك رسايل مش عايزها، أو تبعت بلاغ عن
                     رسالة معينة للمراجعة.
@@ -254,8 +254,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🤖</span>
-                <h2>مساعد ذكاء اصطناعي</h2>
+                <span class="about-icon" aria-hidden="true">🤖</span>
+                <h3>مساعد ذكاء اصطناعي</h3>
                 <p>
                     مساعد داخل التطبيق بيرد على الأسئلة، وليه حدود استخدام
                     يومية وبالدقيقة عشان الخدمة تفضل شغالة للكل.
@@ -266,19 +266,19 @@
 
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-4">
 
         <div class="section-title">
             <span class="tag">التشفير</span>
-            <h2>التشفير بيعمل إيه بالظبط</h2>
+            <h2 id="sec-4">التشفير بيعمل إيه بالظبط</h2>
             <p>الجزء ده مكتوب بصراحة لأنه أهم حاجة تفهمها قبل ما تستخدم التطبيق.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">🔐</span>
-                <h2>الرسالة بتتشفر على جهازك</h2>
+                <span class="about-icon" aria-hidden="true">🔐</span>
+                <h3>الرسالة بتتشفر على جهازك</h3>
                 <p>
                     نص الرسالة بيتشفّر على الجهاز بمفتاح المحادثة (AES-GCM)
                     قبل ما يتبعت، والسيرفر بيخزّن النص المشفّر مش النص الأصلي.
@@ -286,8 +286,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🗝️</span>
-                <h2>مفتاح لكل محادثة</h2>
+                <span class="about-icon" aria-hidden="true">🗝️</span>
+                <h3>مفتاح لكل محادثة</h3>
                 <p>
                     كل محادثة ليها مفتاح خاص، والمفتاح ده بيتغلّف لكل عضو
                     بمفتاحه هو، فالعضو بس هو اللي يقدر يفك تغليفه.
@@ -295,8 +295,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🗄️</span>
-                <h2>نسخة لأرشيف الإدارة</h2>
+                <span class="about-icon" aria-hidden="true">🗄️</span>
+                <h3>نسخة لأرشيف الإدارة</h3>
                 <p>
                     كل رسالة بيتعملها كمان نسخة مشفّرة بمفتاح حساب الإدارة،
                     عشان الإدارة تقدر تراجع الرسائل عند الحاجة. يعني التطبيق
@@ -305,8 +305,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🧪</span>
-                <h2>من غير مراجعة أمنية مستقلة</h2>
+                <span class="about-icon" aria-hidden="true">🧪</span>
+                <h3>من غير مراجعة أمنية مستقلة</h3>
                 <p>
                     التشفير لسه ما خضعش لمراجعة أمنية مستقلة، وطريقة عمله
                     ممكن تتغير في إصدارات جاية. اقرأ
@@ -318,25 +318,25 @@
 
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-5">
 
         <div class="section-title">
             <span class="tag">بصراحة</span>
-            <h2>حاجات التطبيق ما بيعملهاش</h2>
+            <h2 id="sec-5">حاجات التطبيق ما بيعملهاش</h2>
             <p>عشان تختار وهو واضح قدامك.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">📱</span>
-                <h2>مفيش نسخة iOS</h2>
+                <span class="about-icon" aria-hidden="true">📱</span>
+                <h3>مفيش نسخة iOS</h3>
                 <p>التطبيق لأندرويد بس دلوقتي.</p>
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🏪</span>
-                <h2>مش على Google Play</h2>
+                <span class="about-icon" aria-hidden="true">🏪</span>
+                <h3>مش على Google Play</h3>
                 <p>
                     التثبيت بملف APK من الموقع الرسمي، وده معناه إن أندرويد
                     هيسألك تسمح بالتثبيت من مصدر غير المتجر.
@@ -344,8 +344,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">📵</span>
-                <h2>مفيش تسجيل برقم هاتف</h2>
+                <span class="about-icon" aria-hidden="true">📵</span>
+                <h3>مفيش تسجيل برقم هاتف</h3>
                 <p>
                     الحساب كله بالبريد الإلكتروني، ومفيش تسجيل بجوجل أو آبل
                     أو رقم موبايل.
@@ -356,12 +356,12 @@
 
     </section>
 
-    <section class="about-message">
+    <section class="about-message" aria-labelledby="sec-6">
         <div class="container">
 
             <span class="tag">المتطلبات والتحميل</span>
 
-            <h2>إيه اللي محتاجه عشان تشغّله</h2>
+            <h2 id="sec-6">إيه اللي محتاجه عشان تشغّله</h2>
 
             <p>
                 موبايل أندرويد ٧.٠ أو أحدث، ومساحة حوالي ٧ ميجابايت لملف التثبيت،
@@ -380,27 +380,27 @@
         </div>
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-7">
 
         <div class="section-title">
             <span class="tag">أسئلة سريعة</span>
-            <h2>أسئلة بتتكرر</h2>
+            <h2 id="sec-7">أسئلة بتتكرر</h2>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <h2>هل التطبيق مجاني؟</h2>
+                <h3>هل التطبيق مجاني؟</h3>
                 <p>أيوه، التحميل والاستخدام مجانيين.</p>
             </article>
 
             <article class="about-block">
-                <h2>هل محتاج رقم هاتف؟</h2>
+                <h3>هل محتاج رقم هاتف؟</h3>
                 <p>لأ. التسجيل بالبريد الإلكتروني، والتواصل بمعرّف خاص.</p>
             </article>
 
             <article class="about-block">
-                <h2>هل الرسائل سرية تمامًا؟</h2>
+                <h3>هل الرسائل سرية تمامًا؟</h3>
                 <p>
                     الرسائل مشفّرة على جهازك، لكن فيه نسخة مشفّرة لأرشيف
                     الإدارة، ومفيش مراجعة أمنية مستقلة. التفاصيل في
@@ -409,7 +409,7 @@
             </article>
 
             <article class="about-block">
-                <h2>إزاي أثبّت الملف؟</h2>
+                <h3>إزاي أثبّت الملف؟</h3>
                 <p>
                     الخطوات بالتفصيل في <a href="install-guide.html">دليل التثبيت</a>،
                     وأي مشكلة شائعة في <a href="faq.html">الأسئلة الشائعة</a>.

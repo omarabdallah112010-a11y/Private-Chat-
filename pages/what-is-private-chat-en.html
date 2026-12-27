@@ -106,10 +106,10 @@
 <body>
 
 <header class="header">
-    <nav class="container nav">
+    <nav class="container nav" aria-label="Main menu">
 
         <a class="brand" href="../">
-            <img class="logo" src="../assets/app-icon-20261225-192.png" alt="Private Chat">
+            <img class="logo" src="../assets/app-icon-20261225-192.png" alt="Private Chat logo">
             <span>Private <b>Chat</b></span>
         </a>
 
@@ -141,12 +141,12 @@
 
 <main>
 
-    <section class="about-hero">
+    <section class="about-hero" aria-labelledby="sec-1">
         <div class="container">
 
             <span class="tag">What it is</span>
 
-            <h1>
+            <h1 id="sec-1">
                 A messaging app
                 <span>without a phone number.</span>
             </h1>
@@ -169,19 +169,19 @@
         </div>
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-2">
 
         <div class="section-title">
             <span class="tag">Getting started</span>
-            <h2>Three steps to start</h2>
+            <h2 id="sec-2">Three steps to start</h2>
             <p>No phone number, and no SMS code to wait for.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">📥</span>
-                <h2>1. Download the APK</h2>
+                <span class="about-icon" aria-hidden="true">📥</span>
+                <h3>1. Download the APK</h3>
                 <p>
                     The app is published as an APK on this site's download page, and
                     you install it on Android without going through Google Play.
@@ -189,8 +189,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">✉️</span>
-                <h2>2. Create an account with email</h2>
+                <span class="about-icon" aria-hidden="true">✉️</span>
+                <h3>2. Create an account with email</h3>
                 <p>
                     You pick a username, an email address and a password, then confirm
                     the account with a six-digit code sent to that email. The code is
@@ -199,8 +199,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🆔</span>
-                <h2>3. Share your private ID</h2>
+                <span class="about-icon" aria-hidden="true">🆔</span>
+                <h3>3. Share your private ID</h3>
                 <p>
                     Every account has a private ID instead of a phone number. Someone
                     who has that ID can open a conversation with you.
@@ -211,19 +211,19 @@
 
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-3">
 
         <div class="section-title">
             <span class="tag">Features</span>
-            <h2>What the app does today</h2>
+            <h2 id="sec-3">What the app does today</h2>
             <p>These are in the app's code and in the build published on the download page.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">💬</span>
-                <h2>Direct chats and groups</h2>
+                <span class="about-icon" aria-hidden="true">💬</span>
+                <h3>Direct chats and groups</h3>
                 <p>
                     One-to-one conversations, or a group you fill by adding members by
                     their IDs. Sent message text can be edited afterwards.
@@ -231,8 +231,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">📸</span>
-                <h2>Statuses</h2>
+                <span class="about-icon" aria-hidden="true">📸</span>
+                <h3>Statuses</h3>
                 <p>
                     Post a text or image status that people who have your ID can see,
                     with control over who is in the audience. A status disappears after
@@ -241,8 +241,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">📞</span>
-                <h2>Voice and video calls</h2>
+                <span class="about-icon" aria-hidden="true">📞</span>
+                <h3>Voice and video calls</h3>
                 <p>
                     Calls happen inside the app. Connecting between different networks
                     relies on TURN servers, so on a network that blocks them a call may
@@ -251,8 +251,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🔔</span>
-                <h2>Android notifications</h2>
+                <span class="about-icon" aria-hidden="true">🔔</span>
+                <h3>Android notifications</h3>
                 <p>
                     Notifications for new messages on the phone, and you can turn them
                     off from the system settings at any time.
@@ -260,8 +260,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🚫</span>
-                <h2>Blocking and reporting</h2>
+                <span class="about-icon" aria-hidden="true">🚫</span>
+                <h3>Blocking and reporting</h3>
                 <p>
                     Block an account that keeps messaging you, or report a specific
                     message for review.
@@ -269,8 +269,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🤖</span>
-                <h2>An assistant inside the app</h2>
+                <span class="about-icon" aria-hidden="true">🤖</span>
+                <h3>An assistant inside the app</h3>
                 <p>
                     An assistant answers questions in the app, with daily and
                     per-minute limits so the service stays available for everyone.
@@ -281,19 +281,19 @@
 
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-4">
 
         <div class="section-title">
             <span class="tag">Encryption</span>
-            <h2>What the encryption actually does</h2>
+            <h2 id="sec-4">What the encryption actually does</h2>
             <p>This part is written plainly because it is the most important thing to understand before you use the app.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">🔐</span>
-                <h2>Messages are encrypted on your device</h2>
+                <span class="about-icon" aria-hidden="true">🔐</span>
+                <h3>Messages are encrypted on your device</h3>
                 <p>
                     Message text is encrypted on the device with the conversation key
                     (AES-GCM) before it is sent. The server stores the encrypted text,
@@ -302,8 +302,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🗝️</span>
-                <h2>One key per conversation</h2>
+                <span class="about-icon" aria-hidden="true">🗝️</span>
+                <h3>One key per conversation</h3>
                 <p>
                     Each conversation has its own key, and that key is wrapped for each
                     member with that member's own key, so only that member can unwrap it.
@@ -311,8 +311,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🗄️</span>
-                <h2>A copy for the admin archive</h2>
+                <span class="about-icon" aria-hidden="true">🗄️</span>
+                <h3>A copy for the admin archive</h3>
                 <p>
                     Each message also gets a copy encrypted to the administration
                     account's key, so the administration can review messages when it
@@ -322,8 +322,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🧪</span>
-                <h2>No independent security review</h2>
+                <span class="about-icon" aria-hidden="true">🧪</span>
+                <h3>No independent security review</h3>
                 <p>
                     The encryption has not had an independent security audit, and how it
                     works may change in later versions. Read the
@@ -335,25 +335,25 @@
 
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-5">
 
         <div class="section-title">
             <span class="tag">Honestly</span>
-            <h2>Things the app does not do</h2>
+            <h2 id="sec-5">Things the app does not do</h2>
             <p>So you can choose with the whole picture in front of you.</p>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <span class="about-icon">📱</span>
-                <h2>No iOS version</h2>
+                <span class="about-icon" aria-hidden="true">📱</span>
+                <h3>No iOS version</h3>
                 <p>The app is Android only right now.</p>
             </article>
 
             <article class="about-block">
-                <span class="about-icon">🏪</span>
-                <h2>Not on Google Play</h2>
+                <span class="about-icon" aria-hidden="true">🏪</span>
+                <h3>Not on Google Play</h3>
                 <p>
                     Installation is by APK from this site, which means Android will ask
                     you to allow installing from a source other than the store.
@@ -361,8 +361,8 @@
             </article>
 
             <article class="about-block">
-                <span class="about-icon">📵</span>
-                <h2>No phone-number sign-up</h2>
+                <span class="about-icon" aria-hidden="true">📵</span>
+                <h3>No phone-number sign-up</h3>
                 <p>
                     The account is entirely email-based. There is no sign-up with Google,
                     Apple or a mobile number.
@@ -373,12 +373,12 @@
 
     </section>
 
-    <section class="about-message">
+    <section class="about-message" aria-labelledby="sec-6">
         <div class="container">
 
             <span class="tag">Requirements and download</span>
 
-            <h2>What you need to run it</h2>
+            <h2 id="sec-6">What you need to run it</h2>
 
             <p>
                 An Android phone on version 7.0 or newer, about 7 megabytes of space
@@ -398,27 +398,27 @@
         </div>
     </section>
 
-    <section class="about-content container">
+    <section class="about-content container" aria-labelledby="sec-7">
 
         <div class="section-title">
             <span class="tag">Quick answers</span>
-            <h2>Common questions</h2>
+            <h2 id="sec-7">Common questions</h2>
         </div>
 
         <div class="about-grid">
 
             <article class="about-block">
-                <h2>Is the app free?</h2>
+                <h3>Is the app free?</h3>
                 <p>Yes. Downloading and using it costs nothing.</p>
             </article>
 
             <article class="about-block">
-                <h2>Do I need a phone number?</h2>
+                <h3>Do I need a phone number?</h3>
                 <p>No. You sign up with email and talk through a private ID.</p>
             </article>
 
             <article class="about-block">
-                <h2>Are messages completely private?</h2>
+                <h3>Are messages completely private?</h3>
                 <p>
                     Messages are encrypted on your device, but an encrypted copy exists
                     for the admin archive and there has been no independent audit. The
@@ -427,7 +427,7 @@
             </article>
 
             <article class="about-block">
-                <h2>How do I install the file?</h2>
+                <h3>How do I install the file?</h3>
                 <p>
                     The <a href="install-guide.html">install guide</a> walks through it,
                     and the <a href="faq.html">FAQ</a> covers the usual problems.

@@ -107,8 +107,8 @@
 </head>
 <body>
   <header class="header">
-    <nav class="container nav">
-      <a class="brand" href="#home"><img class="logo" src="assets/app-icon-20261225-192.png" alt="Private Chat P icon"><span>Private <b>Chat</b></span></a>
+    <nav class="container nav" aria-label="القائمة الرئيسية">
+      <a class="brand" href="#home"><img class="logo" src="assets/app-icon-20261225-192.png" alt="شعار Private Chat"><span>Private <b>Chat</b></span></a>
       <button class="menu-toggle" id="menu-toggle" aria-label="فتح القائمة" aria-expanded="false">☰</button>
       <div class="nav-links" id="nav-menu">
         <a href="app.html">فتح التطبيق</a>
@@ -121,17 +121,17 @@
     </nav>
   </header>
   <main id="home">
-    <section class="hero container">
+    <section class="hero container" aria-labelledby="sec-1">
       <div class="hero-content">
         <span class="tag">تواصل بخصوصية وحرية</span>
-        <h1>Private Chat<br><span>تطبيق مراسلة للأندرويد.</span></h1>
+        <h1 id="sec-1">Private Chat<br><span>تطبيق مراسلة للأندرويد.</span></h1>
         <p>Private Chat برنامج مراسلة للأندرويد بدون رقم هاتف؛ يمكنك إنشاء حساب باستخدام بريدك الإلكتروني والتحقق منه، ثم التواصل باستخدام معرّف خاص. لا تحتاج إلى إدخال رقم هاتف للتسجيل. اطّلع على طريقة التسجيل والمميزات المتاحة وحمّل ملف APK من المصدر الرسمي.</p>
         <div class="actions">
           <a href="#features" class="primary-button">اكتشف المميزات</a>
           <a href="#privacy" class="secondary-button">الأمان والخصوصية</a>
         </div>
       </div>
-      <div class="hero-visual">
+      <div class="hero-visual" aria-hidden="true">
         <div class="phone">
           <div class="phone-header"><div class="avatar">م</div><div><strong>Private Chat</strong><small>تجربة مراسلة</small></div></div>
           <div class="messages">
@@ -143,30 +143,30 @@
         </div>
       </div>
     </section>
-    <section class="about container" id="no-phone-registration">
+    <section class="about container" id="no-phone-registration" aria-labelledby="sec-2">
       <span class="tag">التسجيل بدون رقم هاتف</span>
-      <h2>برنامج مراسلة بدون رقم هاتف</h2>
+      <h2 id="sec-2">برنامج مراسلة بدون رقم هاتف</h2>
       <p>يتيح Private Chat إنشاء حساب دون إدخال رقم هاتف. يحتاج التسجيل إلى بريد إلكتروني للتحقق من الحساب، وبعدها تستخدم معرّفك الخاص للتواصل. لذلك فهو مناسب لمن يبحث عن تطبيق مراسلة لا يعتمد على رقم الهاتف، مع ضرورة توفر بريد إلكتروني صالح.</p>
       <p>هل يحتاج Private Chat إلى رقم هاتف؟ لا. هل يحتاج إلى بريد إلكتروني؟ نعم، لإتمام التحقق والتسجيل.</p>
       <a class="primary-button" href="pages/download.html">تحميل Private Chat للأندرويد</a>
     </section>
-    <section class="features container" id="features">
-      <div class="section-title"><span class="tag">مميزات التطبيق</span><h2>كل ما تحتاجه للتواصل</h2><p>تعرّف على وظائف المشروع المستهدفة، مع ملاحظة أن بعض الميزات لا تزال ضمن خطة التطوير وقد لا تكون متاحة في الإصدار الحالي.</p></div>
+    <section class="features container" id="features" aria-labelledby="sec-3">
+      <div class="section-title"><span class="tag">مميزات التطبيق</span><h2 id="sec-3">كل ما تحتاجه للتواصل</h2><p>تعرّف على وظائف المشروع المستهدفة، مع ملاحظة أن بعض الميزات لا تزال ضمن خطة التطوير وقد لا تكون متاحة في الإصدار الحالي.</p></div>
       <div class="feature-grid">
-        <article class="feature"><span>✉</span><h3>المحادثات</h3><p>متاحة في التطبيق: محادثة فردية مع أي حساب عنده معرّفك، وبتقدر تعدّل نص رسالة بعد إرسالها.</p></article>
-        <article class="feature"><span>◎</span><h3>المجموعات</h3><p>متاحة في التطبيق: اعمل مجموعة وضيف فيها أعضاء بمعرّفاتهم، والرسائل بتوصل للكل.</p></article>
-        <article class="feature"><span>♫</span><h3>الرسائل الصوتية</h3><p>متاحة في التطبيق: سجّل رسالة صوتية لحد دقيقتين، وبتتشفّر وتتبعت زي أي مرفق.</p></article>
-        <article class="feature"><span>☏</span><h3>المكالمات</h3><p>ميزة مخطط لها ولم يُعلن عن توفرها حاليًا.</p></article>
-        <article class="feature"><span>◷</span><h3>الحالات</h3><p>متاحة في التطبيق: حالة نصية أو صورة بتظهر لمين عندهم معرّفك، وبتختفي بعد ٢٤ ساعة.</p></article>
-        <article class="feature"><span>⌕</span><h3>البحث</h3><p>متاح في التطبيق: ابحث في المحادثات وجوّه الرسائل، والبحث بيشتغل على جهازك بعد فك تشفير الرسائل.</p></article>
+        <article class="feature"><span aria-hidden="true">✉</span><h3>المحادثات</h3><p>متاحة في التطبيق: محادثة فردية مع أي حساب عنده معرّفك، وبتقدر تعدّل نص رسالة بعد إرسالها.</p></article>
+        <article class="feature"><span aria-hidden="true">◎</span><h3>المجموعات</h3><p>متاحة في التطبيق: اعمل مجموعة وضيف فيها أعضاء بمعرّفاتهم، والرسائل بتوصل للكل.</p></article>
+        <article class="feature"><span aria-hidden="true">♫</span><h3>الرسائل الصوتية</h3><p>متاحة في التطبيق: سجّل رسالة صوتية لحد دقيقتين، وبتتشفّر وتتبعت زي أي مرفق.</p></article>
+        <article class="feature"><span aria-hidden="true">☏</span><h3>المكالمات</h3><p>ميزة مخطط لها ولم يُعلن عن توفرها حاليًا.</p></article>
+        <article class="feature"><span aria-hidden="true">◷</span><h3>الحالات</h3><p>متاحة في التطبيق: حالة نصية أو صورة بتظهر لمين عندهم معرّفك، وبتختفي بعد ٢٤ ساعة.</p></article>
+        <article class="feature"><span aria-hidden="true">⌕</span><h3>البحث</h3><p>متاح في التطبيق: ابحث في المحادثات وجوّه الرسائل، والبحث بيشتغل على جهازك بعد فك تشفير الرسائل.</p></article>
       </div>
     </section>
-    <section class="privacy" id="privacy"><div class="container"><span class="tag">الأمان والخصوصية</span><h2>خصوصية المستخدم أولوية</h2><p>يهدف Private Chat إلى مراعاة خصوصية الحسابات والبيانات. اقرأ <a href="pages/privacy-policy.html" style="text-decoration:underline">معلومات الخصوصية وحدود الحماية الحالية</a> قبل إنشاء حساب. لا يزال التشفير قيد التطوير ولم يخضع لمراجعة أمنية مستقلة.</p></div></section>
-    <section class="about container" id="about"><span class="tag">عن المشروع</span><h2>Private Chat</h2><p>تطبيق مراسلة مستقل للأندرويد، يركز على سهولة الاستخدام وتصميم واضح وتجربة تواصل عملية.</p></section>
-    <section class="about container" id="what-is-private-chat"><span class="tag">شرح التطبيق</span><h2>إيه هو Private Chat وإيه اللي بيعمله؟</h2><p>صفحة شرح كاملة: طريقة التسجيل بالبريد الإلكتروني بدل رقم الهاتف، المعرّف الخاص، الوظائف المتاحة، وإيه اللي بيعمله التشفير وإيه اللي ما بيعملوش.</p><p><a href="pages/what-is-private-chat.html">اقرأ الشرح بالعربي</a> · <a href="pages/what-is-private-chat-en.html" lang="en" dir="ltr" hreflang="en">Read it in English</a></p></section>
-    <section class="download container" id="download">
+    <section class="privacy" id="privacy" aria-labelledby="sec-4"><div class="container"><span class="tag">الأمان والخصوصية</span><h2 id="sec-4">خصوصية المستخدم أولوية</h2><p>يهدف Private Chat إلى مراعاة خصوصية الحسابات والبيانات. اقرأ <a href="pages/privacy-policy.html" style="text-decoration:underline">معلومات الخصوصية وحدود الحماية الحالية</a> قبل إنشاء حساب. لا يزال التشفير قيد التطوير ولم يخضع لمراجعة أمنية مستقلة.</p></div></section>
+    <section class="about container" id="about" aria-labelledby="sec-5"><span class="tag">عن المشروع</span><h2 id="sec-5">Private Chat</h2><p>تطبيق مراسلة مستقل للأندرويد، يركز على سهولة الاستخدام وتصميم واضح وتجربة تواصل عملية.</p></section>
+    <section class="about container" id="what-is-private-chat" aria-labelledby="sec-6"><span class="tag">شرح التطبيق</span><h2 id="sec-6">إيه هو Private Chat وإيه اللي بيعمله؟</h2><p>صفحة شرح كاملة: طريقة التسجيل بالبريد الإلكتروني بدل رقم الهاتف، المعرّف الخاص، الوظائف المتاحة، وإيه اللي بيعمله التشفير وإيه اللي ما بيعملوش.</p><p><a href="pages/what-is-private-chat.html">اقرأ الشرح بالعربي</a> · <a href="pages/what-is-private-chat-en.html" lang="en" dir="ltr" hreflang="en">Read it in English</a></p></section>
+    <section class="download container" id="download" aria-labelledby="sec-7">
       <span class="tag">تحميل التطبيق</span>
-      <h2>حمّل Private Chat على هاتفك</h2>
+      <h2 id="sec-7">حمّل Private Chat على هاتفك</h2>
       <p>كل ما تحتاجه لتحميل التطبيق موجود هنا، دون الحاجة إلى مغادرة الموقع.</p>
       <div class="download-card">
         <div class="download-app-info">
@@ -186,15 +186,15 @@
       </div>
     </section>
   
-    <section class="features container" id="installation-guide">
+    <section class="features container" id="installation-guide" aria-labelledby="sec-8">
       <div class="section-title">
         <span class="tag">دليل التحميل</span>
-        <h2>كيفية تحميل وتثبيت Private Chat</h2>
+        <h2 id="sec-8">كيفية تحميل وتثبيت Private Chat</h2>
         <p>قبل تثبيت ملف APK، تعرّف على طريقة الوصول إلى الإصدار الرسمي والتحقق من رقم النسخة وملاحظات التحديث، وكيفية التعامل مع تنبيهات Android.</p>
       </div>
       <div class="feature-grid">
         <article class="feature">
-          <span>⬇</span>
+          <span aria-hidden="true">⬇</span>
           <h3>دليل التثبيت خطوة بخطوة</h3>
           <p>شرح لمصدر التنزيل الرسمي، والتحقق من الملف، والتحديث، والتعامل مع مشكلات التنزيل دون تجاوز التحذيرات الأمنية.</p>
           <a class="primary-button" href="pages/install-guide.html">اقرأ دليل التحميل والتثبيت</a>

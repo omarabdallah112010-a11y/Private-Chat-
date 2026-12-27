@@ -116,10 +116,10 @@
 <body>
 
 <header class="header">
-    <nav class="container nav">
+    <nav class="container nav" aria-label="القائمة الرئيسية">
 
         <a class="brand" href="../">
-            <img class="logo" src="../assets/app-icon-20261225-192.png" alt="Private Chat">
+            <img class="logo" src="../assets/app-icon-20261225-192.png" alt="شعار Private Chat">
             <span>Private <b>Chat</b></span>
         </a>
 
@@ -151,11 +151,11 @@
 
 <main>
 
-    <section class="privacy-hero">
+    <section class="privacy-hero" aria-labelledby="sec-1">
         <div class="container">
             <span class="tag">خصوصيتك أولويتنا</span>
 
-            <h1>
+            <h1 id="sec-1">
                 بياناتك ليست
                 <span>متاحة للجميع.</span>
             </h1>
@@ -167,11 +167,11 @@
         </div>
     </section>
 
-    <section class="privacy-details container">
+    <section class="privacy-details container" aria-labelledby="sec-2">
 
         <div class="section-title">
             <span class="tag">مبادئ الحماية</span>
-            <h2>كيف نخطط لحماية بياناتك؟</h2>
+            <h2 id="sec-2">كيف نخطط لحماية بياناتك؟</h2>
             <p>
                 مجموعة من المبادئ الأمنية التي نعتمد عليها في تطوير المشروع.
             </p>
@@ -180,7 +180,7 @@
         <div class="privacy-grid">
 
             <article class="privacy-card">
-                <span>🔐</span>
+                <span aria-hidden="true">🔐</span>
                 <h3>حماية الحسابات</h3>
                 <p>
                     تصميم نظام مصادقة للتحقق من هوية المستخدم
@@ -189,7 +189,7 @@
             </article>
 
             <article class="privacy-card">
-                <span>🛡️</span>
+                <span aria-hidden="true">🛡️</span>
                 <h3>عزل البيانات</h3>
                 <p>
                     تطبيق صلاحيات على الخادم تمنع المستخدم
@@ -198,7 +198,7 @@
             </article>
 
             <article class="privacy-card">
-                <span>🔑</span>
+                <span aria-hidden="true">🔑</span>
                 <h3>التحكم في صلاحيات الوصول</h3>
                 <p>
                     تحديد صلاحيات الوصول إلى البيانات
@@ -207,7 +207,7 @@
             </article>
 
             <article class="privacy-card">
-                <span>🚫</span>
+                <span aria-hidden="true">🚫</span>
                 <h3>التحكم في الحظر</h3>
                 <p>
                     التخطيط لتوفير أدوات للتحكم في الأشخاص
@@ -216,7 +216,7 @@
             </article>
 
             <article class="privacy-card">
-                <span>📁</span>
+                <span aria-hidden="true">📁</span>
                 <h3>حماية الملفات</h3>
                 <p>
                     التحقق من صلاحيات الوصول إلى الصور
@@ -225,13 +225,17 @@
             </article>
 
             <article class="privacy-card">
-                <span>🔍</span>
+                <span aria-hidden="true">🔍</span>
                 <h3>مراجعة الأمان</h3>
                 <p>
                     اختبار النظام ومراجعة الصلاحيات
                     لاكتشاف نقاط الضعف ومعالجتها.
                 </p>
             </article>
+
+        </div>
+    </section>
+</main>
 
 <footer class="footer">
     <div class="container">

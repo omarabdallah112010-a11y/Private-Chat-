@@ -145,10 +145,12 @@
     box-shadow: var(--shadow);
 }
 
-.app-preview h2 {
+.app-preview h2,
+.app-preview .app-preview-title {
     margin-top: 25px;
     color: var(--text);
     font-size: 23px;
+    font-weight: 700;
 }
 
 .app-preview p {

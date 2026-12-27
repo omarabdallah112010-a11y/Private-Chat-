@@ -93,7 +93,8 @@
     margin-bottom: 22px;
 }
 
-.about-block h2 {
+.about-block h2,
+.about-block h3 {
     font-size: 1.35rem;
     margin-bottom: 15px;
     color: var(--text);

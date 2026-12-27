@@ -111,8 +111,8 @@
 </head>
 <body>
 <header class="header">
-    <nav class="container nav">
-        <a href="../" class="brand"><img class="logo" src="../assets/app-icon-20261225-192.png" alt="Private Chat"><b>Private Chat</b></a>
+    <nav class="container nav" aria-label="القائمة الرئيسية">
+        <a href="../" class="brand"><img class="logo" src="../assets/app-icon-20261225-192.png" alt="شعار Private Chat"><b>Private Chat</b></a>
         <button id="menu-toggle" class="menu-toggle" type="button" aria-label="فتح القائمة" aria-expanded="false" aria-controls="nav-menu">☰</button>
         <div id="nav-menu" class="nav-links">
             <a href="../">الرئيسية</a>
@@ -126,13 +126,13 @@
     </nav>
 </header>
 <main>
-    <section class="download-hero">
+    <section class="download-hero" aria-labelledby="sec-1">
         <div class="download-content">
             <span class="section-tag">PRIVATE CHAT FOR ANDROID</span>
-            <h1>تحميل Private Chat APK للأندرويد</h1>
+            <h1 id="sec-1">تحميل Private Chat APK للأندرويد</h1>
             <p>حمّل أحدث إصدار منشور من تطبيق Private Chat لهواتف Android بصيغة APK عند توفره. تعرض هذه الصفحة رابط الإصدار المنشور وملاحظات التحديث، حتى تتمكن من معرفة النسخة التي تحصل عليها قبل التثبيت.</p>
             <div class="download-status" id="download-status" role="status" aria-live="polite">
-                <span class="status-dot"></span>
+                <span class="status-dot" aria-hidden="true"></span>
                 أحدث إصدار رسمي متاح
             </div>
             <a class="download-button" id="app-download" href="https://github.com/omarabdallah112010-a11y/Private-Chat-/releases/latest/download/Private-Chat.apk">
@@ -150,9 +150,9 @@
             <p>للحصول على شرح مفصل لخطوات التنزيل والتحقق من الملف والتعامل مع رسائل Android، اقرأ <a href="install-guide.html">دليل تحميل وتثبيت Private Chat APK</a>.</p>
         </div>
         <div class="download-visual">
-            <div class="app-preview">
+            <div class="app-preview" aria-hidden="true">
                 <img class="app-preview-icon" src="../assets/app-icon-20261225-192.png" alt="أيقونة Private Chat">
-                <h2>Private Chat</h2>
+                <div class="app-preview-title">Private Chat</div>
                 <p>Private Communication</p>
                 <div class="preview-line"></div>
                 <div class="preview-line short"></div>
