@@ -1762,6 +1762,36 @@ const TURN_PROVIDERS = {
   }
 };
 
+// A minted credential lives for TURN_CREDENTIAL_TTL_SECONDS, so minting a fresh
+// one on every request burns the provider's creation quota. Metered's free plan
+// caps how many credentials an account may create and then refuses every call
+// with "Maximum credential limit reached", which silently drops every caller to
+// STUN. Keep each user's credential for most of its life and reuse it, so a busy
+// day costs one credential per user per hour instead of one per call.
+const TURN_CACHE_REFRESH_MARGIN_SECONDS = 300;
+const TURN_CACHE_MAX_ENTRIES = 200;
+const turnCache = new Map(); // "<provider>|<userId>" -> { expiresAt, iceServers }
+
+function readTurnCache(providerName, userId) {
+  const key = providerName + "|" + userId;
+  const hit = turnCache.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.expiresAt) { turnCache.delete(key); return null; }
+  return hit.iceServers;
+}
+
+function writeTurnCache(providerName, userId, iceServers) {
+  const key = providerName + "|" + userId;
+  turnCache.delete(key);
+  while (turnCache.size >= TURN_CACHE_MAX_ENTRIES) {
+    turnCache.delete(turnCache.keys().next().value);
+  }
+  turnCache.set(key, {
+    expiresAt: Date.now() + (TURN_CREDENTIAL_TTL_SECONDS - TURN_CACHE_REFRESH_MARGIN_SECONDS) * 1000,
+    iceServers
+  });
+}
+
 function turnProviderName(env) {
   const name = String(env.TURN_PROVIDER || "cloudflare").trim().toLowerCase();
   return TURN_PROVIDERS[name] ? name : null;
@@ -1778,6 +1808,8 @@ async function handleTurnCredentials(request, env) {
   const missing = provider.secrets.filter((name) => !env[name]);
   const notReady = typeof provider.ready === "function" && !provider.ready(env);
   if (missing.length || notReady) return json({ error: "TURN_NOT_CONFIGURED", provider: providerName }, 503);
+  const cached = readTurnCache(providerName, identity.userId);
+  if (cached) return json({ ok: true, provider: providerName, ttl: TURN_CREDENTIAL_TTL_SECONDS, iceServers: cached, cached: true });
   const rate = await reserveTurnUsage(env, identity.userId).catch(() => null);
   if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
   if (!rate.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
@@ -1785,6 +1817,7 @@ async function handleTurnCredentials(request, env) {
   try { minted = await provider.mint(env); }
   catch { return json({ error: "TURN_UNAVAILABLE", provider: providerName }, 502); }
   if (minted.error) return json({ error: minted.error, provider: providerName, upstreamStatus: minted.upstreamStatus }, 502);
+  writeTurnCache(providerName, identity.userId, minted.iceServers);
   return json({ ok: true, provider: providerName, ttl: TURN_CREDENTIAL_TTL_SECONDS, iceServers: minted.iceServers });
 }
 
