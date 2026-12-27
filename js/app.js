@@ -78,8 +78,44 @@
     pendingMessage: null,
     mediaUrls: new Map(),
     mediaPayloads: new Map(),
-    pushRegistered: false
+    pushRegistered: false,
+    listFilter: "all"
   };
+
+  // "Unread" is worked out on the device: a conversation counts as unread when
+  // its newest message is later than the last time it was opened here. Reading
+  // it from the server would mean fetching messages, and that call marks them
+  // read for the other side, which would break the read ticks it shows.
+  const SEEN_STORAGE_KEY = "pc_seen_at";
+
+  function readSeenMap() {
+    try { return JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) || "{}") || {}; } catch { return {}; }
+  }
+
+  function seenAtFor(conversationId) {
+    return readSeenMap()[conversationId] || "";
+  }
+
+  function markSeen(conversation) {
+    if (!conversation?.lastMessageAt) return;
+    try {
+      const map = readSeenMap();
+      map[conversation.id] = conversation.lastMessageAt;
+      localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(map));
+    } catch { /* a device with no storage simply shows no unread marks */ }
+  }
+
+  function hasUnread(conversation) {
+    if (!conversation?.lastMessageAt) return false;
+    const seenAt = seenAtFor(conversation.id);
+    return Boolean(seenAt) && conversation.lastMessageAt > seenAt;
+  }
+
+  function conversationFallbackText(item) {
+    if (item.type === "group") return "مجموعة · " + item.memberCount + " أعضاء";
+    if (item.type === "virtual-support" || item.type === "virtual-ai") return item.subtitle || "";
+    return "محادثة فردية";
+  }
 
   // Media caps agreed with the product owner: 2 MB per item, images and files,
   // video refused. Photos are compressed on the device before they are encrypted.
@@ -910,6 +946,11 @@
     const isListView = view === "chats" || view === "groups";
     search.placeholder = view === "groups" ? "ابحث في المجموعات" : "ابحث في المحادثات";
     search.parentElement.hidden = !isListView;
+    const filters = document.querySelector(".chat-filters");
+    if (filters) filters.hidden = !isListView;
+    // The compose button belongs to the two list views, not to statuses or calls.
+    const fab = $("#chat-fab");
+    if (fab) fab.hidden = !(view === "chats" || view === "groups");
     renderConversations();
   }
 
@@ -946,10 +987,17 @@
         return title.toLowerCase().includes(query);
       })
     ];
+    const visible = list.filter((item) => {
+      if (state.listFilter === "groups") return item.type === "group";
+      if (state.listFilter === "favorite") return Boolean(item.pinnedAt);
+      if (state.listFilter === "unread") return hasUnread(item);
+      return true;
+    });
+    const filteredList = visible.length === list.length ? list : visible;
     const messageQuery = normalizeSearch(query);
     const showMessageResults = messageQuery.length >= 2 &&
       (state.conversationView === "chats" || state.conversationView === "groups");
-    if (!list.length) {
+    if (!filteredList.length) {
       // A query can miss every chat title and still match messages inside them.
       if (!showMessageResults || !searchIndexedMessages(messageQuery).length) {
         const empty = document.createElement("p");
@@ -960,7 +1008,7 @@
       if (showMessageResults) renderMessageSearchResults(host, messageQuery);
       return;
     }
-    for (const item of list) {
+    for (const item of filteredList) {
       const title = item.type === "direct"
         ? (item.peer?.displayName || item.peer?.username || item.peer?.privateId || "محادثة فردية")
         : (item.title || "مجموعة");
@@ -982,42 +1030,53 @@
       }
       const copy = document.createElement("span");
       copy.className = "conversation-copy";
+      const line1 = document.createElement("span");
+      line1.className = "conversation-line1";
       const strong = document.createElement("strong");
       strong.textContent = title;
-      const small = document.createElement("small");
-      const description = item.type === "group"
-        ? "مجموعة · " + item.memberCount + " أعضاء"
-        : item.type === "virtual-support" || item.type === "virtual-ai"
-          ? item.subtitle
-          : "محادثة فردية";
-      small.textContent = item.lastMessageAt
-        ? description + " · " + parseServerDate(item.lastMessageAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })
-        : description;
-      copy.append(strong, small);
-      button.append(avatar, copy);
-      if (item.pinnedAt || item.mutedUntil) {
-        const flags = document.createElement("span");
-        flags.className = "conversation-flags";
-        if (item.pinnedAt) {
-          const pin = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-          pin.setAttribute("viewBox", "0 0 24 24");
-          pin.setAttribute("aria-label", "محادثة مثبتة");
-          const pinUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
-          pinUse.setAttribute("href", "#i-pin");
-          pin.append(pinUse);
-          flags.append(pin);
-        }
-        if (item.mutedUntil) {
-          const bell = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-          bell.setAttribute("viewBox", "0 0 24 24");
-          bell.setAttribute("aria-label", "إشعارات مكتومة");
-          const bellUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
-          bellUse.setAttribute("href", "#i-bell-off");
-          bell.append(bellUse);
-          flags.append(bell);
-        }
-        button.append(flags);
+      const time = document.createElement("span");
+      time.className = "conversation-time";
+      time.textContent = item.lastMessageAt
+        ? parseServerDate(item.lastMessageAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })
+        : "";
+      line1.append(strong, time);
+      const line2 = document.createElement("span");
+      line2.className = "conversation-line2";
+      const preview = document.createElement("span");
+      preview.className = "conversation-preview";
+      preview.textContent = conversationFallbackText(item);
+      line2.append(preview);
+      if (item.mutedUntil) {
+        const bell = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        bell.setAttribute("viewBox", "0 0 24 24");
+        bell.setAttribute("class", "icon conversation-mute");
+        bell.setAttribute("aria-label", "إشعارات مكتومة");
+        const bellUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        bellUse.setAttribute("href", "#i-bell-off");
+        bell.append(bellUse);
+        line2.append(bell);
       }
+      copy.append(line1, line2);
+      const meta = document.createElement("span");
+      meta.className = "conversation-meta";
+      if (item.pinnedAt) {
+        const pin = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        pin.setAttribute("viewBox", "0 0 24 24");
+        pin.setAttribute("class", "icon conversation-pin");
+        pin.setAttribute("aria-label", "محادثة مثبتة");
+        const pinUse = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        pinUse.setAttribute("href", "#i-pin");
+        pin.append(pinUse);
+        meta.append(pin);
+      }
+      if (hasUnread(item)) {
+        const badge = document.createElement("span");
+        badge.className = "unread-badge";
+        badge.setAttribute("aria-label", "رسائل جديدة");
+        badge.textContent = "•";
+        meta.append(badge);
+      }
+      button.append(avatar, copy, meta);
       button.addEventListener("click", () => {
         if (item.type === "virtual-ai") openAiConversation();
         else if (item.type === "virtual-support") openSupportConversation().catch((error) => status(error.message, true));
@@ -3142,6 +3201,7 @@
 
   async function openConversation(conversation) {
     if (conversation?.type !== "group") hideRotationBanner();
+    markSeen(conversation);
     state.active = conversation;
     state.conversationKey = null;
     state.lastMessagesSignature = null;
@@ -4977,6 +5037,19 @@
       $(id).addEventListener("click", () => closeDialog("#new-group-dialog"));
     }
     $("#conversation-search").addEventListener("input", renderConversations);
+    for (const chip of document.querySelectorAll(".filter-chip[data-filter]")) {
+      chip.addEventListener("click", () => {
+        state.listFilter = chip.dataset.filter || "all";
+        for (const other of document.querySelectorAll(".filter-chip[data-filter]")) {
+          const active = other === chip;
+          other.classList.toggle("active", active);
+          other.setAttribute("aria-pressed", String(active));
+        }
+        renderConversations();
+      });
+    }
+    $("#filter-add").addEventListener("click", () => $("#new-direct").click());
+    $("#chat-fab").addEventListener("click", () => $("#new-direct").click());
     for (const button of document.querySelectorAll(".section-tab, .bottom-nav-tab")) {
       button.addEventListener("click", () => {
         if (state.active) backToConversationList();

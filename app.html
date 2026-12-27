@@ -49,6 +49,10 @@
     <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 9.3-5"/><path d="M18 9.5V14l2 3H8"/><path d="M4 4l16 16"/><path d="M10.5 20a1.8 1.8 0 0 0 3 0"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.1"/></symbol>
     <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c0-3.7 3.1-5.6 7-5.6s7 1.9 7 5.6"/></symbol>
+    <symbol id="i-nav-chats" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></symbol>
+    <symbol id="i-nav-status" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-dasharray="4.6 2.6" stroke-linecap="butt"/></symbol>
+    <symbol id="i-nav-groups" viewBox="0 0 24 24"><circle cx="9.2" cy="8.2" r="3.4"/><path d="M2.6 19.4c0-3 2.9-4.8 6.6-4.8s6.6 1.8 6.6 4.8v.6H2.6z"/><circle cx="17.4" cy="9.6" r="2.6"/><path d="M16.2 14.9c3.1.2 5.6 1.7 5.6 4.5v.6h-4.2v-.6c0-1.9-.6-3.4-1.4-4.5z"/></symbol>
+    <symbol id="i-nav-calls" viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></symbol>
   </svg>
 
   <header class="app-header">
@@ -148,16 +152,29 @@
           <button class="section-tab" id="view-status" type="button" data-view="status" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-status"></use></svg><span>الحالات</span></button>
           <button class="section-tab" id="view-calls" type="button" data-view="calls" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span>المكالمات</span></button>
         </nav>
-        <div class="sidebar-tools">
+        <div class="chat-search-bar">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
           <input id="conversation-search" type="search" placeholder="ابحث في المحادثات">
+        </div>
+        <div class="chat-filters" role="group" aria-label="تصفية المحادثات">
+          <button class="filter-chip active" type="button" data-filter="all" aria-pressed="true">الكل</button>
+          <button class="filter-chip" type="button" data-filter="unread" aria-pressed="false">غير مقروءة</button>
+          <button class="filter-chip" type="button" data-filter="favorite" aria-pressed="false">المفضلة</button>
+          <button class="filter-chip" type="button" data-filter="groups" aria-pressed="false">المجموعات</button>
+          <button class="filter-chip filter-chip-add" type="button" id="filter-add" aria-label="محادثة جديدة">+</button>
+        </div>
+        <div class="sidebar-tools">
           <button id="show-blocks" class="quiet-button">قائمة الحظر</button>
         </div>
+        <button id="chat-fab" class="chat-fab" type="button" aria-label="محادثة جديدة">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+        </button>
         <div id="conversation-list" class="conversation-list" aria-live="polite">
           <p class="empty-state">لا توجد محادثات بعد.</p>
         </div>
       </aside>
 
-      <nav class="mobile-bottom-nav" aria-label="التنقل الرئيسي"><button class="bottom-nav-tab active" type="button" data-view="chats" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span>المحادثات</span></button><button class="bottom-nav-tab" type="button" data-view="groups" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg><span>المجموعات</span></button><button class="bottom-nav-tab" type="button" data-view="status" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-status"></use></svg><span>الحالات</span></button><button class="bottom-nav-tab" type="button" data-view="calls" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span>المكالمات</span></button></nav>
+      <nav class="mobile-bottom-nav" aria-label="التنقل الرئيسي"><button class="bottom-nav-tab active" type="button" data-view="chats" aria-pressed="true"><svg class="icon nav-icon" aria-hidden="true"><use href="#i-nav-chats"></use></svg><span>المحادثات</span></button><button class="bottom-nav-tab" type="button" data-view="groups" aria-pressed="false"><svg class="icon nav-icon" aria-hidden="true"><use href="#i-nav-groups"></use></svg><span>المجموعات</span></button><button class="bottom-nav-tab" type="button" data-view="status" aria-pressed="false"><svg class="icon nav-icon nav-icon-ring" aria-hidden="true"><use href="#i-nav-status"></use></svg><span>الحالات</span></button><button class="bottom-nav-tab" type="button" data-view="calls" aria-pressed="false"><svg class="icon nav-icon" aria-hidden="true"><use href="#i-nav-calls"></use></svg><span>المكالمات</span></button></nav>
       <section class="chat-panel">
         <div id="chat-empty" class="chat-empty">
           <div class="empty-symbol"><img src="assets/app-icon-20261225-192.png" alt="" width="75" height="75"></div>
