@@ -1151,6 +1151,90 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 
 .admin-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
+/* Protection switch on an account row: on or off, visible at a glance. */
+.admin-user-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-user-protected {
+  display: block;
+  margin-top: 3px;
+  color: var(--pc-brand-700);
+  font-weight: 700;
+}
+
+.protect-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--pc-line-strong);
+  border-radius: 999px;
+  background: var(--pc-surface);
+  color: var(--pc-ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, border-color .16s ease;
+}
+
+.protect-switch:disabled { opacity: .6; cursor: progress; }
+
+.protect-switch-track {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--pc-line-strong);
+  transition: background .16s ease;
+}
+
+.protect-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  inset-inline-start: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(6, 42, 45, .25);
+  transition: inset-inline-start .16s ease;
+}
+
+.protect-switch[aria-checked="true"] {
+  background: var(--pc-brand-050);
+  border-color: var(--pc-brand);
+  color: var(--pc-brand-700);
+}
+
+.protect-switch[aria-checked="true"] .protect-switch-track { background: var(--pc-brand); }
+
+.protect-switch[aria-checked="true"] .protect-switch-track::after {
+  inset-inline-start: auto;
+  inset-inline-end: 2px;
+}
+
+body.app-page[data-theme="dark"] .protect-switch {
+  background: rgba(255, 255, 255, .06);
+  border-color: rgba(255, 255, 255, .22);
+  color: #d7f3ef;
+}
+
+body.app-page[data-theme="dark"] .protect-switch[aria-checked="true"] {
+  background: rgba(53, 214, 196, .16);
+  border-color: var(--pc-accent);
+  color: var(--pc-accent-soft);
+}
+
+body.app-page[data-theme="dark"] .admin-user-protected { color: var(--pc-accent-soft); }
+
+
 .admin-ai-messages {
   display: grid;
   gap: 6px;

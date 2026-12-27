@@ -4066,6 +4066,7 @@
     const row = document.createElement("article");
     row.className = "admin-user-row";
     const info = document.createElement("div");
+    info.className = "admin-user-info";
     const name = document.createElement("strong");
     name.textContent = user.username;
     const meta = document.createElement("small");
@@ -4074,11 +4075,54 @@
     meta.textContent = "Private ID: " + user.privateId + " · " + (user.email || "بريد غير متاح") +
       (user.disabledAt ? " · محظور دائمًا" : suspended ? " · موقوف مؤقتًا حتى " + suspendedUntil.toLocaleString("ar-EG") : " · نشط") +
       (user.role ? " · الدور: " + user.role : "") +
-      (user.blockedByAdmin ? " · محظور إداريًا" : "") +
-      (user.protected ? " · محمي" : "");
+      (user.blockedByAdmin ? " · محظور إداريًا" : "");
     info.append(name, meta);
+    if (user.protected) {
+      // One short line under the account: who can still act on it.
+      const protection = document.createElement("small");
+      protection.className = "admin-user-protected";
+      protection.textContent = "محمي — الحظر والإيقاف منك إنت بس.";
+      info.append(protection);
+    }
     const actions = document.createElement("div");
     actions.className = "admin-actions";
+    if (state.adminRole === "admin") {
+      // A switch, not a dialog: he flips protection on and off himself, and the
+      // state is visible on the row without opening anything. Same endpoint the
+      // old button used, and flipping back is the undo.
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "protect-switch";
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", user.protected ? "true" : "false");
+      toggle.setAttribute("aria-label", "حماية حساب " + user.username);
+      const track = document.createElement("span");
+      track.className = "protect-switch-track";
+      track.setAttribute("aria-hidden", "true");
+      const label = document.createElement("span");
+      label.className = "protect-switch-label";
+      label.textContent = user.protected ? "محمي" : "حماية";
+      toggle.append(track, label);
+      toggle.addEventListener("click", async () => {
+        const next = !user.protected;
+        toggle.disabled = true;
+        try {
+          await api("/v1/admin/users/" + user.privateId + (next ? "/protect" : "/unprotect"), {
+            method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" })
+          });
+          status(next
+            ? "تم تفعيل الحماية — الحساب مش هيتحظر ولا يتوقف من أي حد غيرك."
+            : "تم إلغاء الحماية — الحساب رجع زي أي حساب تاني.");
+          await refreshAdminUsers();
+          await refreshAdminAudit();
+        } catch (error) {
+          status(error.message, true);
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+      actions.append(toggle);
+    }
     const conversationsButton = document.createElement("button");
     conversationsButton.className = "quiet-button";
     conversationsButton.textContent = "محادثات المستخدم";
@@ -4147,27 +4191,6 @@
     }
     // Protection stops everyone else from blocking, banning or suspending an
     // account. The primary admin keeps full control over it either way.
-    if (state.adminRole === "admin") {
-      const protectionLabel = user.protected ? "إلغاء الحماية" : "حماية الحساب";
-      const protectionHint = user.protected
-        ? "الحساب محمي: مش هيتحظر أو يتوقف من أي حد غيرك، وإنت لسه تقدر."
-        : "الحماية بتقفل الحظر والإيقاف على أي حد غيرك، وإنت لسه تقدر.";
-      makeAction(protectionLabel, async () => {
-        const question = user.protected
-          ? "ألغي حماية حساب " + user.username + "؟ أي إجراء إداري هيأثر عليه زي أي حساب تاني."
-          : "أحمي حساب " + user.username + "؟ مش هيتحظر ولا يتوقف من أي حد غيرك، وإنت لسه تقدر تحظره أو توقفه.";
-        if (!window.confirm(question)) return;
-        await api("/v1/admin/users/" + user.privateId + (user.protected ? "/unprotect" : "/protect"), {
-          method: "POST", body: JSON.stringify({ reason: "إجراء من لوحة الإدارة" })
-        });
-        user.protected = !user.protected;
-        status(user.protected
-          ? "تم تفعيل الحماية — الحساب مش هيتحظر أو يتوقف من أي حد غيرك."
-          : "تم إلغاء الحماية — الحساب رجع زي أي حساب تاني.");
-        await refreshAdminUsers();
-        await refreshAdminAudit();
-      }, protectionHint);
-    }
     row.append(info, actions);
     return row;
   }
