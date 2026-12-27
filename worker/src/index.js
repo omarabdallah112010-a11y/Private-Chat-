@@ -1759,6 +1759,53 @@ const TURN_PROVIDERS = {
       }
       return { error: "TURN_UNAVAILABLE", upstreamStatus: lastStatus };
     }
+  },
+  turnix: {
+    // Short-lived credentials from Turnix's REST API (free plan, no card).
+    secrets: ["TURNIX_API_TOKEN"],
+    async mint(env) {
+      const upstream = await fetch("https://turnix.io/api/v1/credentials/ice", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + env.TURNIX_API_TOKEN,
+          "content-type": "application/json",
+          accept: "application/json"
+        },
+        body: JSON.stringify({
+          initiator_client: "private-chat",
+          receiver_client: "private-chat",
+          room: "private-chat",
+          ttl: TURN_CREDENTIAL_TTL_SECONDS
+        })
+      });
+      if (!upstream.ok) return { error: "TURN_UNAVAILABLE", upstreamStatus: upstream.status };
+      const data = await upstream.json().catch(() => null);
+      const list = Array.isArray(data?.iceServers) ? data.iceServers : [];
+      const servers = list
+        .filter((item) => item && item.urls && item.username && (item.credential || item.password))
+        .map((item) => ({ urls: item.urls, username: item.username, credential: item.credential || item.password }));
+      return servers.length ? { iceServers: servers } : { error: "TURN_UNAVAILABLE" };
+    }
+  },
+  expressturn: {
+    // ExpressTURN's free plan gives one static set of long term credentials:
+    // server, username, password. Nothing is minted, so nothing runs out.
+    secrets: ["EXPRESSTURN_HOST", "EXPRESSTURN_USERNAME", "EXPRESSTURN_PASSWORD"],
+    async mint(env) {
+      const host = String(env.EXPRESSTURN_HOST || "").trim();
+      if (!host) return { error: "TURN_UNAVAILABLE" };
+      return {
+        iceServers: [{
+          urls: [
+            "turn:" + host + ":80?transport=udp",
+            "turn:" + host + ":443?transport=tcp",
+            "turns:" + host + ":443?transport=tcp"
+          ],
+          username: env.EXPRESSTURN_USERNAME,
+          credential: env.EXPRESSTURN_PASSWORD
+        }]
+      };
+    }
   }
 };
 
@@ -1797,28 +1844,67 @@ function turnProviderName(env) {
   return TURN_PROVIDERS[name] ? name : null;
 }
 
+// Providers can be chained: TURN_CHAIN is a comma separated list of provider
+// names, and every configured one contributes its servers to the same response,
+// so the client gathers relay candidates from all of them and a call keeps
+// working when one provider is down or out of quota. TURN_PROVIDER still works
+// as a single provider chain.
+function turnChain(env) {
+  const raw = String(env.TURN_CHAIN || env.TURN_PROVIDER || "cloudflare");
+  const names = raw.split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
+  const known = names.filter((name) => TURN_PROVIDERS[name]);
+  return known.length ? [...new Set(known)] : null;
+}
+
+function turnProviderReady(provider, env) {
+  const missing = provider.secrets.filter((name) => !env[name]);
+  const notReady = typeof provider.ready === "function" && !provider.ready(env);
+  return !missing.length && !notReady;
+}
+
 // GET /v1/turn/credentials: an authenticated user gets TURN servers for one call.
 // Signed-out callers get 401, a provider that is not configured gets 503 so the
 // client falls back to STUN instead of failing the call.
-async function handleTurnCredentials(request, env) {
-  const identity = await requireIdentity(request, env);
-  const providerName = turnProviderName(env);
-  if (!providerName) return json({ error: "TURN_PROVIDER_UNKNOWN" }, 503);
+async function mintTurnFrom(providerName, env, userId) {
   const provider = TURN_PROVIDERS[providerName];
-  const missing = provider.secrets.filter((name) => !env[name]);
-  const notReady = typeof provider.ready === "function" && !provider.ready(env);
-  if (missing.length || notReady) return json({ error: "TURN_NOT_CONFIGURED", provider: providerName }, 503);
-  const cached = readTurnCache(providerName, identity.userId);
-  if (cached) return json({ ok: true, provider: providerName, ttl: TURN_CREDENTIAL_TTL_SECONDS, iceServers: cached, cached: true });
-  const rate = await reserveTurnUsage(env, identity.userId).catch(() => null);
-  if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
-  if (!rate.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+  if (!turnProviderReady(provider, env)) return { provider: providerName, ok: false, error: "TURN_NOT_CONFIGURED" };
+  const cached = readTurnCache(providerName, userId);
+  if (cached) return { provider: providerName, ok: true, cached: true, iceServers: cached };
+  const started = Date.now();
   let minted;
   try { minted = await provider.mint(env); }
-  catch { return json({ error: "TURN_UNAVAILABLE", provider: providerName }, 502); }
-  if (minted.error) return json({ error: minted.error, provider: providerName, upstreamStatus: minted.upstreamStatus }, 502);
-  writeTurnCache(providerName, identity.userId, minted.iceServers);
-  return json({ ok: true, provider: providerName, ttl: TURN_CREDENTIAL_TTL_SECONDS, iceServers: minted.iceServers });
+  catch { return { provider: providerName, ok: false, error: "TURN_UNAVAILABLE", ms: Date.now() - started }; }
+  const ms = Date.now() - started;
+  if (minted.error) return { provider: providerName, ok: false, error: minted.error, upstreamStatus: minted.upstreamStatus, ms };
+  writeTurnCache(providerName, userId, minted.iceServers);
+  return { provider: providerName, ok: true, iceServers: minted.iceServers, ms };
+}
+
+async function handleTurnCredentials(request, env) {
+  const identity = await requireIdentity(request, env);
+  const chain = turnChain(env);
+  if (!chain) return json({ error: "TURN_PROVIDER_UNKNOWN" }, 503);
+  const configured = chain.filter((name) => turnProviderReady(TURN_PROVIDERS[name], env));
+  if (!configured.length) return json({ error: "TURN_NOT_CONFIGURED", providers: chain }, 503);
+  // Only a provider that actually has to mint spends quota, so a cached answer
+  // does not touch the per-minute budget.
+  if (configured.some((name) => !readTurnCache(name, identity.userId))) {
+    const rate = await reserveTurnUsage(env, identity.userId).catch(() => null);
+    if (!rate) return json({ error: "RATE_LIMIT_STORE_UNAVAILABLE" }, 503);
+    if (!rate.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+  }
+  const results = await Promise.all(chain.map((name) => mintTurnFrom(name, env, identity.userId)));
+  const iceServers = results.flatMap((result) => (result.ok ? result.iceServers : []));
+  const report = results.map((result) => ({
+    provider: result.provider,
+    ok: Boolean(result.ok),
+    cached: Boolean(result.cached),
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.upstreamStatus ? { upstreamStatus: result.upstreamStatus } : {}),
+    ...(result.ms !== undefined ? { ms: result.ms } : {})
+  }));
+  if (!iceServers.length) return json({ error: "TURN_UNAVAILABLE", providers: report }, 502);
+  return json({ ok: true, ttl: TURN_CREDENTIAL_TTL_SECONDS, providers: report, iceServers });
 }
 
 async function handleListCalls(request, env, url) {
