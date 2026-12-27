@@ -1493,9 +1493,12 @@ async function handleListMessages(request, env, conversationId) {
   return json({ ok: true, messages, reads, typing });
 }
 
-const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+// Videos are compressed on the device to fit here; a photo stays far smaller.
+// The JSON body carries two base64 copies (members + admin), so the request body
+// needs roughly 2.74x the file size: 10 MB of video is about 28 MB of JSON.
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENT_CHUNK_CHARS = 200000;
-const MAX_ATTACHMENT_CHUNKS = 40;
+const MAX_ATTACHMENT_CHUNKS = 90;
 
 async function handleCreateAttachment(request, env, conversationId, messageId) {
   const identity = await requireIdentity(request, env);
@@ -1508,7 +1511,7 @@ async function handleCreateAttachment(request, env, conversationId, messageId) {
   ).bind(messageId, conversationId, identity.userId).first();
   if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
   let body;
-  try { body = await readJsonBody(request, 8000000); }
+  try { body = await readJsonBody(request, 34000000); }
   catch (error) { return json({ error: error.message }, 400); }
   const kind = body.kind === "image" || body.kind === "file" ? body.kind : "";
   const mime = typeof body.mime === "string" ? body.mime.trim().slice(0, 100) : "";

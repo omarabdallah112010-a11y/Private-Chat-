@@ -237,6 +237,13 @@
               <button id="voice-cancel" class="voice-recorder-button cancel" type="button">إلغاء</button>
               <button id="voice-send" class="voice-recorder-button send" type="button" aria-label="إرسال الرسالة الصوتية"><svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg></button>
             </div>
+            <div id="upload-progress" class="upload-progress" hidden aria-live="polite">
+              <span id="upload-progress-label" class="upload-progress-label">جارٍ الرفع…</span>
+              <div class="upload-progress-track" role="progressbar" aria-label="تقدم الرفع" aria-valuemin="0" aria-valuemax="100">
+                <div id="upload-progress-fill" class="upload-progress-fill"></div>
+              </div>
+              <button id="upload-cancel" class="quiet-button upload-cancel" type="button">إلغاء</button>
+            </div>
             <div class="send-row">
               <button id="attach-media" class="icon-button attach-button" type="button" aria-label="إرفاق صورة أو ملف"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></button>
               <button id="record-voice" class="icon-button attach-button voice-button" type="button" aria-label="تسجيل رسالة صوتية"><svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg></button>

@@ -129,6 +129,16 @@
   // Media caps agreed with the product owner: 2 MB per item, images and files,
   // video refused. Photos are compressed on the device before they are encrypted.
   const MEDIA_MAX_BYTES = 2 * 1024 * 1024;
+  // WhatsApp's behaviour, done on the device: a picked video is re-encoded down
+  // to a size a phone can actually upload, instead of being refused outright.
+  // The browser can only re-encode in real time through canvas + MediaRecorder,
+  // so a one minute clip takes about a minute to prepare; the progress bar says
+  // so rather than looking frozen.
+  const VIDEO_MAX_BYTES = 10 * 1024 * 1024;
+  const VIDEO_MAX_EDGE = 854;
+  const VIDEO_FPS = 30;
+  const VIDEO_MIN_BITRATE = 400000;
+  const VIDEO_MAX_BITRATE = 2500000;
   const MEDIA_CHUNK_CHARS = 190000;
   const MEDIA_MAX_EDGE = 1600;
   let pendingRegistration = null;
@@ -3754,16 +3764,166 @@
     holder.append(button, bars, time);
   }
 
+  // --- upload progress ---------------------------------------------------
+  const upload = { xhr: null, cancelRequested: false };
+
+  function showUploadProgress(label) {
+    const box = $("#upload-progress");
+    if (!box) return;
+    box.hidden = false;
+    $("#upload-progress-label").textContent = label;
+    $("#upload-progress-fill").style.width = "0%";
+    $("#upload-progress").dataset.state = "running";
+  }
+
+  function updateUploadProgress(percent, label) {
+    const fill = $("#upload-progress-fill");
+    if (fill) fill.style.width = Math.max(0, Math.min(100, percent)) + "%";
+    if (label) $("#upload-progress-label").textContent = label;
+  }
+
+  function hideUploadProgress() {
+    const box = $("#upload-progress");
+    if (box) {
+      box.hidden = true;
+      box.dataset.state = "";
+    }
+    upload.xhr = null;
+    upload.cancelRequested = false;
+  }
+
+  function apiUpload(path, body, { onProgress, signal } = {}) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      upload.xhr = xhr;
+      xhr.open("POST", apiUrl(path), true);
+      xhr.setRequestHeader("content-type", "application/json");
+      if (state.token) xhr.setRequestHeader("authorization", "Bearer " + state.token);
+      xhr.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable && onProgress) onProgress(Math.round((event.loaded / event.total) * 100));
+      });
+      xhr.addEventListener("load", () => {
+        let payload = {};
+        try { payload = JSON.parse(xhr.responseText || "{}"); } catch { payload = {}; }
+        if (xhr.status >= 200 && xhr.status < 300) return resolve(payload);
+        reject(new Error(payload.message || payload.error || "تعذر رفع المرفق (" + xhr.status + ")."));
+      });
+      xhr.addEventListener("error", () => reject(new Error("انقطع الاتصال أثناء رفع المرفق.")));
+      xhr.addEventListener("abort", () => reject(Object.assign(new Error("تم إلغاء الرفع."), { cancelled: true })));
+      if (signal) signal.addEventListener("abort", () => xhr.abort());
+      xhr.send(body);
+    });
+  }
+
+  function cancelUpload() {
+    upload.cancelRequested = true;
+    if (upload.xhr) upload.xhr.abort();
+  }
+
+  // Re-encode a picked video in the page: draw each frame into a canvas, capture
+  // that canvas as a stream, keep the original audio track, and record the pair
+  // with MediaRecorder at a bitrate chosen from the clip length so the result
+  // lands near VIDEO_MAX_BYTES.
+  async function compressVideo(file, { onProgress, shouldCancel } = {}) {
+    const supported = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
+      .find((type) => window.MediaRecorder && MediaRecorder.isTypeSupported(type));
+    if (!supported || typeof HTMLMediaElement.prototype.captureStream !== "function") {
+      throw new Error("المتصفح ده مش قادر يضغط الفيديو. جرّب من متصفح تاني أو ابعت المقطع كملف.");
+    }
+    const video = document.createElement("video");
+    video.playsInline = true;
+    video.muted = false;
+    video.volume = 0; // record the audio track without playing it out loud
+    video.src = URL.createObjectURL(file);
+    await new Promise((resolve, reject) => {
+      video.addEventListener("loadedmetadata", resolve, { once: true });
+      video.addEventListener("error", () => reject(new Error("تعذر قراءة الفيديو.")), { once: true });
+    });
+    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    if (!duration) throw new Error("تعذر تحديد مدة الفيديو.");
+
+    const scale = Math.min(1, VIDEO_MAX_EDGE / Math.max(video.videoWidth || 0, video.videoHeight || 0));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(2, Math.round((video.videoWidth || 640) * scale / 2) * 2);
+    canvas.height = Math.max(2, Math.round((video.videoHeight || 360) * scale / 2) * 2);
+    const context = canvas.getContext("2d");
+    const targetBits = (VIDEO_MAX_BYTES * 8) / duration;
+    const videoBitsPerSecond = Math.max(VIDEO_MIN_BITRATE, Math.min(VIDEO_MAX_BITRATE, Math.round(targetBits)));
+
+    const canvasStream = canvas.captureStream(VIDEO_FPS);
+    const source = video.captureStream ? video.captureStream() : null;
+    const audioTracks = source ? source.getAudioTracks() : [];
+    const stream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
+    const chunks = [];
+    const recorder = new MediaRecorder(stream, { mimeType: supported, videoBitsPerSecond, audioBitsPerSecond: 96000 });
+    recorder.addEventListener("dataavailable", (event) => { if (event.data && event.data.size) chunks.push(event.data); });
+
+    const stopped = new Promise((resolve) => recorder.addEventListener("stop", resolve, { once: true }));
+    let frameHandle = null;
+    const drawFrame = () => {
+      if (video.paused || video.ended) return;
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      if (onProgress) onProgress(Math.min(99, Math.round((video.currentTime / duration) * 100)));
+      frameHandle = requestAnimationFrame(drawFrame);
+    };
+
+    try {
+      recorder.start(1000);
+      await video.play();
+      drawFrame();
+      await new Promise((resolve, reject) => {
+        const check = setInterval(() => {
+          if (shouldCancel && shouldCancel()) {
+            clearInterval(check);
+            reject(Object.assign(new Error("تم إلغاء تجهيز الفيديو."), { cancelled: true }));
+          }
+        }, 250);
+        video.addEventListener("ended", () => { clearInterval(check); resolve(); }, { once: true });
+      });
+    } finally {
+      if (frameHandle) cancelAnimationFrame(frameHandle);
+      if (recorder.state !== "inactive") recorder.stop();
+      await stopped;
+      for (const track of stream.getTracks()) track.stop();
+      if (source) for (const track of source.getTracks()) track.stop();
+      video.pause();
+      URL.revokeObjectURL(video.src);
+    }
+
+    const blob = new Blob(chunks, { type: supported.split(";")[0] });
+    if (!blob.size) throw new Error("تعذر تجهيز الفيديو.");
+    return blob;
+  }
+
   async function sendMediaFile(file) {
     if (!state.active || state.active.type === "virtual-ai") return;
-    if (file.type.startsWith("video/")) {
-      return status("الفيديو غير مدعوم حاليًا. ابعت صورة أو ملف.", true);
-    }
+    const isVideo = file.type.startsWith("video/");
     const isImage = file.type.startsWith("image/");
-    status("جارٍ تجهيز المرفق…");
-    const blob = isImage ? await compressImage(file) : file;
-    if (blob.size > MEDIA_MAX_BYTES) {
-      return status("حجم المرفق أكبر من 2 ميجابايت.", true);
+    let blob = file;
+    if (isVideo) {
+      showUploadProgress("جارٍ تجهيز الفيديو…");
+      try {
+        blob = await compressVideo(file, {
+          onProgress: (percent) => updateUploadProgress(percent, "جارٍ ضغط الفيديو… " + percent + "%"),
+          shouldCancel: () => upload.cancelRequested
+        });
+      } catch (error) {
+        hideUploadProgress();
+        if (error.cancelled) return status("تم إلغاء إرسال الفيديو.");
+        return status(error.message, true);
+      }
+      updateUploadProgress(100, "الفيديو جاهز · " + (blob.size / (1024 * 1024)).toFixed(1) + " ميجابايت");
+      if (blob.size > VIDEO_MAX_BYTES) {
+        hideUploadProgress();
+        return status("الفيديو لسه كبير بعد الضغط (" + (blob.size / (1024 * 1024)).toFixed(1) +
+          " ميجابايت). أقصى حجم " + Math.round(VIDEO_MAX_BYTES / (1024 * 1024)) + " ميجابايت — جرّب مقطع أقصر.", true);
+      }
+    } else {
+      status("جارٍ تجهيز المرفق…");
+      blob = isImage ? await compressImage(file) : file;
+      if (blob.size > MEDIA_MAX_BYTES) {
+        return status("حجم المرفق أكبر من 2 ميجابايت.", true);
+      }
     }
     const key = await getConversationKey(state.active);
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -3776,24 +3936,36 @@
     const sent = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages", {
       method: "POST", body: JSON.stringify({ ...payload, ...adminText })
     });
-    await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages/" +
-      encodeURIComponent(sent.message.id) + "/attachments", {
-      method: "POST",
-      body: JSON.stringify({
-        kind: isImage ? "image" : "file",
-        mime: blob.type || file.type || "application/octet-stream",
-        byteSize: bytes.length,
-        nonce: b64(nonce),
-        cryptoVersion: 1,
-        chunks: splitBase64(b64(sealed), MEDIA_CHUNK_CHARS),
-        admin: adminCopy ? {
-          salt: adminCopy.salt,
-          nonce: adminCopy.nonce,
-          ephemeralPublicKey: adminCopy.ephemeralPublicKey,
-          chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS)
-        } : { chunks: [] }
-      })
+    const attachmentBody = JSON.stringify({
+      kind: isImage ? "image" : "file",
+      mime: blob.type || file.type || "application/octet-stream",
+      byteSize: bytes.length,
+      nonce: b64(nonce),
+      cryptoVersion: 1,
+      chunks: splitBase64(b64(sealed), MEDIA_CHUNK_CHARS),
+      admin: adminCopy ? {
+        salt: adminCopy.salt,
+        nonce: adminCopy.nonce,
+        ephemeralPublicKey: adminCopy.ephemeralPublicKey,
+        chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS)
+      } : { chunks: [] }
     });
+    if (isVideo) {
+      showUploadProgress("جارٍ رفع الفيديو…");
+      updateUploadProgress(0, "جارٍ رفع الفيديو…");
+    }
+    try {
+      await apiUpload("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages/" +
+        encodeURIComponent(sent.message.id) + "/attachments", attachmentBody, {
+        onProgress: (percent) => {
+          if (isVideo) updateUploadProgress(percent, "جارٍ رفع الفيديو… " + percent + "%");
+        }
+      });
+    } catch (error) {
+      if (isVideo) hideUploadProgress();
+      throw error;
+    }
+    if (isVideo) hideUploadProgress();
     $("#message-input").value = "";
     clearReply();
     status("تم إرسال المرفق.");
@@ -3825,6 +3997,17 @@
       holder.replaceChildren();
       if (attachment.kind !== "image" && (attachment.mime || "").startsWith("audio/")) {
         renderVoiceBubble(holder, url, attachment);
+        return;
+      }
+      if ((attachment.mime || "").startsWith("video/")) {
+        holder.classList.add("is-video");
+        const player = document.createElement("video");
+        player.src = url;
+        player.controls = true;
+        player.playsInline = true;
+        player.preload = "metadata";
+        player.setAttribute("aria-label", "فيديو مرفق");
+        holder.append(player);
         return;
       }
       if (attachment.kind === "image") {
@@ -5251,6 +5434,12 @@
     });
     setInterval(() => { checkIncomingCall().catch(() => {}); }, 3000);
     $("#attach-media").addEventListener("click", () => $("#media-input").click());
+    const cancelButton = $("#upload-cancel");
+    if (cancelButton) cancelButton.addEventListener("click", () => {
+      cancelUpload();
+      hideUploadProgress();
+      status("تم إلغاء الإرسال.");
+    });
     $("#media-input").addEventListener("change", (event) => {
       const file = event.target.files && event.target.files[0];
       event.target.value = "";

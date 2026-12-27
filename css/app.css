@@ -1913,6 +1913,48 @@ body.app-page[data-theme="dark"] .app-menu {
   gap: 8px;
 }
 
+.upload-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--pc-line);
+  border-radius: 12px;
+  background: var(--pc-surface-2);
+}
+
+.upload-progress[hidden] { display: none; }
+
+.upload-progress-label { font-size: 12.5px; color: var(--pc-ink-2); }
+
+.upload-progress-track {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--pc-line);
+  overflow: hidden;
+}
+
+.upload-progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--pc-brand), var(--pc-accent));
+  transition: width .18s ease;
+}
+
+.upload-cancel { justify-self: end; font-size: 12px; }
+
+.bubble-media video {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  border-radius: 12px;
+  background: #04262a;
+}
+
 .send-row {
   display: flex;
   align-items: center;
