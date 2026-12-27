@@ -2905,3 +2905,18 @@ body[data-theme="dark"] .group-member-remove {
 .admin-archive-media { display: grid; gap: 8px; margin-top: 10px; justify-items: start; }
 .admin-archive-media img { display: block; max-width: min(520px, 100%); border-radius: 14px; }
 .admin-archive-media-failure { color: #b42318; }
+
+#app-status .status-action {
+    margin-inline-start: 12px;
+    padding: 6px 12px;
+    border: 1px solid rgba(255, 255, 255, .55);
+    border-radius: 999px;
+    background: transparent;
+    color: #ffffff;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+#app-status .status-action:active { background: rgba(255, 255, 255, .18); }
