@@ -1,0 +1,15 @@
+{
+  "name": "@privatechat/mic-permission",
+  "version": "1.0.0",
+  "description": "Declares the microphone permission Private Chat voice calls need, and opens the app settings page when it is denied.",
+  "private": true,
+  "files": [
+    "android/src/main/",
+    "android/build.gradle"
+  ],
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}

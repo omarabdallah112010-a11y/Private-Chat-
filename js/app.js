@@ -122,6 +122,39 @@
     state.statusTimer = setTimeout(() => node.classList.remove("visible"), 4200);
   }
 
+  // Android blocks getUserMedia until RECORD_AUDIO is both declared and granted.
+  // The native plugin in plugins/mic-permission opens this app's settings page;
+  // in a browser there is nothing to open, so the message stays as it was.
+  function canOpenAppSettings() {
+    return !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.MicPermission
+      && window.Capacitor.Plugins.MicPermission.openSettings);
+  }
+
+  async function openAppSettings() {
+    if (!canOpenAppSettings()) return;
+    try {
+      await window.Capacitor.Plugins.MicPermission.openSettings();
+    } catch {
+      // Nothing else to offer; the written instructions above still stand.
+    }
+  }
+
+  // Appends the shortcut to the toast that status() just filled, and keeps that
+  // toast on screen long enough to tap.
+  function offerMicrophoneSettings() {
+    if (!canOpenAppSettings()) return;
+    const node = $("#app-status");
+    if (!node || node.querySelector(".status-action")) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "status-action";
+    button.textContent = "افتح إعدادات التطبيق";
+    button.addEventListener("click", openAppSettings);
+    node.append(button);
+    clearTimeout(state.statusTimer);
+    state.statusTimer = setTimeout(() => node.classList.remove("visible"), 9000);
+  }
+
   function apiUrl(path) {
     if (!state.api) throw new Error("عنوان خادم Private Chat غير مضبوط في هذه النسخة.");
     return state.api.replace(/\/+$/, "") + path;
@@ -1748,7 +1781,11 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     } catch (error) {
-      throw new Error(describeMicrophoneError(error));
+      const wrapped = new Error(describeMicrophoneError(error));
+      // A blocked permission is the one failure the user can fix themselves, so
+      // it is marked here and offered the settings shortcut where it surfaces.
+      wrapped.microphoneBlocked = !!error && (error.name === "NotAllowedError" || error.name === "SecurityError");
+      throw wrapped;
     }
     call.stream = stream;
     return stream;
@@ -1785,6 +1822,7 @@
       if (call.id) await endVoiceCall("end");
       else await teardownCall();
       status("تعذر بدء المكالمة: " + (error.message || "خطأ غير معروف"), true);
+      if (error.microphoneBlocked) offerMicrophoneSettings();
     }
   }
 
@@ -3300,6 +3338,7 @@
       voice.timer = setInterval(updateVoiceTimer, 250);
     } catch (error) {
       status("تعذر بدء التسجيل: " + (error.message || "تحقق من صلاحية الميكروفون"), true);
+      if (error && (error.name === "NotAllowedError" || error.name === "SecurityError")) offerMicrophoneSettings();
       await stopVoiceRecording(false);
     }
   }
