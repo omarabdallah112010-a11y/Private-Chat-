@@ -177,41 +177,6 @@ if MANIFEST.is_file():
 else:
     print(f"  POST_NOTIFICATIONS permission: skipped, no manifest at {MANIFEST}")
 
-# Stamp the build number onto the APK. The Capacitor template hard-codes
-# versionCode 1 and versionName "1.0", so every APK ever built looked identical
-# to Android, and a second upload to Play with versionCode 1 is rejected.
-# versionName is the release version the web bundle reports; versionCode is that
-# same version packed into one growing integer. A shallow CI checkout has no
-# commit history to count, so the version string is the only safe source.
-BUILD_GRADLE = APP_DIR / "build.gradle"
-BUILD_INFO = ROOT / "www" / "js" / "app-build-info.js"
-if BUILD_GRADLE.is_file():
-    version_name = None
-    if BUILD_INFO.is_file():
-        match = re.search(r'PRIVATE_CHAT_BUILD_VERSION\s*=\s*"([^"]+)"', BUILD_INFO.read_text(encoding="utf-8"))
-        if match:
-            version_name = match.group(1)
-    version_code = None
-    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version_name or "")
-    if numbers:
-        major, minor, patch = (int(part) for part in numbers.groups())
-        if minor < 100 and patch < 10000:
-            version_code = major * 1000000 + minor * 10000 + patch
-
-    gradle_text = BUILD_GRADLE.read_text(encoding="utf-8")
-    original_gradle = gradle_text
-    if version_code:
-        gradle_text = re.sub(r"versionCode\s+\d+", f"versionCode {version_code}", gradle_text, count=1)
-    if version_name:
-        gradle_text = re.sub(r'versionName\s+"[^"]*"', f'versionName "{version_name}"', gradle_text, count=1)
-    found_stamp = re.search(r"versionCode\s+\d+", original_gradle) or re.search(r'versionName\s+"[^"]*"', original_gradle)
-    if not found_stamp:
-        print("  version stamp: skipped, no versionCode/versionName line in build.gradle")
-    else:
-        if gradle_text != original_gradle:
-            BUILD_GRADLE.write_text(gradle_text, encoding="utf-8")
-        print(f"  version stamp: versionCode {version_code or '(unchanged)'}, versionName {version_name or '(unchanged)'}")
-
 if SERVICES_SOURCE.is_file():
     SERVICES_TARGET.write_bytes(SERVICES_SOURCE.read_bytes())
     print(f"  google-services.json: copied to {SERVICES_TARGET}")
