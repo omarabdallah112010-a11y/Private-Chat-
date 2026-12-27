@@ -2718,6 +2718,22 @@
         }).catch(() => { /* registration is best effort */ });
       });
       push.addListener("registrationError", () => { /* nothing to show the user */ });
+      // Android does not draw a notification while the app is in the foreground,
+      // so a message that arrives while he is reading would otherwise be silent.
+      // The server cannot send message text, so the title is all there is: it
+      // already reads "رسالة جديدة من <name>".
+      push.addListener("pushNotificationReceived", (notification) => {
+        const data = (notification && notification.data) || {};
+        const conversationId = typeof data.conversationId === "string" ? data.conversationId : "";
+        const title = typeof notification?.title === "string" && notification.title
+          ? notification.title
+          : "رسالة جديدة";
+        status(title);
+        refreshConversations().catch(() => {});
+        if (conversationId && state.active && state.active.id === conversationId) {
+          renderMessages().catch(() => {});
+        }
+      });
       push.addListener("pushNotificationActionPerformed", (action) => {
         const conversationId = action?.notification?.data?.conversationId;
         if (!conversationId) return;
