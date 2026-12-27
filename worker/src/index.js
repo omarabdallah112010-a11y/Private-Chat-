@@ -1494,6 +1494,7 @@ async function handleCreateAttachment(request, env, conversationId, messageId) {
   const admin = body.admin && typeof body.admin === "object" ? body.admin : {};
   const adminChunks = Array.isArray(admin.chunks) ? admin.chunks : [];
   const adminSalt = typeof admin.salt === "string" ? admin.salt : "";
+  const adminNonce = typeof admin.nonce === "string" ? admin.nonce : "";
   const adminKey = admin.ephemeralPublicKey;
   const validAdminKey = adminKey && adminKey.kty === "EC" && adminKey.crv === "P-256" &&
     typeof adminKey.x === "string" && /^[A-Za-z0-9_-]{40,50}$/.test(adminKey.x) &&
@@ -1507,13 +1508,20 @@ async function handleCreateAttachment(request, env, conversationId, messageId) {
       chunks.length < 1 || chunks.length > MAX_ATTACHMENT_CHUNKS || !chunks.every(chunkOk) ||
       adminChunks.length > MAX_ATTACHMENT_CHUNKS ||
       (adminChunks.length > 0 && (!adminChunks.every(chunkOk) ||
-        !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) || !validAdminKey))) {
+        !/^[A-Za-z0-9_-]{20,64}$/.test(adminSalt) ||
+        !/^[A-Za-z0-9_-]{16,128}$/.test(adminNonce) || !validAdminKey))) {
     return json({ error: "INVALID_ATTACHMENT" }, 400);
   }
   const attachmentId = crypto.randomUUID();
+  const adminEnvelope = adminChunks.length ? {
+    salt: adminSalt, nonce: adminNonce,
+    ephemeralPublicKey: JSON.stringify({ kty: adminKey.kty, crv: adminKey.crv, x: adminKey.x, y: adminKey.y })
+  } : { salt: null, nonce: null, ephemeralPublicKey: null };
   const statements = [env.DB.prepare(
-    "INSERT INTO message_attachments (id, message_id, kind, mime, byte_size, nonce, crypto_version) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  ).bind(attachmentId, messageId, kind, mime, byteSize, nonce, cryptoVersion)];
+    "INSERT INTO message_attachments (id, message_id, kind, mime, byte_size, nonce, crypto_version, " +
+    "admin_salt, admin_ephemeral_public_key, admin_nonce) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(attachmentId, messageId, kind, mime, byteSize, nonce, cryptoVersion,
+    adminEnvelope.salt, adminEnvelope.ephemeralPublicKey, adminEnvelope.nonce)];
   chunks.forEach((chunk, index) => {
     statements.push(env.DB.prepare(
       "INSERT INTO attachment_chunks (attachment_id, position, ciphertext, admin_ciphertext) VALUES (?, ?, ?, ?)"
@@ -1546,7 +1554,7 @@ async function handleGetAttachments(request, env, conversationId, messageId) {
   if (hiddenForMe) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
   const rows = await env.DB.prepare(
     "SELECT a.id, a.kind, a.mime, a.byte_size AS byteSize, a.nonce, a.crypto_version AS cryptoVersion, " +
-    "c.position, c.ciphertext, c.admin_ciphertext AS adminCiphertext " +
+    "c.position, c.ciphertext " +
     "FROM message_attachments a JOIN attachment_chunks c ON c.attachment_id = a.id " +
     "WHERE a.message_id = ? ORDER BY a.created_at, c.position"
   ).bind(messageId).all();
@@ -1555,12 +1563,10 @@ async function handleGetAttachments(request, env, conversationId, messageId) {
     if (!byId.has(row.id)) {
       byId.set(row.id, {
         id: row.id, kind: row.kind, mime: row.mime, byteSize: row.byteSize,
-        nonce: row.nonce, cryptoVersion: row.cryptoVersion, chunks: [], adminChunks: []
+        nonce: row.nonce, cryptoVersion: row.cryptoVersion, chunks: []
       });
     }
-    const item = byId.get(row.id);
-    item.chunks.push(row.ciphertext);
-    item.adminChunks.push(row.adminCiphertext);
+    byId.get(row.id).chunks.push(row.ciphertext);
   }
   return json({ ok: true, attachments: [...byId.values()] });
 }
@@ -3462,6 +3468,27 @@ async function handleAdminConversationMessages(request, env, conversationId) {
   }
   const messages = (result.results || []).reverse();
   if (!messages.length) return json({ ok: true, messages: [], hasMore: false, nextCursor: null });
+  // Metadata only: whether an image can be opened is decided here, the key
+  // material itself is served one attachment at a time by its own audited route.
+  const messageIds = messages.map(message => message.id);
+  const attachmentRows = await env.DB.prepare(
+    "SELECT a.message_id AS messageId, a.id, a.kind, a.mime, a.byte_size AS byteSize, a.nonce, " +
+    "a.crypto_version AS cryptoVersion, a.admin_salt AS adminSalt, " +
+    "a.admin_ephemeral_public_key AS adminEphemeralPublicKey, a.admin_nonce AS adminNonce, " +
+    "(SELECT COUNT(*) FROM attachment_chunks c WHERE c.attachment_id = a.id) AS chunkCount " +
+    "FROM message_attachments a WHERE a.message_id IN (" + messageIds.map(() => "?").join(",") + ") " +
+    "ORDER BY a.created_at ASC, a.id ASC"
+  ).bind(...messageIds).all();
+  const attachmentsByMessage = new Map();
+  for (const row of attachmentRows.results || []) {
+    if (!attachmentsByMessage.has(row.messageId)) attachmentsByMessage.set(row.messageId, []);
+    attachmentsByMessage.get(row.messageId).push({
+      id: row.id, kind: row.kind, mime: row.mime, byteSize: row.byteSize,
+      chunkCount: row.chunkCount,
+      adminReadable: !!(row.adminSalt && row.adminEphemeralPublicKey && row.adminNonce && row.chunkCount)
+    });
+  }
+  for (const message of messages) message.attachments = attachmentsByMessage.get(message.id) || [];
   await writeAdminAudit(env, admin.userId, null, "admin_message_access", reason, {
     conversationId, messageCount: messages.length, olderPage: !!(beforeCreatedAt && beforeId)
   });
@@ -3472,6 +3499,48 @@ async function handleAdminConversationMessages(request, env, conversationId) {
   });
 }
 
+
+// One attachment, decrypted by the administrator's own key. Same guard as the
+// text archive: primary admin, a written reason, and an audit row for every read.
+async function handleAdminAttachmentChunks(request, env, conversationId, messageId) {
+  let admin;
+  try { admin = await requirePrimaryAdmin(request, env); }
+  catch (error) { return json({ error: error.message === "UNAUTHORIZED" ? "UNAUTHORIZED" : "ADMIN_FORBIDDEN" }, error.message === "UNAUTHORIZED" ? 401 : 403); }
+  let body;
+  try { body = await readJsonBody(request, 4096); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
+  if (reason.length < 5) return json({ error: "ADMIN_ACCESS_REASON_REQUIRED" }, 400);
+  const message = await env.DB.prepare(
+    "SELECT id FROM encrypted_messages WHERE id = ? AND conversation_id = ? AND deleted_at IS NULL"
+  ).bind(messageId, conversationId).first();
+  if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404);
+  const rows = await env.DB.prepare(
+    "SELECT a.id, a.kind, a.mime, a.byte_size AS byteSize, a.nonce, a.crypto_version AS cryptoVersion, " +
+    "a.admin_salt AS adminSalt, a.admin_ephemeral_public_key AS adminEphemeralPublicKey, a.admin_nonce AS adminNonce, " +
+    "c.position, c.admin_ciphertext AS adminCiphertext " +
+    "FROM message_attachments a LEFT JOIN attachment_chunks c ON c.attachment_id = a.id " +
+    "WHERE a.message_id = ? ORDER BY a.created_at, a.id, c.position"
+  ).bind(messageId).all();
+  const byId = new Map();
+  for (const row of rows.results || []) {
+    if (!byId.has(row.id)) {
+      byId.set(row.id, {
+        id: row.id, kind: row.kind, mime: row.mime, byteSize: row.byteSize, nonce: row.nonce,
+        cryptoVersion: row.cryptoVersion, adminSalt: row.adminSalt,
+        adminEphemeralPublicKey: row.adminEphemeralPublicKey, adminNonce: row.adminNonce,
+        adminChunks: []
+      });
+    }
+    if (row.adminCiphertext) byId.get(row.id).adminChunks.push(row.adminCiphertext);
+  }
+  const attachments = [...byId.values()];
+  if (!attachments.length) return json({ error: "ATTACHMENT_NOT_FOUND" }, 404);
+  await writeAdminAudit(env, admin.userId, null, "admin_attachment_access", reason, {
+    conversationId, messageId, attachmentCount: attachments.length
+  });
+  return json({ ok: true, messageId, attachments });
+}
 
 // Every earlier version of a message, for the archive. Admin only, and it writes
 // the same audit row the archive read writes, because it is the same private text.
@@ -3598,6 +3667,10 @@ async function handleAdminRoute(request, env, url) {
   if (path === "/v1/admin/conversations" && request.method === "GET") return handleAdminConversations(request, env);
   let archiveMatch = path.match(/^\/v1\/admin\/conversations\/([^/]+)\/messages$/);
   if (archiveMatch && request.method === "POST") return handleAdminConversationMessages(request, env, decodeURIComponent(archiveMatch[1]));
+  let adminAttachmentMatch = path.match(/^\/v1\/admin\/conversations\/([^/]+)\/messages\/([^/]+)\/attachments$/);
+  if (adminAttachmentMatch && request.method === "POST") {
+    return handleAdminAttachmentChunks(request, env, decodeURIComponent(adminAttachmentMatch[1]), decodeURIComponent(adminAttachmentMatch[2]));
+  }
   let editsMatch = path.match(/^\/v1\/admin\/conversations\/([^/]+)\/messages\/([^/]+)\/edits$/);
   if (editsMatch && request.method === "POST") {
     return handleAdminMessageEdits(request, env, decodeURIComponent(editsMatch[1]), decodeURIComponent(editsMatch[2]));

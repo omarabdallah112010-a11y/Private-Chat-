@@ -719,6 +719,7 @@
     return {
       ciphertext: b64(new Uint8Array(sealed)),
       salt: b64(salt),
+      nonce: b64(nonce),
       ephemeralPublicKey: { kty: "EC", crv: "P-256", x: publicJwk.x, y: publicJwk.y }
     };
   }
@@ -763,10 +764,12 @@
     };
   }
 
-  async function decryptAdminMessage(message) {
+  // The administrator archive key is derived the same way for a message copy and
+  // for an attachment copy: ECDH against the sender's ephemeral key, then HKDF.
+  async function deriveAdminArchiveKey(adminSalt, adminEphemeralPublicKey) {
     if (!state.identityPrivateKey) throw new Error("مفتاح الإدارة غير متاح على هذا الجهاز.");
-    const ephemeralJwk = typeof message.adminEphemeralPublicKey === "string"
-      ? JSON.parse(message.adminEphemeralPublicKey) : message.adminEphemeralPublicKey;
+    const ephemeralJwk = typeof adminEphemeralPublicKey === "string"
+      ? JSON.parse(adminEphemeralPublicKey) : adminEphemeralPublicKey;
     const ephemeralPublicKey = await crypto.subtle.importKey(
       "jwk", ephemeralJwk, { name: "ECDH", namedCurve: "P-256" }, false, []
     );
@@ -774,14 +777,37 @@
       { name: "ECDH", public: ephemeralPublicKey }, state.identityPrivateKey, 256
     );
     const material = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
-    const key = await crypto.subtle.deriveKey(
-      { name: "HKDF", hash: "SHA-256", salt: unb64(message.adminSalt), info: encoder.encode("PrivateChat admin archive v1") },
+    return crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: unb64(adminSalt), info: encoder.encode("PrivateChat admin archive v1") },
       material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
     );
+  }
+
+  async function decryptAdminMessage(message) {
+    const key = await deriveAdminArchiveKey(message.adminSalt, message.adminEphemeralPublicKey);
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: unb64(message.adminNonce) }, key, unb64(message.adminCiphertext)
     );
     return decoder.decode(plain);
+  }
+
+  // An image or a voice note the archive was allowed to keep. Fetched one at a
+  // time, because each read is audited and only the administrator can open it.
+  async function loadAdminAttachment(context, attachment) {
+    const data = await api("/v1/admin/conversations/" + encodeURIComponent(context.conversationId) +
+      "/messages/" + encodeURIComponent(attachment.messageId) + "/attachments", {
+      method: "POST", body: JSON.stringify({ reason: context.reason })
+    });
+    const item = (data.attachments || []).find((entry) => entry.id === attachment.id);
+    if (!item) throw new Error("المرفق غير متاح.");
+    if (!item.adminSalt || !item.adminEphemeralPublicKey || !item.adminNonce || !(item.adminChunks || []).length) {
+      throw new Error("المرفق ده اتبعت قبل ما الأرشيف يحتفظ بمفتاحه، فمش ممكن يتفتح.");
+    }
+    const key = await deriveAdminArchiveKey(item.adminSalt, item.adminEphemeralPublicKey);
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(item.adminNonce) }, key, unb64(item.adminChunks.join(""))
+    );
+    return URL.createObjectURL(new Blob([plain], { type: item.mime || "application/octet-stream" }));
   }
 
   async function refreshConversations() {
@@ -3338,6 +3364,7 @@
         chunks: splitBase64(b64(sealed), MEDIA_CHUNK_CHARS),
         admin: adminCopy ? {
           salt: adminCopy.salt,
+          nonce: adminCopy.nonce,
           ephemeralPublicKey: adminCopy.ephemeralPublicKey,
           chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS)
         } : { chunks: [] }
@@ -3443,6 +3470,7 @@
         chunks: splitBase64(b64(sealed), MEDIA_CHUNK_CHARS),
         admin: adminCopy ? {
           salt: adminCopy.salt,
+          nonce: adminCopy.nonce,
           ephemeralPublicKey: adminCopy.ephemeralPublicKey,
           chunks: splitBase64(adminCopy.ciphertext, MEDIA_CHUNK_CHARS)
         } : { chunks: [] }
@@ -4146,6 +4174,51 @@
       meta.textContent = parseServerDate(message.createdAt).toLocaleString("ar-EG");
       if (message.editedAt) meta.textContent += " · تم التعديل";
       bubble.append(sender, content, meta);
+      const media = (message.attachments || []).filter(item => item.kind === "image" || item.kind === "file");
+      if (media.length) {
+        const holder = document.createElement("div");
+        holder.className = "admin-archive-media";
+        for (const attachment of media) {
+          if (!attachment.adminReadable) {
+            const note = document.createElement("small");
+            note.textContent = "مرفق من قبل تفعيل أرشيف الوسائط، مش ممكن يتفتح بالمفتاح الإداري.";
+            holder.append(note);
+            continue;
+          }
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "quiet-button";
+          open.textContent = attachment.kind === "image" ? "اعرض الصورة" : "اعرض الملف";
+          const target = document.createElement("div");
+          open.addEventListener("click", async () => {
+            open.disabled = true;
+            try {
+              const url = await loadAdminAttachment(context, { ...attachment, messageId: message.id });
+              target.replaceChildren();
+              if (attachment.kind === "image") {
+                const img = document.createElement("img");
+                img.src = url;
+                img.alt = "صورة من المحادثة";
+                target.append(img);
+              } else {
+                const link = document.createElement("a");
+                link.href = url;
+                link.textContent = "تنزيل الملف";
+                target.append(link);
+              }
+            } catch (error) {
+              const note = document.createElement("small");
+              note.className = "admin-archive-media-failure";
+              note.textContent = error.message || "تعذر فتح المرفق.";
+              target.replaceChildren(note);
+            } finally {
+              open.disabled = false;
+            }
+          });
+          holder.append(open, target);
+        }
+        bubble.append(holder);
+      }
       if (message.editedAt) bubble.append(buildAdminEditHistory(context, message));
       fragment.append(bubble);
     }

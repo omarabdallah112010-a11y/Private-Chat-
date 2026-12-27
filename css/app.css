@@ -2901,3 +2901,7 @@ body[data-theme="dark"] .group-member-remove {
 /* A message on a key this device does not have */
 .chat-message .needs-keys { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #6b4a11; font-size: 13px; }
 .needs-keys-button { padding: 4px 10px; font-size: 12px; }
+
+.admin-archive-media { display: grid; gap: 8px; margin-top: 10px; justify-items: start; }
+.admin-archive-media img { display: block; max-width: min(520px, 100%); border-radius: 14px; }
+.admin-archive-media-failure { color: #b42318; }
