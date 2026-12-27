@@ -1939,7 +1939,7 @@ async function handleListCalls(request, env, url) {
   const limit = Number.isFinite(requested) ? Math.min(100, Math.max(1, requested)) : 50;
   const rows = await env.DB.prepare(
     "SELECT c.id, c.conversation_id AS conversationId, c.caller_id AS callerId, c.callee_id AS calleeId, " +
-    "c.status, c.created_at AS createdAt, c.answered_at AS answeredAt, c.ended_at AS endedAt, " +
+    "c.status, c.media, c.created_at AS createdAt, c.answered_at AS answeredAt, c.ended_at AS endedAt, " +
     "CASE WHEN c.caller_id = ? THEN c.callee_id ELSE c.caller_id END AS peerId " +
     "FROM calls c WHERE (c.caller_id = ? OR c.callee_id = ?) " +
     "ORDER BY c.created_at DESC LIMIT ?"
@@ -1983,7 +1983,7 @@ const CALL_RING_SECONDS = 45;
 async function loadCall(env, callId, userId) {
   const call = await env.DB.prepare(
     "SELECT id, conversation_id AS conversationId, caller_id AS callerId, callee_id AS calleeId, " +
-    "status, created_at AS createdAt, answered_at AS answeredAt, ended_at AS endedAt " +
+    "status, media, created_at AS createdAt, answered_at AS answeredAt, ended_at AS endedAt " +
     "FROM calls WHERE id = ?"
   ).bind(callId).first();
   if (!call) return null;
@@ -2005,6 +2005,8 @@ async function handleStartCall(request, env) {
   catch (error) { return json({ error: error.message }, 400); }
   const conversationId = typeof body.conversationId === "string" ? body.conversationId.trim() : "";
   if (!conversationId || conversationId.length > 80) return json({ error: "INVALID_CONVERSATION_ID" }, 400);
+  // Voice is the default so an older client keeps working unchanged.
+  const media = body.media === "video" ? "video" : "voice";
   const conversation = await env.DB.prepare(
     "SELECT id, conversation_type AS type FROM conversations WHERE id = ?"
   ).bind(conversationId).first();
@@ -2023,27 +2025,34 @@ async function handleStartCall(request, env) {
   }
   // Reuse a call that is still ringing instead of stacking duplicates.
   const existing = await env.DB.prepare(
-    "SELECT id FROM calls WHERE conversation_id = ? AND status = 'ringing' " +
+    "SELECT id, media FROM calls WHERE conversation_id = ? AND status = 'ringing' " +
     "AND created_at >= datetime('now', ?) ORDER BY created_at DESC LIMIT 1"
   ).bind(conversationId, "-" + CALL_RING_SECONDS + " seconds").first();
-  if (existing) return json({ ok: true, callId: existing.id, existing: true }, 200);
+  if (existing) {
+    // A ringing voice call must not swallow a video call: that would ring the
+    // other side with the wrong kind and answer without a camera.
+    if (existing.media === media) return json({ ok: true, callId: existing.id, existing: true, media }, 200);
+    await env.DB.prepare(
+      "UPDATE calls SET status = 'ended', ended_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'ringing'"
+    ).bind(existing.id).run();
+  }
   const callId = crypto.randomUUID();
   await env.DB.prepare(
-    "INSERT INTO calls (id, conversation_id, caller_id, callee_id) VALUES (?, ?, ?, ?)"
-  ).bind(callId, conversationId, identity.userId, peer.userId).run();
+    "INSERT INTO calls (id, conversation_id, caller_id, callee_id, media) VALUES (?, ?, ?, ?, ?)"
+  ).bind(callId, conversationId, identity.userId, peer.userId, media).run();
   await notifyUsers(env, [peer.userId], {
-    title: "مكالمة صوتية من " + (identity.username || "Private Chat"),
+    title: (media === "video" ? "مكالمة فيديو من " : "مكالمة صوتية من ") + (identity.username || "Private Chat"),
     body: "افتح التطبيق للرد",
-    data: { callId, conversationId }
+    data: { callId, conversationId, media }
   }).catch(() => null);
-  return json({ ok: true, callId, existing: false, calleeId: peer.userId }, 201);
+  return json({ ok: true, callId, existing: false, media, calleeId: peer.userId }, 201);
 }
 
 async function handleIncomingCall(request, env) {
   const identity = await requireIdentity(request, env);
   await expireStaleCalls(env, identity.userId);
   const call = await env.DB.prepare(
-    "SELECT c.id, c.conversation_id AS conversationId, c.caller_id AS callerId, c.created_at AS createdAt, " +
+    "SELECT c.id, c.conversation_id AS conversationId, c.caller_id AS callerId, c.media, c.created_at AS createdAt, " +
     "u.username AS callerName, u.private_id AS callerPrivateId " +
     "FROM calls c JOIN users u ON u.id = c.caller_id " +
     "WHERE c.callee_id = ? AND c.status = 'ringing' ORDER BY c.created_at DESC LIMIT 1"
@@ -2115,9 +2124,9 @@ async function handleCallStatus(request, env, callId, action) {
       "SELECT COALESCE(display_name, username) AS name FROM users WHERE id = ?"
     ).bind(identity.userId).first();
     await notifyUsers(env, [call.calleeId], {
-      title: "مكالمة فائتة من " + (caller?.name || "Private Chat"),
+      title: (call.media === "video" ? "مكالمة فيديو فائتة من " : "مكالمة فائتة من ") + (caller?.name || "Private Chat"),
       body: "اضغط للاتصال مرة أخرى",
-      data: { conversationId: call.conversationId, missedCall: true }
+      data: { conversationId: call.conversationId, missedCall: true, media: call.media || "voice" }
     }).catch(() => null);
   }
   return json({ ok: true, status });

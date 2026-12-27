@@ -1643,7 +1643,10 @@
   // carries the offer, the answer and ICE candidates through a small mailbox.
   const call = {
     id: null, role: null, pc: null, stream: null, pending: [],
-    lastSeq: 0, poll: null, ticker: null, startedAt: null, muted: false
+    lastSeq: 0, poll: null, ticker: null, startedAt: null, muted: false,
+    // "voice" keeps the original path untouched; "video" only adds a camera
+    // track on top of it, so a failed camera still leaves a working call.
+    media: "voice", videoOn: true, facing: "user"
   };
   const CALL_POLL_MS = 700;
   // A call that nobody answers used to sit on "جارٍ الاتصال…" forever, which
@@ -1672,25 +1675,51 @@
     return state.active?.peer?.username || state.active?.title || "مكالمة";
   }
 
-  function showCallOverlay(kind) {
+  function showCallOverlay(kind, media = "voice") {
     const overlay = $("#call-overlay");
     if (!overlay) return;
+    call.media = media === "video" ? "video" : "voice";
+    call.videoOn = call.media === "video";
+    overlay.dataset.media = call.media;
     overlay.hidden = false;
+    const remote = $("#call-remote");
+    const local = $("#call-local");
+    if (remote) { remote.hidden = true; remote.srcObject = null; }
+    if (local) { local.hidden = true; local.srcObject = null; }
+    const videoControls = call.media === "video" && kind !== "incoming";
+    const videoButton = $("#call-video");
+    if (videoButton) {
+      videoButton.hidden = !videoControls;
+      videoButton.classList.remove("muted");
+      videoButton.setAttribute("aria-pressed", "true");
+      videoButton.setAttribute("aria-label", "إيقاف الكاميرا");
+    }
+    const switchButton = $("#call-switch");
+    if (switchButton) switchButton.hidden = !videoControls;
     $("#call-avatar").textContent = callPeerName().slice(0, 1).toUpperCase();
     $("#call-name").textContent = callPeerName();
     $("#call-accept").hidden = kind !== "incoming";
     $("#call-decline").hidden = kind !== "incoming";
     $("#call-hangup").hidden = kind === "incoming";
     $("#call-mute").hidden = kind === "incoming";
-    $("#call-status").textContent = kind === "incoming" ? "مكالمة واردة…" : "جارٍ الاتصال…";
+    $("#call-status").textContent = kind === "incoming"
+      ? (call.media === "video" ? "مكالمة فيديو واردة…" : "مكالمة واردة…")
+      : "جارٍ الاتصال…";
     $("#call-mute").classList.remove("muted");
   }
 
   function hideCallOverlay() {
     const overlay = $("#call-overlay");
-    if (overlay) overlay.hidden = true;
+    if (overlay) {
+      overlay.hidden = true;
+      delete overlay.dataset.media;
+    }
     const audio = $("#call-audio");
     if (audio) audio.srcObject = null;
+    for (const selector of ["#call-remote", "#call-local"]) {
+      const node = $(selector);
+      if (node) { node.srcObject = null; node.hidden = true; }
+    }
   }
 
   function setCallStatus(text) {
@@ -1720,6 +1749,9 @@
     call.lastSeq = 0;
     call.startedAt = null;
     call.muted = false;
+    call.media = "voice";
+    call.videoOn = true;
+    call.facing = "user";
     hideCallOverlay();
   }
 
@@ -1792,9 +1824,19 @@
       if (event.candidate) sendSignal("ice", event.candidate.toJSON()).catch(() => {});
     });
     pc.addEventListener("track", (event) => {
+      const stream = event.streams[0] || new MediaStream([event.track]);
+      if (event.track.kind === "video") {
+        const remote = $("#call-remote");
+        if (remote) {
+          remote.srcObject = stream;
+          remote.hidden = false;
+          remote.play().catch(() => {});
+        }
+        return;
+      }
       const audio = $("#call-audio");
       if (audio) {
-        audio.srcObject = event.streams[0];
+        audio.srcObject = stream;
         audio.play().catch(() => {});
       }
     });
@@ -1858,20 +1900,95 @@
     return stream;
   }
 
-  async function startVoiceCall() {
+  // A video call asks for the camera on top of the microphone. If the camera is
+  // blocked or missing the call still goes ahead as a voice call and says why,
+  // instead of failing the whole thing over a permission the user may not want.
+  async function getCallMedia(media) {
+    if (media !== "video") return getMicrophone();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: { facingMode: call.facing, width: { ideal: 640 }, height: { ideal: 480 } }
+      });
+      call.stream = stream;
+      call.videoOn = true;
+      const local = $("#call-local");
+      if (local) { local.srcObject = stream; local.hidden = false; }
+      return stream;
+    } catch (error) {
+      const stream = await getMicrophone();
+      call.videoOn = false;
+      const cameraBlocked = !!error && (error.name === "NotAllowedError" || error.name === "SecurityError");
+      setCallStatus(cameraBlocked
+        ? "الكاميرا مقفولة — المكالمة صوتية بس."
+        : "مفيش كاميرا متاحة — المكالمة صوتية بس.");
+      const videoButton = $("#call-video");
+      if (videoButton) videoButton.hidden = true;
+      const switchButton = $("#call-switch");
+      if (switchButton) switchButton.hidden = true;
+      return stream;
+    }
+  }
+
+  async function toggleCallVideo() {
+    if (!call.stream || call.media !== "video") return;
+    const tracks = call.stream.getVideoTracks();
+    if (!tracks.length) return;
+    call.videoOn = !call.videoOn;
+    for (const track of tracks) track.enabled = call.videoOn;
+    const button = $("#call-video");
+    if (button) {
+      button.classList.toggle("muted", !call.videoOn);
+      button.setAttribute("aria-pressed", String(call.videoOn));
+      button.setAttribute("aria-label", call.videoOn ? "إيقاف الكاميرا" : "تشغيل الكاميرا");
+    }
+    const local = $("#call-local");
+    if (local) local.hidden = !call.videoOn;
+  }
+
+  async function switchCallCamera() {
+    if (!call.pc || call.media !== "video" || !call.stream) return;
+    const nextFacing = call.facing === "user" ? "environment" : "user";
+    let track;
+    try {
+      const next = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: nextFacing, width: { ideal: 640 }, height: { ideal: 480 } }
+      });
+      track = next.getVideoTracks()[0];
+    } catch {
+      setCallStatus("مش قادر أبدّل الكاميرا على الجهاز ده.");
+      return;
+    }
+    if (!track) return;
+    call.facing = nextFacing;
+    const sender = call.pc.getSenders().find((entry) => entry.track && entry.track.kind === "video");
+    if (sender) await sender.replaceTrack(track).catch(() => null);
+    for (const old of call.stream.getVideoTracks()) {
+      call.stream.removeTrack(old);
+      old.stop();
+    }
+    call.stream.addTrack(track);
+    track.enabled = call.videoOn;
+    const local = $("#call-local");
+    if (local) { local.srcObject = call.stream; local.hidden = !call.videoOn; }
+  }
+
+  async function startVoiceCall(media = "voice") {
     if (!state.active || state.active.type !== "direct" || call.id) return;
+    const kind = media === "video" ? "video" : "voice";
     try {
       call.role = "caller";
-      showCallOverlay("outgoing");
+      showCallOverlay("outgoing", kind);
       const started = await api("/v1/calls", {
-        method: "POST", body: JSON.stringify({ conversationId: state.active.id })
+        method: "POST", body: JSON.stringify({ conversationId: state.active.id, media: kind })
       });
       call.id = started.callId;
       call.lastSeq = 0;
       call.pc = await buildPeerConnection();
-      const stream = await getMicrophone();
+      const stream = await getCallMedia(kind);
       for (const track of stream.getTracks()) call.pc.addTrack(track, stream);
-      const offer = await call.pc.createOffer({ offerToReceiveAudio: true });
+      const offer = await call.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: kind === "video" });
       await call.pc.setLocalDescription(offer);
       await sendSignal("offer", offer);
       startCallPolling();
@@ -1901,12 +2018,14 @@
       $("#call-decline").hidden = true;
       $("#call-hangup").hidden = false;
       $("#call-mute").hidden = false;
+      $("#call-video").hidden = call.media !== "video";
+      $("#call-switch").hidden = call.media !== "video";
       await api("/v1/calls/" + encodeURIComponent(call.id) + "/answer", { method: "POST", body: "{}" });
       // Replay the whole signal log now that this side can consume the offer.
       call.lastSeq = 0;
       call.pending = [];
       call.pc = await buildPeerConnection();
-      const stream = await getMicrophone();
+      const stream = await getCallMedia(call.media);
       for (const track of stream.getTracks()) call.pc.addTrack(track, stream);
       startCallPolling();
     } catch (error) {
@@ -1933,7 +2052,7 @@
       call.lastSeq = 0;
       const conversation = state.conversations.find((item) => item.id === data.call.conversationId);
       if (conversation) state.active = conversation;
-      showCallOverlay("incoming");
+      showCallOverlay("incoming", data.call.media === "video" ? "video" : "voice");
       $("#call-name").textContent = data.call.callerName || callPeerName();
       $("#call-avatar").textContent = (data.call.callerName || "?").slice(0, 1).toUpperCase();
       startCallPolling();
@@ -3280,6 +3399,8 @@
     $("#block-peer").hidden = conversation.type !== "direct";
     $("#open-group-members").hidden = conversation.type !== "group";
     $("#start-call").hidden = conversation.type !== "direct";
+    const videoCallButton = $("#start-video-call");
+    if (videoCallButton) videoCallButton.hidden = conversation.type !== "direct";
     renderConversations();
     try { await renderMessages(); }
     catch (error) { status(error.message, true); }
@@ -5088,7 +5209,13 @@
     });
     $("#message-actions-close").addEventListener("click", () => closeDialog("#message-actions-dialog"));
     $("#cancel-reply").addEventListener("click", clearReply);
-    $("#start-call").addEventListener("click", () => startVoiceCall().catch((error) => status(error.message, true)));
+    $("#start-call").addEventListener("click", () => startVoiceCall("voice").catch((error) => status(error.message, true)));
+    const videoCallStarter = $("#start-video-call");
+    if (videoCallStarter) videoCallStarter.addEventListener("click", () => startVoiceCall("video").catch((error) => status(error.message, true)));
+    const videoToggle = $("#call-video");
+    if (videoToggle) videoToggle.addEventListener("click", () => toggleCallVideo().catch(() => {}));
+    const cameraSwitch = $("#call-switch");
+    if (cameraSwitch) cameraSwitch.addEventListener("click", () => switchCallCamera().catch(() => {}));
     $("#call-accept").addEventListener("click", () => answerIncomingCall().catch(() => {}));
     $("#call-decline").addEventListener("click", () => endVoiceCall("decline"));
     $("#call-hangup").addEventListener("click", () => endVoiceCall("end"));
