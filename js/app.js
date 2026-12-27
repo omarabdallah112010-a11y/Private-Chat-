@@ -1408,7 +1408,7 @@
     const input = $("#message-input");
     input.value = pending.text;
     $("#send-form").classList.add("editing");
-    $("#edit-preview")?.remove();
+    document.getElementById("edit-preview")?.remove();
     const banner = document.createElement("div");
     banner.id = "edit-preview";
     banner.className = "reply-preview";
@@ -1436,7 +1436,7 @@
 
   function cancelEdit() {
     state.editing = null;
-    $("#edit-preview")?.remove();
+    document.getElementById("edit-preview")?.remove();
     $("#send-form").classList.remove("editing");
     $("#message-input").value = "";
   }
@@ -1452,7 +1452,7 @@
       method: "POST", body: JSON.stringify({ ...payload, ...(adminCopy || {}) })
     });
     state.editing = null;
-    $("#edit-preview")?.remove();
+    document.getElementById("edit-preview")?.remove();
     $("#send-form").classList.remove("editing");
     state.lastMessagesSignature = null;
     await renderMessages();
