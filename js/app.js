@@ -7,6 +7,10 @@
   // localStorage. The access token is short lived; the refresh token is what
   // keeps the person signed in without typing a password again.
   const ACCESS_TOKEN_KEY = "pc_access_token";
+  // The AI conversation used to live only in memory, so every reload started it
+  // from zero and the assistant forgot what was just discussed.
+  const AI_HISTORY_KEY = "pc_ai_history";
+  const AI_HISTORY_LIMIT = 24;
   // The device token is kept on the device so signing out can unregister the
   // exact token the server holds, instead of leaving it pointing at this phone.
   const PUSH_TOKEN_KEY = "pc_push_token";
@@ -3763,6 +3767,7 @@
       if (state.active.type === "virtual-ai") {
         input.value = "";
         state.aiHistory.push({ role: "user", content: text });
+        saveAiHistory();
         state.aiPending = true;
         await renderMessages();
         try {
@@ -3772,9 +3777,11 @@
           });
           if (!result.assistant?.content) throw new Error("لم يصل رد من Private Chat AI.");
           state.aiHistory.push({ role: "assistant", content: result.assistant.content });
+          saveAiHistory();
           if (result.usage) status("Private Chat AI · الاستخدام اليومي: " + result.usage.usedToday + "/" + result.usage.dailyLimit);
         } catch (error) {
           state.aiHistory.push({ role: "assistant", content: "تعذر الحصول على رد الآن. " + error.message, error: true });
+          saveAiHistory();
         } finally {
           state.aiPending = false;
           await renderMessages();
@@ -4747,6 +4754,32 @@
     }
   }
 
+  function readAiHistoryStore() {
+    try {
+      const parsed = JSON.parse(readStored(AI_HISTORY_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function loadAiHistory() {
+    if (!state.user) return;
+    const mine = readAiHistoryStore()[state.user.id];
+    state.aiHistory = Array.isArray(mine)
+      ? mine
+        .filter((item) => item && (item.role === "user" || item.role === "assistant") && typeof item.content === "string")
+        .slice(-AI_HISTORY_LIMIT)
+      : [];
+  }
+
+  function saveAiHistory() {
+    if (!state.user) return;
+    const all = readAiHistoryStore();
+    all[state.user.id] = state.aiHistory.slice(-AI_HISTORY_LIMIT);
+    writeStored(AI_HISTORY_KEY, JSON.stringify(all));
+  }
+
   function enterMessenger() {
     state.sessionLocked = false;
     $("#messenger").classList.remove("mobile-chat-open");
@@ -4760,6 +4793,7 @@
     // Ask for the notification permission and register the device as soon as
     // the account is open; a person who never opens a chat still needs pushes.
     registerPushDevice().catch(() => {});
+    loadAiHistory();
     consumePendingConversation();
   }
 

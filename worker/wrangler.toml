@@ -4,13 +4,16 @@ compatibility_date = "2026-12-17"
 
 [vars]
 ALLOWED_ORIGINS = "https://omarabdallah112010-a11y.github.io,https://localhost,capacitor://localhost,http://localhost"
-AI_PROVIDER_ORDER = "gemini,groq,openrouter,cloudflare"
+# Strongest first. Gemini 2.5 Flash answers fastest; the Workers AI slot is
+# gpt-oss-120b (120B) rather than the small llama it used to fall back to, and
+# openrouter/free stays last because it is the weakest of the four.
+AI_PROVIDER_ORDER = "gemini,cloudflare,groq,openrouter"
 DAILY_REQUEST_LIMIT = "20"
 PER_MINUTE_REQUEST_LIMIT = "240"
 GROQ_MODEL = "llama-3.3-70b-versatile"
 GEMINI_MODEL = "gemini-2.5-flash"
 OPENROUTER_MODEL = "openrouter/free"
-CLOUDFLARE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+CLOUDFLARE_MODEL = "@cf/openai/gpt-oss-120b"
 FCM_PROJECT_ID = "private-chat-fef92"
 
 [[d1_databases]]
