@@ -2576,6 +2576,12 @@ async function handleRegisterPushDevice(request, env) {
     "ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, " +
     "device_label = excluded.device_label, last_seen_at = CURRENT_TIMESTAMP"
   ).bind(token, identity.userId, platform, label).run();
+  // A token that has not checked in for 90 days belongs to a phone this account
+  // no longer signs in on. FCM only reports tokens that are outright invalid,
+  // so this is the only thing that clears the rest.
+  await env.DB.prepare(
+    "DELETE FROM push_devices WHERE user_id = ? AND token <> ? AND last_seen_at < datetime('now', '-90 days')"
+  ).bind(identity.userId, token).run().catch(() => null);
   return json({ ok: true, pushConfigured: Boolean(env.FCM_SERVICE_ACCOUNT && env.FCM_PROJECT_ID) });
 }
 

@@ -7,6 +7,10 @@
   // localStorage. The access token is short lived; the refresh token is what
   // keeps the person signed in without typing a password again.
   const ACCESS_TOKEN_KEY = "pc_access_token";
+  // The device token is kept on the device so signing out can unregister the
+  // exact token the server holds, instead of leaving it pointing at this phone.
+  const PUSH_TOKEN_KEY = "pc_push_token";
+  const PENDING_CONVERSATION_KEY = "pc_pending_conversation";
   const REFRESH_TOKEN_KEY = "pc_refresh_token";
   const ACCESS_EXPIRY_KEY = "pc_access_expires";
   const REFRESH_MARGIN_MS = 2 * 60 * 1000;
@@ -79,6 +83,7 @@
     mediaUrls: new Map(),
     mediaPayloads: new Map(),
     pushRegistered: false,
+    pushToken: readStored(PUSH_TOKEN_KEY),
     listFilter: "all"
   };
 
@@ -2564,24 +2569,72 @@
     try {
       let permission = await push.checkPermissions();
       if (permission.receive !== "granted") permission = await push.requestPermissions();
-      if (permission.receive !== "granted") return;
+      if (permission.receive !== "granted") {
+        status("الإشعارات مقفولة لهذا التطبيق. افتح إعدادات النظام واسمح بها لو عايز توصلك الرسائل.", true);
+        return;
+      }
       await push.removeAllListeners();
       push.addListener("registration", (token) => {
+        const value = String(token?.value || "");
+        if (value.length < 20) return;
+        state.pushToken = value;
+        writeStored(PUSH_TOKEN_KEY, value);
         api("/v1/push/devices", {
           method: "POST",
-          body: JSON.stringify({ token: token.value, platform: "android", deviceLabel: navigator.userAgent.slice(0, 60) })
+          body: JSON.stringify({ token: value, platform: "android", deviceLabel: navigator.userAgent.slice(0, 60) })
         }).catch(() => { /* registration is best effort */ });
       });
       push.addListener("registrationError", () => { /* nothing to show the user */ });
       push.addListener("pushNotificationActionPerformed", (action) => {
         const conversationId = action?.notification?.data?.conversationId;
         if (!conversationId) return;
-        const target = state.conversations.find((item) => item.id === conversationId);
-        if (target) openConversation(target).catch(() => {});
-        else refreshConversations().catch(() => {});
+        openConversationById(conversationId).catch(() => {});
       });
       await push.register();
     } catch { /* a phone without push still works */ }
+  }
+
+  // A tapped notification must land on its conversation, even when the app was
+  // closed and the conversation list has not loaded yet.
+  async function openConversationById(conversationId) {
+    if (!conversationId) return;
+    if (!state.token) {
+      writeStored(PENDING_CONVERSATION_KEY, conversationId);
+      return;
+    }
+    let target = state.conversations.find((item) => item.id === conversationId);
+    if (!target) {
+      await refreshConversations().catch(() => {});
+      target = state.conversations.find((item) => item.id === conversationId);
+    }
+    if (!target) {
+      writeStored(PENDING_CONVERSATION_KEY, conversationId);
+      return status("المحادثة مش موجودة في حسابك على الجهاز ده.", true);
+    }
+    showSinglePage("#messenger");
+    await openConversation(target);
+  }
+
+  // A tap that arrived while the app was still starting is replayed here.
+  function consumePendingConversation() {
+    const pending = readStored(PENDING_CONVERSATION_KEY);
+    if (!pending) return;
+    writeStored(PENDING_CONVERSATION_KEY, "");
+    openConversationById(pending).catch(() => {});
+  }
+
+  async function unregisterPushDevice() {
+    const push = window.Capacitor?.Plugins?.PushNotifications;
+    const token = state.pushToken || readStored(PUSH_TOKEN_KEY);
+    if (!token) return;
+    try {
+      await api("/v1/push/devices/" + encodeURIComponent(token), { method: "DELETE" });
+    } catch { /* the server drops dead tokens on the first failed send anyway */ }
+    state.pushToken = "";
+    writeStored(PUSH_TOKEN_KEY, "");
+    if (push?.unregister) {
+      try { await push.unregister(); } catch { /* the token is already gone on the server */ }
+    }
   }
 
   function renderTyping() {
@@ -4704,6 +4757,10 @@
     loadLocalProfile();
     loadServerProfile().catch(() => {});
     startMessagePolling();
+    // Ask for the notification permission and register the device as soon as
+    // the account is open; a person who never opens a chat still needs pushes.
+    registerPushDevice().catch(() => {});
+    consumePendingConversation();
   }
 
   function backToConversationList() {
@@ -4827,6 +4884,9 @@
   }
 
   async function logout() {
+    // Unregister while the session is still valid: after clearSessionTokens the
+    // server would refuse the delete and the phone would keep receiving pushes.
+    await unregisterPushDevice().catch(() => {});
     const refreshToken = state.refreshToken;
     const userId = state.user?.id;
     try {

@@ -144,6 +144,80 @@ else:
         text = '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + color_entry + "</resources>\n"
     colors_file.write_text(text, encoding="utf-8")
 
+# --- Push notification setup for the generated project -----------------------
+# `android/` is not in the repo: the CI workflow creates it with `npx cap add
+# android` and then runs this script. Two things push needs live only inside
+# that generated project, so they are applied here rather than in the workflow:
+#
+#   1. POST_NOTIFICATIONS. The Capacitor template manifest does not declare it,
+#      and Android 13+ refuses to grant the permission unless it is declared.
+#   2. google-services.json. The template's app/build.gradle applies the
+#      google-services Gradle plugin only when that file exists; the classpath
+#      is already in the template, so no Gradle edit is needed.
+MAIN_DIR = ANDROID_RES.parent
+APP_DIR = ANDROID_RES.parents[2]
+MANIFEST = MAIN_DIR / "AndroidManifest.xml"
+SERVICES_SOURCE = ROOT / "android-config" / "google-services.json"
+SERVICES_TARGET = APP_DIR / "google-services.json"
+NOTIFICATIONS_PERMISSION = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
+
+if MANIFEST.is_file():
+    manifest_text = MANIFEST.read_text(encoding="utf-8")
+    if "android.permission.POST_NOTIFICATIONS" not in manifest_text:
+        if "</manifest>" in manifest_text:
+            manifest_text = manifest_text.replace(
+                "</manifest>", "    " + NOTIFICATIONS_PERMISSION + "\n</manifest>", 1
+            )
+        else:
+            manifest_text = manifest_text.rstrip() + "\n    " + NOTIFICATIONS_PERMISSION + "\n"
+        MANIFEST.write_text(manifest_text, encoding="utf-8")
+        print(f"  POST_NOTIFICATIONS permission: added to {MANIFEST.name}")
+    else:
+        print(f"  POST_NOTIFICATIONS permission: already declared in {MANIFEST.name}")
+else:
+    print(f"  POST_NOTIFICATIONS permission: skipped, no manifest at {MANIFEST}")
+
+# Stamp the build number onto the APK. The Capacitor template hard-codes
+# versionCode 1 and versionName "1.0", so every APK ever built looked identical
+# to Android, and a second upload to Play with versionCode 1 is rejected.
+# versionName is the release version the web bundle reports; versionCode is that
+# same version packed into one growing integer. A shallow CI checkout has no
+# commit history to count, so the version string is the only safe source.
+BUILD_GRADLE = APP_DIR / "build.gradle"
+BUILD_INFO = ROOT / "www" / "js" / "app-build-info.js"
+if BUILD_GRADLE.is_file():
+    version_name = None
+    if BUILD_INFO.is_file():
+        match = re.search(r'PRIVATE_CHAT_BUILD_VERSION\s*=\s*"([^"]+)"', BUILD_INFO.read_text(encoding="utf-8"))
+        if match:
+            version_name = match.group(1)
+    version_code = None
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version_name or "")
+    if numbers:
+        major, minor, patch = (int(part) for part in numbers.groups())
+        if minor < 100 and patch < 10000:
+            version_code = major * 1000000 + minor * 10000 + patch
+
+    gradle_text = BUILD_GRADLE.read_text(encoding="utf-8")
+    original_gradle = gradle_text
+    if version_code:
+        gradle_text = re.sub(r"versionCode\s+\d+", f"versionCode {version_code}", gradle_text, count=1)
+    if version_name:
+        gradle_text = re.sub(r'versionName\s+"[^"]*"', f'versionName "{version_name}"', gradle_text, count=1)
+    found_stamp = re.search(r"versionCode\s+\d+", original_gradle) or re.search(r'versionName\s+"[^"]*"', original_gradle)
+    if not found_stamp:
+        print("  version stamp: skipped, no versionCode/versionName line in build.gradle")
+    else:
+        if gradle_text != original_gradle:
+            BUILD_GRADLE.write_text(gradle_text, encoding="utf-8")
+        print(f"  version stamp: versionCode {version_code or '(unchanged)'}, versionName {version_name or '(unchanged)'}")
+
+if SERVICES_SOURCE.is_file():
+    SERVICES_TARGET.write_bytes(SERVICES_SOURCE.read_bytes())
+    print(f"  google-services.json: copied to {SERVICES_TARGET}")
+else:
+    print("  google-services.json: not in the repo yet, push will not get a token")
+
 print(f"Generated launcher icons from {SOURCE.relative_to(ROOT)} into {ANDROID_RES}")
 print("  legacy square + round: " + ", ".join(f"{d} {round(LEGACY_DP * f)}px" for d, f in DENSITIES.items()))
 print("  adaptive foreground: " + ", ".join(f"{d} {round(ADAPTIVE_DP * f)}px" for d, f in DENSITIES.items()))
