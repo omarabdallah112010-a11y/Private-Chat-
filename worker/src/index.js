@@ -776,7 +776,11 @@ async function callProvider(name, env, messages, systemPrompt = SYSTEM_PROMPT) {
       messages: [{ role: "system", content: systemPrompt }, ...messages],
       max_tokens: MAX_OUTPUT_TOKENS
     });
-    const text = result?.response || result?.result?.response;
+    // The llama models answer with { response }; gpt-oss-120b answers with an
+    // OpenAI style chat.completion, where the text sits under
+    // choices[0].message.content. Accept both, so swapping the model cannot
+    // silently turn every reply into EMPTY_PROVIDER_RESPONSE.
+    const text = result?.response || result?.result?.response || result?.choices?.[0]?.message?.content;
     if (typeof text !== "string" || !text.trim()) throw new Error("EMPTY_PROVIDER_RESPONSE");
     return { text: text.trim(), model };
   }
