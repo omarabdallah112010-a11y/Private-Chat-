@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "765456429599",
+    "project_id": "private-chat-fef92",
+    "storage_bucket": "private-chat-fef92.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:765456429599:android:c29c4d5bc208862a74db2a",
+        "android_client_info": {
+          "package_name": "com.privatechat.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDOLvTC2CqP3s1dUhxfRQ5UlWtX8fCZ4uc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
