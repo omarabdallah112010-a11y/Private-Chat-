@@ -883,8 +883,24 @@
     state.pollBusy = false;
   }
 
+  // Each tab names itself. The heading used to stay "الرسائل" on every tab,
+  // and the two "new chat" buttons stayed on screens where they do nothing.
+  const VIEW_COPY = {
+    chats: { tag: "محادثاتك", heading: "الرسائل" },
+    groups: { tag: "مجموعاتك", heading: "المجموعات" },
+    status: { tag: "آخر ٢٤ ساعة", heading: "الحالات" },
+    calls: { tag: "سجل المكالمات", heading: "المكالمات" }
+  };
+
   function setConversationView(view) {
     state.conversationView = view;
+    const copy = VIEW_COPY[view] || VIEW_COPY.chats;
+    const heading = $("#sidebar-heading");
+    const tag = $("#sidebar-tag");
+    if (heading) heading.textContent = copy.heading;
+    if (tag) tag.textContent = copy.tag;
+    const actions = document.querySelector(".new-actions");
+    if (actions) actions.hidden = !(view === "chats" || view === "groups");
     for (const button of document.querySelectorAll(".section-tab, .bottom-nav-tab")) {
       const active = button.dataset.view === view;
       button.classList.toggle("active", active);
@@ -1244,26 +1260,6 @@
         metaRow.append(ticks);
       }
       bubble.append(content, metaRow);
-      if (message.senderId !== state.user.id) {
-        const reportButton = document.createElement("button");
-        reportButton.type = "button";
-        reportButton.className = "quiet-button";
-        reportButton.textContent = "إبلاغ";
-        reportButton.addEventListener("click", async () => {
-          try {
-            const reasonCode = prompt("سبب البلاغ: spam أو harassment أو impersonation أو other", "other");
-            if (!["spam", "harassment", "impersonation", "other"].includes(reasonCode)) return;
-            await api("/v1/reports/messages", {
-              method: "POST",
-              body: JSON.stringify({ messageId: message.id, reasonCode })
-            });
-            status("تم إرسال البلاغ للمراجعة.");
-          } catch (error) {
-            status(error.message, true);
-          }
-        });
-        metaRow.append(reportButton);
-      }
       for (const attachment of message.attachments || []) renderAttachment(message, attachment, bubble, content);
       const chips = buildReactionChips(message);
       if (chips) bubble.append(chips);
@@ -1394,6 +1390,9 @@
     if (deleteAll) deleteAll.hidden = message.senderId !== state.user.id;
     const edit = $("#message-action-edit");
     if (edit) edit.hidden = !canEditMessage(message);
+    // Reporting sits with the other message actions instead of on every bubble.
+    const report = $("#message-action-report");
+    if (report) report.hidden = message.senderId === state.user.id;
     for (const choice of document.querySelectorAll(".reaction-choice")) {
       choice.classList.toggle("active", Boolean(mine) && choice.dataset.emoji === mine.emoji);
     }
@@ -3274,6 +3273,48 @@
     }
   }
 
+  // Picking people you already talk to beats typing their IDs by heart.
+  function renderMemberPicker(hostId, wrapId, onPick) {
+    const host = $("#" + hostId);
+    const wrap = $("#" + wrapId);
+    if (!host || !wrap) return;
+    host.replaceChildren();
+    const peers = state.conversations.filter((item) => item.type === "direct" && item.peer?.privateId);
+    if (!peers.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    for (const conversation of peers) {
+      const privateId = conversation.peer.privateId;
+      const label = conversation.peer.displayName || conversation.peer.username || privateId;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "member-chip";
+      chip.dataset.privateId = privateId;
+      chip.setAttribute("aria-pressed", "false");
+      chip.textContent = label + " · " + privateId;
+      chip.addEventListener("click", () => {
+        const picked = onPick(privateId);
+        chip.classList.toggle("active", picked);
+        chip.setAttribute("aria-pressed", String(picked));
+      });
+      host.append(chip);
+    }
+  }
+
+  function toggleGroupMember(privateId) {
+    const field = $("#new-group-members");
+    const current = field.value.split(/[،,\n]/).map((value) => value.trim()).filter(Boolean);
+    const index = current.indexOf(privateId);
+    if (index >= 0) current.splice(index, 1);
+    else current.push(privateId);
+    field.value = current.join(", ");
+    return index < 0;
+  }
+
+  function pickDirectPeer(privateId) {
+    $("#new-chat-private-id").value = privateId;
+    return true;
+  }
+
   function splitBase64(value, size) {
     const chunks = [];
     for (let index = 0; index < value.length; index += size) chunks.push(value.slice(index, index + size));
@@ -3713,6 +3754,17 @@
       }
       host.append(row);
     }
+  }
+
+  async function reportMessage(message) {
+    if (!message || message.senderId === state.user.id) return;
+    const reasonCode = prompt("سبب البلاغ: spam أو harassment أو impersonation أو other", "other");
+    if (!["spam", "harassment", "impersonation", "other"].includes(reasonCode)) return;
+    await api("/v1/reports/messages", {
+      method: "POST",
+      body: JSON.stringify({ messageId: message.id, reasonCode })
+    });
+    status("تم إرسال البلاغ للمراجعة.");
   }
 
   async function blockCurrentPeer() {
@@ -4804,7 +4856,9 @@
     $("#auth-register-tab").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-register").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
-    showAuthView("register");
+    // A returning person is the common case: the app opens on sign-in, and
+    // "إنشاء حساب" is one tap away for a new one.
+    showAuthView("login");
     $("#logout-button").addEventListener("click", () => {
       closeAppMenu();
       openDialog("#logout-confirm-dialog");
@@ -4845,6 +4899,12 @@
         reactToMessage(pending.message.id, choice.dataset.emoji).catch((error) => status(error.message, true));
       });
     }
+    $("#message-action-report").addEventListener("click", () => {
+      const pending = state.pendingMessage;
+      if (!pending) return;
+      closeDialog("#message-actions-dialog");
+      reportMessage(pending.message).catch((error) => status(error.message, true));
+    });
     $("#message-action-unreact").addEventListener("click", () => {
       const pending = state.pendingMessage;
       if (!pending) return;
@@ -4898,11 +4958,13 @@
     $("#chat-back").addEventListener("click", backToConversationList);
     $("#new-direct").addEventListener("click", () => {
       $("#new-chat-private-id").value = "";
+      renderMemberPicker("new-chat-chips", "new-chat-suggestions", pickDirectPeer);
       openDialog("#new-chat-dialog");
       $("#new-chat-private-id").focus();
     });
     $("#new-group").addEventListener("click", () => {
       $("#new-group-form").reset();
+      renderMemberPicker("new-group-chips", "new-group-suggestions", toggleGroupMember);
       openDialog("#new-group-dialog");
       $("#new-group-title").focus();
     });

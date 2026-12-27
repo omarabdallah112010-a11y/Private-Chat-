@@ -136,7 +136,7 @@
     <section id="messenger" class="messenger" hidden>
       <aside class="conversation-sidebar">
         <div class="sidebar-title">
-          <div><span class="tag">محادثاتك</span><h2>الرسائل</h2></div>
+          <div><span class="tag" id="sidebar-tag">محادثاتك</span><h2 id="sidebar-heading">الرسائل</h2></div>
           <div class="new-actions">
             <button id="new-direct" class="icon-button" title="محادثة جديدة" aria-label="محادثة جديدة"><span class="action-symbol"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span><span class="action-label">محادثة جديدة</span></button>
             <button id="new-group" class="icon-button" title="إنشاء مجموعة" aria-label="إنشاء مجموعة"><span class="action-symbol"><svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg></span><span class="action-label">مجموعة جديدة</span></button>
@@ -427,6 +427,7 @@
           <button id="message-action-unreact" class="message-action" type="button" hidden><span class="message-action-icon" aria-hidden="true">✕</span><span>إزالة تفاعلي</span></button>
           <button id="message-action-delete-all" class="message-action danger" type="button" hidden><span class="message-action-icon" aria-hidden="true">🗑</span><span>حذف للجميع</span></button>
           <button id="message-action-delete-me" class="message-action" type="button"><span class="message-action-icon" aria-hidden="true">✕</span><span>حذف من عندي</span></button>
+          <button id="message-action-report" class="message-action danger" type="button" hidden><span class="message-action-icon" aria-hidden="true">⚑</span><span>إبلاغ عن الرسالة</span></button>
         </div>
         <div class="dialog-actions"><button id="message-actions-close" class="quiet-button" type="button">إغلاق</button></div>
       </div>
@@ -445,6 +446,10 @@
         <div class="dialog-heading"><h2>محادثة جديدة</h2><button id="close-new-chat" class="quiet-button" type="button" aria-label="إغلاق">×</button></div>
         <label for="new-chat-private-id">Private ID</label>
         <input id="new-chat-private-id" inputmode="numeric" maxlength="10" pattern="(?:[0-9]{2,10}|0)" required placeholder="اكتب معرّف الحساب (رقمين أو أكثر) أو 0 للأدمن">
+        <div id="new-chat-suggestions" class="member-picker" hidden>
+          <p class="member-picker-label">أو اختر من محادثاتك</p>
+          <div id="new-chat-chips" class="member-chips"></div>
+        </div>
         <p class="field-hint">اكتب معرّف الشخص لفتح محادثة مباشرة معه. الرقم 0 مخصص لحساب الأدمن فقط.</p>
         <div class="dialog-actions"><button id="cancel-new-chat" class="quiet-button" type="button">إلغاء</button><button class="primary-button" type="submit">فتح المحادثة</button></div>
       </form>
@@ -457,6 +462,10 @@
         <input id="new-group-title" maxlength="60" required placeholder="اسم المجموعة">
         <label for="new-group-members">Private IDs للأعضاء</label>
         <textarea id="new-group-members" rows="3" required placeholder="اكتب المعرّفات مفصولة بفواصل"></textarea>
+        <div id="new-group-suggestions" class="member-picker" hidden>
+          <p class="member-picker-label">أو اختر من محادثاتك</p>
+          <div id="new-group-chips" class="member-chips"></div>
+        </div>
         <p class="field-hint">يمكن إضافة حتى 49 عضوًا. يجب أن تكون مفاتيح التشفير لديهم مُعدّة.</p>
         <div class="dialog-actions"><button id="cancel-new-group" class="quiet-button" type="button">إلغاء</button><button class="primary-button" type="submit">إنشاء المجموعة</button></div>
       </form>

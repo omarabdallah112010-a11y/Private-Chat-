@@ -46,8 +46,8 @@
   --pc-danger: #b3261e;
   --pc-danger-soft: #fdecea;
 
-  --pc-mine-1: #0d8385;
-  --pc-mine-2: #096468;
+  --pc-mine-1: #0b767b;
+  --pc-mine-2: #075a60;
   --pc-theirs: #ffffff;
 
   --pc-shadow-1: 0 1px 2px rgba(6, 42, 45, .06);
@@ -88,8 +88,8 @@ html[data-theme="dark"] body {
   --pc-line-strong: #215054;
   --pc-danger: #ff8a80;
   --pc-danger-soft: #3a1512;
-  --pc-mine-1: #0d8b86;
-  --pc-mine-2: #0a7073;
+  --pc-mine-1: #0a7a76;
+  --pc-mine-2: #06605f;
   --pc-theirs: #103034;
 
   --pc-shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
@@ -731,9 +731,9 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
 .chat-message small {
   display: block;
   margin-inline-start: auto;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--pc-muted);
+  color: var(--pc-ink-2);
   text-align: end;
 }
 
@@ -746,7 +746,7 @@ body[data-theme="dark"] .app-page .theme-control .theme-moon,
   box-shadow: 0 1px 2px rgba(7, 106, 109, .18), 0 8px 20px rgba(7, 106, 109, .16);
 }
 
-.chat-message.mine small { color: rgba(255, 255, 255, .78); }
+.chat-message.mine small { color: rgba(255, 255, 255, .92); }
 
 .chat-message.theirs { border-end-start-radius: 6px; }
 
@@ -1548,7 +1548,7 @@ body[data-theme="dark"] .chat-header .chat-avatar {
 }
 
 .chat-message.mine {
-  background: linear-gradient(140deg, #14b3a8 0%, #0a8d90 55%, #066a70 100%);
+  background: linear-gradient(140deg, #0a767b 0%, #086a70 55%, #05545a 100%);
   box-shadow: 0 14px 30px -16px rgba(8, 117, 124, .85), inset 0 1px 0 rgba(255, 255, 255, .18);
 }
 
@@ -1653,7 +1653,7 @@ body[data-theme="dark"] .chat-header .chat-avatar {
 }
 
 /* --- dark theme keeps the depth, lowers the glare ---------------------- */
-body[data-theme="dark"] .app-page .app-header,
+body.app-page[data-theme="dark"] .app-header,
 body[data-theme="dark"] .chat-header {
   background:
     radial-gradient(120% 170% at 100% 0%, rgba(47, 208, 196, .28), transparent 58%),
@@ -1664,7 +1664,7 @@ body[data-theme="dark"] .conversation-item,
 body[data-theme="dark"] .chat-message.theirs,
 body[data-theme="dark"] .sidebar-tools input[type="search"],
 body[data-theme="dark"] .send-form input,
-body[data-theme="dark"] .app-page .icon-button {
+body.app-page[data-theme="dark"] .icon-button {
   background: var(--pc-surface);
   border-color: rgba(255, 255, 255, .06);
   box-shadow: 0 10px 24px -18px rgba(0, 0, 0, .9);
@@ -1814,7 +1814,7 @@ body[data-theme="dark"] .mobile-bottom-nav {
   .app-page .app-menu { animation: none !important; }
 }
 
-body[data-theme="dark"] .app-page .app-menu {
+body.app-page[data-theme="dark"] .app-menu {
   background:
     radial-gradient(120% 40% at 100% 0%, rgba(47, 208, 196, .12), transparent 60%),
     var(--pc-surface);
@@ -2136,16 +2136,16 @@ body[data-theme="dark"] .message-action.danger .message-action-icon { background
   align-items: center;
   gap: 2px;
   margin-inline-start: 6px;
-  font-size: 11px;
+  font-size: 11.5px;
   letter-spacing: -2px;
-  color: var(--pc-muted);
-  opacity: .85;
+  color: var(--pc-ink-2);
+  opacity: 1;
 }
 
-.chat-message.mine .read-ticks { color: rgba(255, 255, 255, .72); }
+.chat-message.mine .read-ticks { color: rgba(255, 255, 255, .88); }
 .read-ticks.read { color: var(--pc-brand); letter-spacing: -2px; }
-.chat-message.mine .read-ticks.read { color: #b9f6ee; }
-.read-count { font-size: 10px; font-weight: 800; letter-spacing: 0; margin-inline-start: 2px; }
+.chat-message.mine .read-ticks.read { color: #dcfffb; }
+.read-count { font-size: 11px; font-weight: 800; letter-spacing: 0; margin-inline-start: 2px; }
 
 /* --- typing indicator --------------------------------------------------- */
 .chat-title-block small.typing-live {
@@ -2920,3 +2920,52 @@ body[data-theme="dark"] .group-member-remove {
 }
 
 #app-status .status-action:active { background: rgba(255, 255, 255, .18); }
+
+
+/* --- touch targets: 44px is the smallest comfortable tap ---------------- */
+.app-page .app-menu-toggle,
+.app-page .theme-control,
+.app-page .icon-button,
+.app-page .chat-tools .quiet-button,
+.app-page .sidebar-tools .quiet-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.app-page .send-form .attach-button,
+.app-page .send-form .record-button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* --- pick someone you already talk to ---------------------------------- */
+.member-picker { display: grid; gap: 8px; margin-top: 4px; }
+.member-picker-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pc-ink-2);
+}
+.member-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.member-chip {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--pc-r-pill);
+  border: 1px solid var(--pc-line-strong);
+  background: var(--pc-surface-2);
+  color: var(--pc-ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.member-chip.active {
+  background: var(--pc-brand-050);
+  border-color: var(--pc-brand);
+  color: var(--pc-brand-700);
+}
+body.app-page[data-theme="dark"] .member-chip {
+  background: var(--pc-surface-2);
+  border-color: rgba(255, 255, 255, .14);
+  color: var(--pc-ink-2);
+}
