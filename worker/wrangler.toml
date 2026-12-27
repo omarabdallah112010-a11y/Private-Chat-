@@ -11,6 +11,7 @@ GROQ_MODEL = "llama-3.3-70b-versatile"
 GEMINI_MODEL = "gemini-2.5-flash"
 OPENROUTER_MODEL = "openrouter/free"
 CLOUDFLARE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+FCM_PROJECT_ID = "private-chat-fef92"
 
 [[d1_databases]]
 binding = "DB"
