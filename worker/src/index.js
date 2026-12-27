@@ -1819,12 +1819,13 @@ const TURN_PROVIDERS = {
     async mint(env) {
       const host = String(env.EXPRESSTURN_HOST || "").trim();
       if (!host) return { error: "TURN_UNAVAILABLE" };
+      // The free plan serves TURN on 3478 only: 80 and 443 answer nothing, and
+      // there is no certificate on 3478, so turns: is not offered.
       return {
         iceServers: [{
           urls: [
-            "turn:" + host + ":80?transport=udp",
-            "turn:" + host + ":443?transport=tcp",
-            "turns:" + host + ":443?transport=tcp"
+            "turn:" + host + ":3478?transport=udp",
+            "turn:" + host + ":3478?transport=tcp"
           ],
           username: env.EXPRESSTURN_USERNAME,
           credential: env.EXPRESSTURN_PASSWORD
