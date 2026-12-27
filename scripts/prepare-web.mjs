@@ -1,7 +1,7 @@
 import { cp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 
 const root = process.cwd();
 const output = resolve(root, 'www');
@@ -18,6 +18,16 @@ for (const folder of folders) {
 }
 
 await cp(resolve(root, 'app.html'), resolve(output, 'index.html'));
+
+// The app script and its stylesheet are what every launch pays for, and the
+// bundle ships them as written. Minifying them here keeps the source readable
+// and cuts what the phone has to download and parse.
+for (const [file, loader] of [['js/app.js', 'js'], ['css/app.css', 'css']]) {
+  const path = resolve(output, file);
+  const source = await readFile(path, 'utf8');
+  const result = await transform(source, { loader, minify: true, target: ['es2020'], legalComments: 'none' });
+  await writeFile(path, result.code, 'utf8');
+}
 
 const packageInfo = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
 const appVersion = process.env.PC_APP_VERSION || packageInfo.version;

@@ -4530,9 +4530,30 @@
         height: 184,
         correctLevel: window.QRCode.CorrectLevel.M
       });
+    } else if (state.user?.privateId) {
+      // The QR generator is a third-party script nobody needs until settings
+      // open, so it is fetched then instead of on every launch.
+      $("#qr-fallback").hidden = false;
+      loadQrLibrary().then(() => { if (window.QRCode) renderProfileSettings(); }).catch(() => {});
     } else {
       $("#qr-fallback").hidden = false;
     }
+  }
+
+  let qrLibraryPromise = null;
+
+  function loadQrLibrary() {
+    if (window.QRCode) return Promise.resolve();
+    if (qrLibraryPromise) return qrLibraryPromise;
+    qrLibraryPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("QR library unavailable"));
+      document.head.append(script);
+    });
+    return qrLibraryPromise;
   }
 
   function openSettings() {
