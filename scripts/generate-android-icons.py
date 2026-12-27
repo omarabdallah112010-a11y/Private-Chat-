@@ -149,8 +149,12 @@ else:
 # android` and then runs this script. Two things push needs live only inside
 # that generated project, so they are applied here rather than in the workflow:
 #
-#   1. POST_NOTIFICATIONS. The Capacitor template manifest does not declare it,
-#      and Android 13+ refuses to grant the permission unless it is declared.
+#   1. POST_NOTIFICATIONS and CAMERA. The Capacitor template manifest declares
+#      neither. Android 13+ refuses to grant notifications unless the permission
+#      is declared, and the WebView asks the bridge for CAMERA when the page
+#      calls getUserMedia({ video: true }), which the bridge can only pass on if
+#      the app declares it. The camera is declared optional so the app still
+#      installs on a device without one.
 #   2. google-services.json. The template's app/build.gradle applies the
 #      google-services Gradle plugin only when that file exists; the classpath
 #      is already in the template, so no Gradle edit is needed.
@@ -159,23 +163,40 @@ APP_DIR = ANDROID_RES.parents[2]
 MANIFEST = MAIN_DIR / "AndroidManifest.xml"
 SERVICES_SOURCE = ROOT / "android-config" / "google-services.json"
 SERVICES_TARGET = APP_DIR / "google-services.json"
-NOTIFICATIONS_PERMISSION = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
+# Each entry is (marker, manifest line, label). The marker is what tells us the
+# entry is already there.
+MANIFEST_ENTRIES = [
+    (
+        "android.permission.POST_NOTIFICATIONS",
+        '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+        "POST_NOTIFICATIONS permission",
+    ),
+    (
+        "android.permission.CAMERA",
+        '<uses-permission android:name="android.permission.CAMERA" />',
+        "CAMERA permission",
+    ),
+    (
+        "android.hardware.camera",
+        '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+        "camera feature (optional)",
+    ),
+]
 
 if MANIFEST.is_file():
     manifest_text = MANIFEST.read_text(encoding="utf-8")
-    if "android.permission.POST_NOTIFICATIONS" not in manifest_text:
+    for marker, entry, label in MANIFEST_ENTRIES:
+        if marker in manifest_text:
+            print(f"  {label}: already declared in {MANIFEST.name}")
+            continue
         if "</manifest>" in manifest_text:
-            manifest_text = manifest_text.replace(
-                "</manifest>", "    " + NOTIFICATIONS_PERMISSION + "\n</manifest>", 1
-            )
+            manifest_text = manifest_text.replace("</manifest>", "    " + entry + "\n</manifest>", 1)
         else:
-            manifest_text = manifest_text.rstrip() + "\n    " + NOTIFICATIONS_PERMISSION + "\n"
-        MANIFEST.write_text(manifest_text, encoding="utf-8")
-        print(f"  POST_NOTIFICATIONS permission: added to {MANIFEST.name}")
-    else:
-        print(f"  POST_NOTIFICATIONS permission: already declared in {MANIFEST.name}")
+            manifest_text = manifest_text.rstrip() + "\n    " + entry + "\n"
+        print(f"  {label}: added to {MANIFEST.name}")
+    MANIFEST.write_text(manifest_text, encoding="utf-8")
 else:
-    print(f"  POST_NOTIFICATIONS permission: skipped, no manifest at {MANIFEST}")
+    print(f"  manifest entries: skipped, no manifest at {MANIFEST}")
 
 if SERVICES_SOURCE.is_file():
     SERVICES_TARGET.write_bytes(SERVICES_SOURCE.read_bytes())

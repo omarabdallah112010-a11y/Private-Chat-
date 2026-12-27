@@ -2382,6 +2382,66 @@ body[data-theme="dark"] .message-action.danger .message-action-icon { background
 .call-button svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .call-button.accept svg, .call-button.decline svg, #call-hangup svg { fill: currentColor; stroke: none; }
 .call-button.decline svg, #call-hangup svg { transform: rotate(135deg); }
+
+/* --- video calls -------------------------------------------------------
+   The voice layout stays exactly as it was: avatar, name, status, buttons.
+   A video call adds two surfaces on top of it — the remote stream filling the
+   overlay and a small self-view — and keeps the same buttons underneath. */
+.call-remote {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #04262a;
+}
+
+.call-remote[hidden], .call-local[hidden] { display: none; }
+
+.call-local {
+  position: absolute;
+  top: 14px;
+  inset-inline-end: 14px;
+  width: 104px;
+  height: 142px;
+  object-fit: cover;
+  border-radius: 16px;
+  background: #04262a;
+  border: 1px solid rgba(126, 246, 232, .5);
+  box-shadow: 0 14px 30px -14px rgba(0, 0, 0, .9);
+  z-index: 2;
+}
+
+.call-overlay[data-media="video"] { padding: 0; }
+
+.call-overlay[data-media="video"] .call-card {
+  position: relative;
+  padding-top: clamp(20px, 6vh, 56px);
+  gap: 6px;
+}
+
+.call-overlay[data-media="video"] .call-avatar { display: none; }
+
+.call-overlay[data-media="video"] #call-name,
+.call-overlay[data-media="video"] .call-status {
+  position: relative;
+  z-index: 2;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .85);
+}
+
+.call-overlay[data-media="video"] .call-actions { position: relative; z-index: 2; }
+
+/* The remote video can be any colour, so the name and the timer sit on a
+   scrim at the top and the buttons on one at the bottom. */
+.call-overlay[data-media="video"] .call-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(4, 38, 42, .62) 0%, rgba(4, 38, 42, 0) 26%, rgba(4, 38, 42, 0) 62%, rgba(4, 38, 42, .72) 100%);
+}
+
 .call-button .icon-mic-off { display: none; }
 .call-button.muted .icon-mic { display: none; }
 .call-button.muted .icon-mic-off { display: block; }

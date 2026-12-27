@@ -39,6 +39,8 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v4.5h-4.5"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12.5l15-8-5.6 8 5.6 8z"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 11.2l5-2.7v7l-5-2.7z"/></symbol>
+    <symbol id="i-camera-switch" viewBox="0 0 24 24"><path d="M4 8.5h3l1.6-2h6.8l1.6 2h3v10H4z"/><circle cx="12" cy="13" r="3.2"/><path d="M9 4.6a6.4 6.4 0 0 1 6.6.6M15 4.6l.4 2.2M15 4.6l-2.2.4"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L21 21"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></symbol>
@@ -186,6 +188,7 @@
             <span id="chat-avatar" class="chat-avatar" aria-hidden="true"></span><div class="chat-title-block"><h2 id="chat-title">المحادثة</h2><small id="chat-subtitle"></small></div>
             <div class="chat-tools">
               <button id="start-call" class="quiet-button" hidden aria-label="مكالمة صوتية"><svg class="icon" aria-hidden="true"><use href="#i-phone"></use></svg><span class="tool-label">مكالمة</span></button>
+              <button id="start-video-call" class="quiet-button" hidden aria-label="مكالمة فيديو"><svg class="icon" aria-hidden="true"><use href="#i-video"></use></svg><span class="tool-label">فيديو</span></button>
               <button id="chat-more" class="quiet-button chat-more-button" type="button" aria-label="خيارات المحادثة" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-more-menu"><svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg></button>
               <div id="chat-more-menu" class="chat-more-menu" role="menu" aria-label="خيارات المحادثة" hidden>
                 <button id="menu-chat-search" class="chat-more-item" type="button" role="menuitem"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><span>بحث في المحادثة</span></button>
@@ -307,11 +310,15 @@
 
     <section id="call-overlay" class="call-overlay" hidden aria-live="polite">
       <div class="call-card">
+        <video id="call-remote" class="call-remote" autoplay playsinline hidden aria-label="فيديو الطرف الآخر"></video>
+        <video id="call-local" class="call-local" autoplay playsinline muted hidden aria-label="كاميرتك"></video>
         <span id="call-avatar" class="call-avatar" aria-hidden="true"></span>
         <h2 id="call-name">مكالمة</h2>
         <p id="call-status" class="call-status">جارٍ الاتصال…</p>
         <div class="call-actions">
           <button id="call-mute" class="call-button" type="button" aria-label="كتم الصوت" aria-pressed="false"><svg class="icon-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><svg class="icon-mic-off" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16"/></svg></button>
+          <button id="call-video" class="call-button" type="button" aria-label="إيقاف الكاميرا" aria-pressed="true" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-video"></use></svg></button>
+          <button id="call-switch" class="call-button" type="button" aria-label="تبديل الكاميرا" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-camera-switch"></use></svg></button>
           <button id="call-accept" class="call-button accept" type="button" aria-label="رد" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 3h3.2l1.6 4.2-2.1 1.5a12.5 12.5 0 0 0 5.7 5.7l1.5-2.1L20.5 14v3.2A2.3 2.3 0 0 1 18 19.5 17 17 0 0 1 4.5 6a2.3 2.3 0 0 1 1.9-3Z"/></svg></button>
           <button id="call-decline" class="call-button decline" type="button" aria-label="رفض" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 3h3.2l1.6 4.2-2.1 1.5a12.5 12.5 0 0 0 5.7 5.7l1.5-2.1L20.5 14v3.2A2.3 2.3 0 0 1 18 19.5 17 17 0 0 1 4.5 6a2.3 2.3 0 0 1 1.9-3Z"/></svg></button>
           <button id="call-hangup" class="call-button decline" type="button" aria-label="إنهاء المكالمة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 3h3.2l1.6 4.2-2.1 1.5a12.5 12.5 0 0 0 5.7 5.7l1.5-2.1L20.5 14v3.2A2.3 2.3 0 0 1 18 19.5 17 17 0 0 1 4.5 6a2.3 2.3 0 0 1 1.9-3Z"/></svg></button>
