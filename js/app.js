@@ -3820,6 +3820,95 @@
     if (upload.xhr) upload.xhr.abort();
   }
 
+  // --- hardware encoding (Android, inside the app) ----------------------
+  // The canvas route below has to play the clip to record it, so a minute of
+  // video costs a minute of waiting. Inside the APK the phone's own encoder does
+  // the same job many times faster through MediaCodec (LiTr). It is used when the
+  // native plugins are present and it never becomes the only path: anything that
+  // goes wrong falls back to the canvas route.
+  const NATIVE_VIDEO_LADDER = [[854, 480], [640, 360], [480, 270]];
+  const LITR_BITRATE_FACTOR = 0.07 * 2; // LiTr: bitrate = 0.07 * 2 * w * h * fps
+
+  function nativeVideoTools() {
+    const plugins = window.Capacitor?.Plugins || {};
+    const editor = plugins.VideoEditor;
+    const filesystem = plugins.Filesystem;
+    if (!editor || !filesystem || typeof editor.edit !== "function") return null;
+    if (typeof filesystem.writeFile !== "function" || typeof filesystem.readFile !== "function") return null;
+    return { editor, filesystem };
+  }
+
+  // LiTr picks the bitrate itself from the frame size, so the only lever is the
+  // resolution. Take the largest rung that still lands under the limit.
+  function pickNativeSize(durationSeconds) {
+    for (const [width, height] of NATIVE_VIDEO_LADDER) {
+      const bytes = (LITR_BITRATE_FACTOR * width * height * VIDEO_FPS / 8) * durationSeconds;
+      if (bytes <= VIDEO_MAX_BYTES * 0.9) return { width, height };
+    }
+    const [width, height] = NATIVE_VIDEO_LADDER[NATIVE_VIDEO_LADDER.length - 1];
+    return { width, height };
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+      reader.onerror = () => reject(new Error("تعذر قراءة الفيديو."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function probeVideoDuration(file) {
+    const probe = document.createElement("video");
+    probe.preload = "metadata";
+    probe.src = URL.createObjectURL(file);
+    try {
+      await new Promise((resolve, reject) => {
+        probe.addEventListener("loadedmetadata", resolve, { once: true });
+        probe.addEventListener("error", () => reject(new Error("تعذر قراءة الفيديو.")), { once: true });
+      });
+      return Number.isFinite(probe.duration) ? probe.duration : 0;
+    } finally {
+      URL.revokeObjectURL(probe.src);
+    }
+  }
+
+  async function compressVideoNative(file, { onProgress } = {}) {
+    const tools = nativeVideoTools();
+    if (!tools) return null;
+    const { editor, filesystem } = tools;
+    const stamp = Date.now();
+    const sourceName = "pc-video-source-" + stamp;
+    const target = pickNativeSize(await probeVideoDuration(file));
+    let progressHandle = null;
+    try {
+      const source = await filesystem.writeFile({
+        path: sourceName, data: await blobToBase64(file), directory: "CACHE", recursive: true
+      });
+      const listener = await editor.addListener("transcodeProgress", (info) => {
+        if (onProgress && typeof info?.progress === "number") onProgress(Math.round(info.progress * 100));
+      });
+      progressHandle = listener;
+      const result = await editor.edit({
+        path: source.uri || source.path,
+        transcode: { width: target.width, height: target.height, keepAspectRatio: true, fps: VIDEO_FPS }
+      });
+      const outputPath = result?.file?.path;
+      if (!outputPath) throw new Error("لم يرجع المحول أي ملف.");
+      const data = await filesystem.readFile({ path: outputPath });
+      const base64 = typeof data.data === "string" ? data.data : "";
+      if (!base64) throw new Error("تعذر قراءة الفيديو بعد الضغط.");
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      await filesystem.deleteFile({ path: outputPath }).catch(() => null);
+      return new Blob([bytes], { type: result.file.type || "video/mp4" });
+    } finally {
+      if (progressHandle && typeof progressHandle.remove === "function") await progressHandle.remove().catch(() => null);
+      await filesystem.deleteFile({ path: sourceName, directory: "CACHE" }).catch(() => null);
+    }
+  }
+
   // Re-encode a picked video in the page: draw each frame into a canvas, capture
   // that canvas as a stream, keep the original audio track, and record the pair
   // with MediaRecorder at a bitrate chosen from the clip length so the result
@@ -3900,13 +3989,26 @@
     const isVideo = file.type.startsWith("video/");
     const isImage = file.type.startsWith("image/");
     let blob = file;
-    if (isVideo) {
+    if (isVideo && file.size <= VIDEO_MAX_BYTES) {
+      // Already inside the limit: send the original file untouched. No re-encode,
+      // no waiting, and the quality stays exactly as it was shot.
+      blob = file;
+      showUploadProgress("جارٍ رفع الفيديو…");
+      updateUploadProgress(0, "جارٍ رفع الفيديو… · " + (file.size / (1024 * 1024)).toFixed(1) + " ميجابايت");
+    } else if (isVideo) {
       showUploadProgress("جارٍ تجهيز الفيديو…");
       try {
-        blob = await compressVideo(file, {
-          onProgress: (percent) => updateUploadProgress(percent, "جارٍ ضغط الفيديو… " + percent + "%"),
-          shouldCancel: () => upload.cancelRequested
-        });
+        const native = await compressVideoNative(file, {
+          onProgress: (percent) => updateUploadProgress(percent, "جارٍ ضغط الفيديو… " + percent + "%")
+        }).catch(() => null);
+        if (native && native.size) {
+          blob = native;
+        } else {
+          blob = await compressVideo(file, {
+            onProgress: (percent) => updateUploadProgress(percent, "جارٍ ضغط الفيديو… " + percent + "%"),
+            shouldCancel: () => upload.cancelRequested
+          });
+        }
       } catch (error) {
         hideUploadProgress();
         if (error.cancelled) return status("تم إلغاء إرسال الفيديو.");

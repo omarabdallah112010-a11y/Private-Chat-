@@ -14,9 +14,11 @@
   },
   "dependencies": {
     "@capacitor/core": "^8.0.0",
+    "@capacitor/filesystem": "^8.1.7",
     "@capacitor/push-notifications": "^8.1.4",
     "@capgo/capacitor-updater": "^8.0.0",
-    "@privatechat/mic-permission": "file:plugins/mic-permission"
+    "@privatechat/mic-permission": "file:plugins/mic-permission",
+    "@whiteguru/capacitor-plugin-video-editor": "^8.0.4"
   },
   "devDependencies": {
     "@capacitor/android": "^8.0.0",
