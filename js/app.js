@@ -5890,6 +5890,13 @@
   }
 
   async function finishAuthentication(data, password) {
+    // Signing in as somebody else on a device that still holds the previous
+    // account's cache: drop it before anything can paint it.
+    if (state.user?.id && data.user?.id && state.user.id !== data.user.id) {
+      await clearSessionCache().catch(() => {});
+      state.conversations = [];
+      state.lastMessagesSignature = null;
+    }
     state.user = data.user;
     storeSessionTokens(data);
     showSessionUnlockView();
@@ -6551,6 +6558,18 @@
   // Opening the account happens in two passes: what the device already has, then
   // what the network says. A signed-in person gets their chat list instead of the
   // sign-in form, and a slow or missing network never blanks the app.
+  // Who the access token says is signed in. The payload is read, not trusted: it
+  // only decides whether the device's cached account may be painted at all.
+  function tokenSubject() {
+    try {
+      const parts = String(state.token || "").split(".");
+      if (parts.length < 2) return "";
+      const json = atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"));
+      const payload = JSON.parse(json);
+      return typeof payload.sub === "string" ? payload.sub : "";
+    } catch { return ""; }
+  }
+
   async function openAccount() {
     if (!state.token && !state.refreshToken) {
       showAuthView("login");
@@ -6559,10 +6578,23 @@
       checkServiceReadiness().catch(() => {});
       return;
     }
+    // The stored access token can be older than this launch, so the refresh comes
+    // first: painting the device's copy before knowing who is signed in is how one
+    // account's chats could appear for another.
+    if (!state.token && state.refreshToken) {
+      try { await refreshSession(); } catch { /* decided below */ }
+    }
     const cached = await readCachedSession().catch(() => null);
+    const subject = tokenSubject();
+    const cacheBelongsToSession = Boolean(cached?.user) && Boolean(state.token) &&
+      (!subject || cached.user.id === subject);
+    if (cached && !cacheBelongsToSession) {
+      // A cached account that is not the signed-in one is neither painted nor kept.
+      await clearSessionCache();
+    }
     let opened = false;
     let unlockShown = false;
-    if (cached?.user) {
+    if (cacheBelongsToSession) {
       state.user = cached.user;
       state.conversations = Array.isArray(cached.conversations) ? cached.conversations : [];
       if (await tryAutoUnlock().catch(() => false)) {
@@ -6573,9 +6605,6 @@
         showSessionUnlockView();
         unlockShown = true;
       }
-    }
-    if (!state.token && state.refreshToken) {
-      try { await refreshSession(); } catch { /* decided below */ }
     }
     if (!state.token) {
       clearSessionTokens();
