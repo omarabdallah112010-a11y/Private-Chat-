@@ -125,6 +125,48 @@
     } catch { /* a device with no storage simply shows no unread marks */ }
   }
 
+  // The server sends a count; a device talking to an older server still gets a
+  // dot from the local seen map, so nothing goes blank.
+  function unreadCountFor(conversation) {
+    const server = Number(conversation?.unreadCount);
+    const hasServerCount = Number.isFinite(server);
+    // Opened here and nothing newer since: the badge goes on the spot, without
+    // waiting for the next refresh to agree.
+    const seenAt = seenAtFor(conversation?.id || "");
+    if (seenAt && conversation?.lastMessageAt && !(conversation.lastMessageAt > seenAt)) return 0;
+    // A chat never opened on this device has no local stamp, and "no stamp" is
+    // not the same as read: the server's count is the truth there.
+    if (hasServerCount) return server > 0 ? server : 0;
+    return hasUnread(conversation) ? 1 : 0;
+  }
+
+  function totalUnread() {
+    return state.conversations.reduce((sum, item) => sum + unreadCountFor(item), 0);
+  }
+
+  // The launcher badge. Only the Android build has the plugin; a browser or a
+  // phone without it simply has no badge, and nothing else changes.
+  function updateAppBadge(total) {
+    const badge = window.Capacitor?.Plugins?.Badge;
+    if (!badge) return;
+    const count = Math.max(0, Math.min(999, Number(total) || 0));
+    const action = count > 0 && typeof badge.set === "function"
+      ? badge.set({ count })
+      : typeof badge.clear === "function" ? badge.clear() : null;
+    if (action && typeof action.catch === "function") action.catch(() => {});
+  }
+
+  function renderUnreadTotal() {
+    const total = totalUnread();
+    const chip = $("#unread-total");
+    if (chip) {
+      chip.hidden = total < 1;
+      chip.textContent = total > 99 ? "99+" : String(total);
+      chip.setAttribute("aria-label", total + " رسالة غير مقروءة");
+    }
+    updateAppBadge(total);
+  }
+
   function hasUnread(conversation) {
     if (!conversation?.lastMessageAt) return false;
     const seenAt = seenAtFor(conversation.id);
@@ -1341,6 +1383,9 @@
       if (state.token) fetchCalls().catch(() => {});
       return;
     }
+    // The total and the launcher badge follow the list on every path, including
+    // the empty one.
+    renderUnreadTotal();
     const virtualItems = state.conversationView === "chats" ? [
       { id: "__privatechat_support__", type: "virtual-support", title: "الدعم الفني", subtitle: "تواصل مع إدارة Private Chat" },
       { id: "__privatechat_ai__", type: "virtual-ai", title: "Private Chat AI", subtitle: "المساعد الذكي" }
@@ -1442,11 +1487,12 @@
         pin.append(pinUse);
         meta.append(pin);
       }
-      if (hasUnread(item)) {
+      const unread = unreadCountFor(item);
+      if (unread > 0) {
         const badge = document.createElement("span");
-        badge.className = "unread-badge";
-        badge.setAttribute("aria-label", "رسائل جديدة");
-        badge.textContent = "•";
+        badge.className = "unread-badge" + (unread > 1 ? " unread-badge-count" : "");
+        badge.setAttribute("aria-label", unread + " رسالة غير مقروءة");
+        badge.textContent = unread > 99 ? "99+" : String(unread);
         meta.append(badge);
       }
       button.append(avatar, copy, meta);
