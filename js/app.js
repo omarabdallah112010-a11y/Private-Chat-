@@ -90,6 +90,11 @@
     statusTimer: null,
     adminRole: null,
     pollTimer: null,
+    // Older pages: the cursor is the oldest message on screen, and a page shorter
+    // than the limit means there is nothing above it.
+    oldestLoaded: null,
+    noOlderMessages: false,
+    loadingOlder: false,
     pollTick: 0,
     pollBusy: false,
     lastMessagesSignature: null,
@@ -1460,6 +1465,229 @@
     if (showMessageResults) renderMessageSearchResults(host, messageQuery);
   }
 
+  // A page of ciphertext becomes bubbles through one path, whether it came from
+  // the newest page, an older page, or the device's cache.
+  async function decodeMessagePage(conversation, messages, key) {
+    const versionedKeys = new Map();
+    const askedForVersions = new Set();
+    async function keyForMessage(message) {
+      if (conversation.type !== "group") return key;
+      const version = Number(message.keyVersion || 1);
+      if (versionedKeys.has(version)) return versionedKeys.get(version);
+      let candidate = await groupKeyForVersion(conversation, version);
+      if (!candidate && !askedForVersions.has(version)) {
+        askedForVersions.add(version);
+        await fetchGroupKeyVersions(conversation, version).catch(() => 0);
+        candidate = await groupKeyForVersion(conversation, version);
+      }
+      versionedKeys.set(version, candidate);
+      return candidate;
+    }
+    const decodedMessages = await Promise.all(messages.map(async (message) => {
+      let text;
+      const versionKey = await keyForMessage(message);
+      if (!versionKey) {
+        // A message on a key this device never received: say so plainly and
+        // offer the one action that fixes it, instead of a broken bubble.
+        message.needsKeys = true;
+        text = "";
+      } else {
+        try { text = await decryptMessage(message, versionKey); }
+        catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
+      }
+      const reactions = [];
+      for (const reaction of message.reactions || []) {
+        try { reactions.push({ userId: reaction.userId, emoji: await decryptMessage(reaction, versionKey || key) }); }
+        catch { /* a reaction we cannot read is simply not shown */ }
+      }
+      message.decodedReactions = reactions;
+      return { message, text };
+    }));
+    return decodedMessages;
+  }
+
+  function buildMessageBubbles(decoded, { textById, groupThread, reads }) {
+    const bubbles = [];
+    let previousSenderId = null;
+    for (const { message, text } of decoded) {
+      const bubble = document.createElement("article");
+      bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
+      if (groupThread && message.senderId !== state.user.id) {
+        bubble.classList.add("group-bubble", "tone-" + memberTone(message.senderId));
+        // Name the sender once per run of messages, not on every bubble.
+        if (previousSenderId !== message.senderId) bubble.append(buildSenderRow(message.senderId));
+      }
+      previousSenderId = message.senderId;
+      bubble.dataset.messageId = message.id;
+      bubble.tabIndex = 0;
+      bubble.setAttribute("role", "button");
+      bubble.setAttribute("aria-label", "خيارات الرسالة");
+      bindMessageActions(bubble, message, text);
+      if (message.replyToMessageId) {
+        const quoted = textById.get(message.replyToMessageId);
+        const quote = document.createElement("div");
+        quote.className = "bubble-quote";
+        const quoteName = document.createElement("span");
+        quoteName.className = "bubble-quote-name";
+        quoteName.textContent = quoted
+          ? senderLabel(quoted.senderId)
+          : "رسالة سابقة";
+        const quoteText = document.createElement("span");
+        quoteText.className = "bubble-quote-text";
+        quoteText.textContent = quoted ? quoted.text : "الرسالة الأصلية غير محمّلة على هذا الجهاز.";
+        quote.append(quoteName, quoteText);
+        quote.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const original = document.querySelector('[data-message-id="' + message.replyToMessageId + '"]');
+          if (!original) return status("الرسالة الأصلية خارج نطاق الرسائل المحمّلة.", true);
+          original.classList.add("bubble-flash");
+          original.scrollIntoView({ block: "center", behavior: "smooth" });
+          setTimeout(() => original.classList.remove("bubble-flash"), 1200);
+        });
+        bubble.append(quote);
+      }
+      if (message.statusId) {
+        const target = findStatusById(message.statusId);
+        const ref = document.createElement(target ? "button" : "div");
+        ref.className = "bubble-quote bubble-status-ref";
+        if (target) {
+          ref.type = "button";
+          ref.title = "افتح الحالة";
+          ref.addEventListener("click", (event) => {
+            event.stopPropagation();
+            openStatusViewer(target.group, target.index).catch(() => {});
+          });
+        }
+        const refLabel = document.createElement("span");
+        refLabel.className = "bubble-quote-name";
+        refLabel.textContent = "رد على حالة";
+        const refHint = document.createElement("span");
+        refHint.className = "bubble-quote-text";
+        refHint.textContent = target ? "اضغط لعرض الحالة" : "الحالة انتهت أو اتحذفت.";
+        ref.append(refLabel, refHint);
+        bubble.append(ref);
+      }
+      const content = document.createElement("span");
+      if (message.needsKeys) {
+        content.className = "needs-keys";
+        content.textContent = "محتاجة تحديث المفاتيح";
+        const catchUp = document.createElement("button");
+        catchUp.type = "button";
+        catchUp.className = "quiet-button needs-keys-button";
+        catchUp.textContent = "لحق المفاتيح";
+        catchUp.addEventListener("click", async (event) => {
+          event.stopPropagation();
+          catchUp.disabled = true;
+          try {
+            await fetchGroupKeyVersions(state.active, 1);
+            state.lastMessagesSignature = "";
+            await renderMessages();
+          } catch (error) {
+            catchUp.disabled = false;
+            status(error.message, true);
+          }
+        });
+        content.append(" ", catchUp);
+      } else {
+        content.textContent = text;
+      }
+      const metaRow = document.createElement("div");
+      metaRow.className = "bubble-meta";
+      const meta = document.createElement("small");
+      meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }) +
+        (message.editedAt ? " · تم التعديل" : "");
+      metaRow.append(meta);
+      const receiptsHidden = state.readReceipts === false || state.active?.readReceipts === false;
+      if (message.senderId === state.user.id && !receiptsHidden) {
+        const readState = readStateFor(message, reads || []);
+        const ticks = document.createElement("span");
+        ticks.className = "read-ticks" + (readState.read ? " read" : "");
+        ticks.setAttribute("aria-label", readState.label);
+        ticks.title = readState.label;
+        ticks.textContent = readState.read ? "✓✓" : "✓";
+        if (readState.count > 1) {
+          const count = document.createElement("span");
+          count.className = "read-count";
+          count.textContent = String(readState.count);
+          ticks.append(count);
+        }
+        metaRow.append(ticks);
+      }
+      bubble.append(content, metaRow);
+      for (const attachment of message.attachments || []) renderAttachment(message, attachment, bubble, content);
+      const chips = buildReactionChips(message);
+      if (chips) bubble.append(chips);
+      bubbles.push(bubble);
+    }
+    return bubbles;
+  }
+
+  function renderOlderMessagesRow() {
+    const row = $("#older-messages-row");
+    if (!row) return;
+    const button = $("#load-older-messages");
+    const note = $("#older-messages-note");
+    const chatOpen = Boolean(state.active) && state.active.type !== "virtual-ai";
+    row.hidden = !chatOpen;
+    if (!chatOpen) return;
+    if (button) {
+      button.hidden = state.noOlderMessages;
+      button.disabled = state.loadingOlder;
+      button.textContent = state.loadingOlder ? "بنجيب الرسائل…" : "تحميل رسائل أقدم";
+    }
+    if (note) note.hidden = !state.noOlderMessages;
+  }
+
+  // Scrolling back past the first page. The server has always supported the
+  // cursor; the client just never asked. Only the older page is built and
+  // inserted, so the list is not thrown away and rebuilt under the reader.
+  async function loadOlderMessages() {
+    if (!state.active || state.active.type === "virtual-ai") return;
+    if (state.loadingOlder || state.noOlderMessages) return;
+    const cursor = state.oldestLoaded;
+    if (!cursor) return;
+    const conversation = state.active;
+    const host = $("#message-list");
+    if (!host) return;
+    state.loadingOlder = true;
+    renderOlderMessagesRow();
+    const previousHeight = host.scrollHeight;
+    const previousTop = host.scrollTop;
+    try {
+      const key = await getConversationKey(conversation);
+      const data = await api(
+        "/v1/conversations/" + encodeURIComponent(conversation.id) + "/messages?limit=" + MESSAGE_PAGE_SIZE +
+        "&before=" + encodeURIComponent(cursor.createdAt) + "&beforeId=" + encodeURIComponent(cursor.id)
+      );
+      if (state.active?.id !== conversation.id) return;
+      const older = data.messages || [];
+      if (!older.length) {
+        state.noOlderMessages = true;
+        return;
+      }
+      const decoded = await decodeMessagePage(conversation, older, key);
+      indexConversation(conversation.id, decoded.map(({ message, text }) => ({ id: message.id, text, ts: message.createdAt })));
+      const textById = new Map(decoded.map(({ message, text }) => [message.id, { text, senderId: message.senderId }]));
+      const bubbles = buildMessageBubbles(decoded, {
+        textById,
+        groupThread: conversation.type === "group",
+        reads: data.reads || []
+      });
+      // Put the older bubbles above what is already on screen, in order, and
+      // keep the reader looking at the same message they were looking at.
+      const anchorNode = host.firstChild;
+      for (const bubble of bubbles) host.insertBefore(bubble, anchorNode);
+      host.scrollTop = host.scrollHeight - previousHeight + previousTop;
+      state.oldestLoaded = { createdAt: older[0].createdAt, id: older[0].id };
+      if (older.length < MESSAGE_PAGE_SIZE) state.noOlderMessages = true;
+    } catch (error) {
+      status(error.message, true);
+    } finally {
+      state.loadingOlder = false;
+      renderOlderMessagesRow();
+    }
+  }
+
   async function renderMessages({ refresh = true } = {}) {
     if (!state.active) return;
     const host = $("#message-list");
@@ -1596,164 +1824,30 @@
       empty.className = "empty-state";
       empty.textContent = "لا توجد رسائل بعد. ابدأ المحادثة برسالة.";
       host.append(empty);
+      state.oldestLoaded = null;
+      state.noOlderMessages = true;
+      renderOlderMessagesRow();
       state.lastMessagesSignature = signature;
       return;
     }
-    const versionedKeys = new Map();
-    const askedForVersions = new Set();
-    async function keyForMessage(message) {
-      if (state.active.type !== "group") return key;
-      const version = Number(message.keyVersion || 1);
-      if (versionedKeys.has(version)) return versionedKeys.get(version);
-      let candidate = await groupKeyForVersion(state.active, version);
-      if (!candidate && !askedForVersions.has(version)) {
-        askedForVersions.add(version);
-        await fetchGroupKeyVersions(state.active, version).catch(() => 0);
-        candidate = await groupKeyForVersion(state.active, version);
-      }
-      versionedKeys.set(version, candidate);
-      return candidate;
-    }
-    const decodedMessages = await Promise.all(messages.map(async (message) => {
-      let text;
-      const versionKey = await keyForMessage(message);
-      if (!versionKey) {
-        // A message on a key this device never received: say so plainly and
-        // offer the one action that fixes it, instead of a broken bubble.
-        message.needsKeys = true;
-        text = "";
-      } else {
-        try { text = await decryptMessage(message, versionKey); }
-        catch { text = "تعذر فك تشفير هذه الرسالة على هذا الجهاز."; }
-      }
-      const reactions = [];
-      for (const reaction of message.reactions || []) {
-        try { reactions.push({ userId: reaction.userId, emoji: await decryptMessage(reaction, versionKey || key) }); }
-        catch { /* a reaction we cannot read is simply not shown */ }
-      }
-      message.decodedReactions = reactions;
-      return { message, text };
-    }));
+    const decodedMessages = await decodeMessagePage(state.active, messages, key);
     indexConversation(state.active.id, decodedMessages.map(({ message, text }) => ({ id: message.id, text, ts: message.createdAt })));
     const textById = new Map(decodedMessages.map(({ message, text }) => [message.id, { text, senderId: message.senderId }]));
     const groupThread = state.active.type === "group";
-    let previousSenderId = null;
-    for (const { message, text } of decodedMessages) {
-      const bubble = document.createElement("article");
-      bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
-      if (groupThread && message.senderId !== state.user.id) {
-        bubble.classList.add("group-bubble", "tone-" + memberTone(message.senderId));
-        // Name the sender once per run of messages, not on every bubble.
-        if (previousSenderId !== message.senderId) bubble.append(buildSenderRow(message.senderId));
-      }
-      previousSenderId = message.senderId;
-      bubble.dataset.messageId = message.id;
-      bubble.tabIndex = 0;
-      bubble.setAttribute("role", "button");
-      bubble.setAttribute("aria-label", "خيارات الرسالة");
-      bindMessageActions(bubble, message, text);
-      if (message.replyToMessageId) {
-        const quoted = textById.get(message.replyToMessageId);
-        const quote = document.createElement("div");
-        quote.className = "bubble-quote";
-        const quoteName = document.createElement("span");
-        quoteName.className = "bubble-quote-name";
-        quoteName.textContent = quoted
-          ? senderLabel(quoted.senderId)
-          : "رسالة سابقة";
-        const quoteText = document.createElement("span");
-        quoteText.className = "bubble-quote-text";
-        quoteText.textContent = quoted ? quoted.text : "الرسالة الأصلية غير محمّلة على هذا الجهاز.";
-        quote.append(quoteName, quoteText);
-        quote.addEventListener("click", (event) => {
-          event.stopPropagation();
-          const original = document.querySelector('[data-message-id="' + message.replyToMessageId + '"]');
-          if (!original) return status("الرسالة الأصلية خارج نطاق الرسائل المحمّلة.", true);
-          original.classList.add("bubble-flash");
-          original.scrollIntoView({ block: "center", behavior: "smooth" });
-          setTimeout(() => original.classList.remove("bubble-flash"), 1200);
-        });
-        bubble.append(quote);
-      }
-      if (message.statusId) {
-        const target = findStatusById(message.statusId);
-        const ref = document.createElement(target ? "button" : "div");
-        ref.className = "bubble-quote bubble-status-ref";
-        if (target) {
-          ref.type = "button";
-          ref.title = "افتح الحالة";
-          ref.addEventListener("click", (event) => {
-            event.stopPropagation();
-            openStatusViewer(target.group, target.index).catch(() => {});
-          });
-        }
-        const refLabel = document.createElement("span");
-        refLabel.className = "bubble-quote-name";
-        refLabel.textContent = "رد على حالة";
-        const refHint = document.createElement("span");
-        refHint.className = "bubble-quote-text";
-        refHint.textContent = target ? "اضغط لعرض الحالة" : "الحالة انتهت أو اتحذفت.";
-        ref.append(refLabel, refHint);
-        bubble.append(ref);
-      }
-      const content = document.createElement("span");
-      if (message.needsKeys) {
-        content.className = "needs-keys";
-        content.textContent = "محتاجة تحديث المفاتيح";
-        const catchUp = document.createElement("button");
-        catchUp.type = "button";
-        catchUp.className = "quiet-button needs-keys-button";
-        catchUp.textContent = "لحق المفاتيح";
-        catchUp.addEventListener("click", async (event) => {
-          event.stopPropagation();
-          catchUp.disabled = true;
-          try {
-            await fetchGroupKeyVersions(state.active, 1);
-            state.lastMessagesSignature = "";
-            await renderMessages();
-          } catch (error) {
-            catchUp.disabled = false;
-            status(error.message, true);
-          }
-        });
-        content.append(" ", catchUp);
-      } else {
-        content.textContent = text;
-      }
-      const metaRow = document.createElement("div");
-      metaRow.className = "bubble-meta";
-      const meta = document.createElement("small");
-      meta.textContent = parseServerDate(message.createdAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }) +
-        (message.editedAt ? " · تم التعديل" : "");
-      metaRow.append(meta);
-      const receiptsHidden = state.readReceipts === false || state.active?.readReceipts === false;
-      if (message.senderId === state.user.id && !receiptsHidden) {
-        const readState = readStateFor(message, data.reads || []);
-        const ticks = document.createElement("span");
-        ticks.className = "read-ticks" + (readState.read ? " read" : "");
-        ticks.setAttribute("aria-label", readState.label);
-        ticks.title = readState.label;
-        ticks.textContent = readState.read ? "✓✓" : "✓";
-        if (readState.count > 1) {
-          const count = document.createElement("span");
-          count.className = "read-count";
-          count.textContent = String(readState.count);
-          ticks.append(count);
-        }
-        metaRow.append(ticks);
-      }
-      bubble.append(content, metaRow);
-      for (const attachment of message.attachments || []) renderAttachment(message, attachment, bubble, content);
-      const chips = buildReactionChips(message);
-      if (chips) bubble.append(chips);
-      host.append(bubble);
-    }
+    const bubbles = buildMessageBubbles(decodedMessages, { textById, groupThread, reads: data.reads || [] });
+    host.replaceChildren(...bubbles);
+    // The newest page is what sets the cursor for scrolling further back.
+    state.oldestLoaded = messages.length ? { createdAt: messages[0].createdAt, id: messages[0].id } : null;
+    state.noOlderMessages = messages.length < MESSAGE_PAGE_SIZE;
+    renderOlderMessagesRow();
     state.typingUsers = data.typing || [];
     renderTyping();
     state.lastMessagesSignature = signature;
     if (shouldScroll) host.scrollTop = host.scrollHeight;
     registerPushDevice();
   }
+
+  const MESSAGE_PAGE_SIZE = 80;
 
   // Reactions ship their own artwork so they look the same on every device
   // instead of depending on the phone's emoji font. The wire format stays the
@@ -3831,6 +3925,11 @@
     state.active = conversation;
     state.conversationKey = null;
     state.lastMessagesSignature = null;
+    // A conversation opens on its newest page, with no older page loaded yet.
+    state.oldestLoaded = null;
+    state.noOlderMessages = false;
+    state.loadingOlder = false;
+    renderOlderMessagesRow();
     clearReply();
     state.pendingMessage = null;
     $("#message-list").replaceChildren();
@@ -5883,6 +5982,9 @@
     state.active = null;
     state.conversationKey = null;
     state.lastMessagesSignature = null;
+    state.oldestLoaded = null;
+    state.noOlderMessages = false;
+    state.loadingOlder = false;
     $("#messenger").classList.remove("mobile-chat-open");
     $("#active-chat").hidden = true;
     $("#chat-empty").hidden = false;
@@ -6529,6 +6631,16 @@
       blockCurrentPeer().catch((error) => status(error.message, true));
     });
     $("#show-blocks").addEventListener("click", () => showBlocks().catch((error) => status(error.message, true)));
+    // Scrolling to the top of a chat asks for the page above it. The guard lives
+    // in loadOlderMessages(), so a fast scroll cannot fire it twice.
+    $("#message-list")?.addEventListener("scroll", () => {
+      const host = $("#message-list");
+      if (!host || host.scrollTop > 120) return;
+      loadOlderMessages().catch(() => {});
+    });
+    $("#load-older-messages")?.addEventListener("click", () => {
+      loadOlderMessages().catch((error) => status(error.message, true));
+    });
     $("#open-admin").addEventListener("click", () => openAdminPanel().catch((error) => status(error.message, true)));
     $("#close-admin").addEventListener("click", () => {
       showSinglePage("#messenger");
