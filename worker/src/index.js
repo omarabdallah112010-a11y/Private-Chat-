@@ -846,27 +846,16 @@ async function handleChat(request, env) {
   catch (error) { return json({ error: error.message }, 400); }
 
   const chars = messages.reduce((sum, item) => sum + item.content.length, 0);
-  // The daily allowance exists to stop one account from spending the shared free
-  // tier. The owner's own account is the one paying for that tier, so it is not
-  // rationed. He is identified the same way the rest of the worker identifies the
-  // primary admin - the ADMIN_EMAIL secret, never an address written into the
-  // code - and not by role, because a role can be handed to someone else.
-  const ownerId = await getPrimaryAdminUserId(env).catch(() => null);
-  const ownerExempt = Boolean(ownerId) && identity.userId === ownerId;
   let quota;
-  if (ownerExempt) {
-    quota = { allowed: true, exempt: true, used: null, limit: null, date: new Date().toISOString().slice(0, 10) };
-  } else {
-    try { quota = await reserveDailyUsage(env, identity.userId, chars); }
-    catch { return json({ error: "USAGE_STORE_UNAVAILABLE" }, 503); }
-    if (!quota.allowed) {
-      return json({
-        error: "DAILY_LIMIT_REACHED",
-        message: "انتهى وقت استخدام Private Chat AI، يرجى العودة بعد تجدد الحصة.",
-        limit: quota.limit,
-        resetDate: quota.date
-      }, 429);
-    }
+  try { quota = await reserveDailyUsage(env, identity.userId, chars); }
+  catch { return json({ error: "USAGE_STORE_UNAVAILABLE" }, 503); }
+  if (!quota.allowed) {
+    return json({
+      error: "DAILY_LIMIT_REACHED",
+      message: "انتهى وقت استخدام Private Chat AI، يرجى العودة بعد تجدد الحصة.",
+      limit: quota.limit,
+      resetDate: quota.date
+    }, 429);
   }
 
   const configuredOrder = (env.AI_PROVIDER_ORDER || DEFAULT_ORDER.join(","))
@@ -881,9 +870,7 @@ async function handleChat(request, env) {
         assistant: { role: "assistant", content: result.text },
         provider,
         model: result.model,
-        usage: quota.exempt
-          ? { usedToday: null, dailyLimit: null, resetDate: quota.date, exemptFromDailyLimit: true }
-          : { usedToday: quota.used, dailyLimit: quota.limit, resetDate: quota.date },
+        usage: { usedToday: quota.used, dailyLimit: quota.limit, resetDate: quota.date },
         fallbackUsed: tried.length > 0
       }, 200);
     } catch (error) {
@@ -896,9 +883,7 @@ async function handleChat(request, env) {
   return json({
     error: "ALL_PROVIDERS_UNAVAILABLE",
     message: "انتهى وقت استخدام Private Chat AI أو أن جميع مزوّدي الخدمة غير متاحين حاليًا.",
-    usage: quota.exempt
-      ? { usedToday: null, dailyLimit: null, resetDate: quota.date, exemptFromDailyLimit: true }
-      : { usedToday: quota.used, dailyLimit: quota.limit, resetDate: quota.date },
+    usage: { usedToday: quota.used, dailyLimit: quota.limit, resetDate: quota.date },
     providersTried: tried.map(item => item.provider)
   }, 503);
 }
