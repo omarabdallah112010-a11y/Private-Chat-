@@ -5,7 +5,7 @@
 //
 // Every download link on the site reads this value: the APK button, the
 // "release details" links, and the version text on the download page.
-window.PC_RELEASE_TAG = "v1.1.389";
+window.PC_RELEASE_TAG = "v1.1.408";
 
 (function () {
   const tag = window.PC_RELEASE_TAG;
