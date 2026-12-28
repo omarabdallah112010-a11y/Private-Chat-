@@ -2707,6 +2707,20 @@
         return;
       }
       await push.removeAllListeners();
+      // The server sends every message notification to the "messages" channel.
+      // Android only applies the app's importance, sound and vibration when the
+      // channel exists; without it FCM files the notification under its own
+      // generic channel, which is silent and easy to miss.
+      if (typeof push.createChannel === "function") {
+        await push.createChannel({
+          id: "messages",
+          name: "الرسائل",
+          description: "إشعارات الرسائل الجديدة في برايفت شات",
+          importance: 5,
+          vibration: true,
+          lights: true
+        }).catch(() => { /* Android below 8 has no channels and notifies anyway */ });
+      }
       push.addListener("registration", (token) => {
         const value = String(token?.value || "");
         if (value.length < 20) return;
