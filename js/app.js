@@ -1556,7 +1556,20 @@
             state.lastMessagesSignature = "";
             renderMessages({ refresh: false }).catch(() => {});
           })
-          .catch(() => { /* the cached page stays, polling retries */ });
+          .catch((error) => {
+            // The cached page may stay when the network merely fails, but not
+            // when the account is no longer allowed to read it: removed from a
+            // group, blocked by the other side, chat deleted. A cache must never
+            // outlive the right to read what is in it.
+            if (error?.code !== "CONVERSATION_NOT_FOUND" && error?.code !== "DIRECT_MESSAGE_BLOCKED") return;
+            vaultDelete("cache", "messages:" + conversationId).catch(() => {});
+            if (state.active?.id !== conversationId) return;
+            state.active = null;
+            state.lastMessagesSignature = "";
+            renderConversations();
+            showSinglePage("#messenger");
+            status("المحادثة دي مش متاحة لحسابك دلوقتي.", true);
+          });
       }
     } else {
       data = await api("/v1/conversations/" + encodeURIComponent(conversationId) + "/messages?limit=80");
@@ -1986,6 +1999,9 @@
     if (!confirm("مسح كل رسائل هذه المحادثة من عندك؟ مش هتتأثر نسخة الطرف الآخر.")) return;
     await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/clear", { method: "POST", body: "{}" });
     closeDialog("#chat-menu-dialog");
+    // The device's copy is cleared with the server's, or the next paint would
+    // show the messages that were just deleted.
+    vaultDelete("cache", "messages:" + state.active.id).catch(() => {});
     state.lastMessagesSignature = null;
     await renderMessages();
     await refreshConversations();
