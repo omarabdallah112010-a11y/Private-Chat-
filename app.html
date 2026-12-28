@@ -354,6 +354,19 @@
       </div>
     </dialog>
 
+    <dialog id="password-confirm-dialog" class="app-dialog" aria-labelledby="password-confirm-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="password-confirm-title">كلمة المرور</h2></div>
+        <p id="password-confirm-note">اكتب كلمة مرور حسابك عشان نكمل.</p>
+        <label for="password-confirm-input">كلمة المرور</label>
+        <input id="password-confirm-input" type="password" autocomplete="current-password" maxlength="128">
+        <div class="dialog-actions">
+          <button id="password-confirm-cancel" class="quiet-button" type="button">إلغاء</button>
+          <button id="password-confirm-submit" class="primary-button" type="button">تأكيد</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="logout-confirm-dialog" class="app-dialog" aria-labelledby="logout-confirm-title">
       <div class="dialog-card">
         <div class="dialog-heading"><h2 id="logout-confirm-title">تأكيد تسجيل الخروج</h2></div>

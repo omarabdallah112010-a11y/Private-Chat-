@@ -3110,6 +3110,20 @@ function canonicalIdentityPublicKey(key) {
   return JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] });
 }
 
+// Replacing or deleting a backup destroys the only copy of the account's key
+// that lives anywhere but the phone, so both ask for the account password. A
+// stolen session could otherwise swap the blob for one wrapped with a code the
+// attacker chose, and open the account with it later.
+async function confirmAccountPassword(env, userId, password) {
+  if (typeof password !== "string" || !password || password.length > 128) return false;
+  const row = await env.DB.prepare(
+    "SELECT password_hash AS passwordHash, password_salt AS passwordSalt FROM users WHERE id = ?"
+  ).bind(userId).first();
+  if (!row || !row.passwordHash || !row.passwordSalt) return false;
+  const computed = await passwordHash(password, base64UrlToBytes(row.passwordSalt));
+  return constantTimeEqual(computed, row.passwordHash);
+}
+
 async function handleStoreIdentityKeyBackup(request, env) {
   const identity = await requireIdentity(request, env);
   let body;
@@ -3142,6 +3156,17 @@ async function handleStoreIdentityKeyBackup(request, env) {
   const serializedKey = canonicalIdentityPublicKey(publicKey);
   if (serializedKey !== published.publicKeyJwk) return json({ error: "IDENTITY_KEY_MISMATCH" }, 409);
 
+  const existing = await env.DB.prepare(
+    "SELECT user_id FROM user_identity_key_backups WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  if (existing) {
+    const limit = await authRateLimit(request, env).catch(() => null);
+    if (!limit || !limit.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+    if (!(await confirmAccountPassword(env, identity.userId, body.password))) {
+      await writeSecurityEvent(env, identity.userId, "identity_key_backup_replace_denied");
+      return json({ error: "PASSWORD_REQUIRED" }, 403);
+    }
+  }
   await env.DB.prepare(
     "INSERT INTO user_identity_key_backups " +
     "(user_id, ciphertext, salt, iv, kdf, kdf_iterations, public_key_jwk, created_at, updated_at) " +
@@ -3181,6 +3206,14 @@ async function handleGetIdentityKeyBackup(request, env) {
 
 async function handleDeleteIdentityKeyBackup(request, env) {
   const identity = await requireIdentity(request, env);
+  let body = {};
+  try { body = await readJsonBody(request, 4096); } catch { body = {}; }
+  const limit = await authRateLimit(request, env).catch(() => null);
+  if (!limit || !limit.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+  if (!(await confirmAccountPassword(env, identity.userId, body.password))) {
+    await writeSecurityEvent(env, identity.userId, "identity_key_backup_delete_denied");
+    return json({ error: "PASSWORD_REQUIRED" }, 403);
+  }
   await env.DB.prepare(
     "DELETE FROM user_identity_key_backups WHERE user_id = ?"
   ).bind(identity.userId).run();

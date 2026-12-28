@@ -56,6 +56,9 @@
     // person typed it a moment ago. It is never stored and is cleared as soon
     // as the key is in place.
     pendingPassword: "",
+    // True when the account already has a backup on the server, which is what
+    // makes a replace destructive and worth a password.
+    hasKeyBackup: false,
     identityPrivateKey: null,
     identityPublicJwk: null,
     conversations: [],
@@ -406,6 +409,7 @@
         INVALID_BACKUP_BLOB: "النسخة الاحتياطية غير صالحة. جرّب تعملها تاني.",
         IDENTITY_KEY_MISMATCH: "النسخة الاحتياطية دي لمفتاح غير المفتاح المسجّل على الحساب.",
         IDENTITY_KEY_RESET_BLOCKED_HISTORY_EXISTS: "الحساب فيه رسائل مشفّرة، والسيرفر مش بيسمح بتغيير المفتاح بعد كده.",
+        PASSWORD_REQUIRED: "كلمة المرور غلط. اكتب كلمة مرور حسابك صح وجرب تاني.",
         DAILY_LIMIT_REACHED: "انتهى وقت استخدام Private Chat AI."
       };
       // A server code that has no Arabic wording yet must never reach the screen
@@ -755,8 +759,36 @@
     }
   }
 
-  async function saveRecoveryBackup(blob) {
-    await api("/v1/me/key/backup", { method: "POST", body: JSON.stringify(blob) });
+  async function saveRecoveryBackup(blob, password = "") {
+    const payload = password ? { ...blob, password } : blob;
+    await api("/v1/me/key/backup", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  // The account password is asked for only when a write can destroy something:
+  // replacing an existing backup or deleting one. It is used for that request
+  // and thrown away, never stored, so a stolen session cannot quietly swap the
+  // backup for one wrapped with a code the attacker chose.
+  let passwordPromptResolver = null;
+
+  function askAccountPassword(note) {
+    const dialog = $("#password-confirm-dialog");
+    const input = $("#password-confirm-input");
+    if (!dialog || !input) return Promise.resolve("");
+    const label = $("#password-confirm-note");
+    if (label) label.textContent = note || "اكتب كلمة مرور حسابك عشان نكمل.";
+    input.value = "";
+    openDialog("#password-confirm-dialog");
+    input.focus();
+    return new Promise((resolve) => { passwordPromptResolver = resolve; });
+  }
+
+  function settlePasswordPrompt(value) {
+    const resolve = passwordPromptResolver;
+    passwordPromptResolver = null;
+    const input = $("#password-confirm-input");
+    if (input) input.value = "";
+    closeDialog("#password-confirm-dialog");
+    if (resolve) resolve(value || "");
   }
 
   function recoveryRequiredError() {
@@ -795,8 +827,13 @@
     let published = null;
     try { published = await api("/v1/users/" + encodeURIComponent(state.user.privateId) + "/key"); }
     catch { published = null; }
-    if (published?.publicKey &&
-        (published.publicKey.x !== publicJwk.x || published.publicKey.y !== publicJwk.y)) {
+    // A key we could not check must never be installed: the account would end
+    // up holding a key nobody encrypts to, and the history would look empty for
+    // no visible reason. Stop and let the person retry instead.
+    if (!published?.publicKey) {
+      throw new Error("تعذر التحقق من مفتاح الحساب دلوقتي. اتأكد من الاتصال وجرب تاني.");
+    }
+    if (published.publicKey.x !== publicJwk.x || published.publicKey.y !== publicJwk.y) {
       throw new Error("النسخة الاحتياطية دي لمفتاح قديم، والحساب بقى على مفتاح تاني. مفيش طريقة نفتح الرسايل دي بالكود ده.");
     }
     const privateKey = await crypto.subtle.importKey(
@@ -5583,6 +5620,7 @@
     label.textContent = "بنتحقق من النسخة المحفوظة…";
     try {
       const blob = await loadRecoveryBackup();
+      state.hasKeyBackup = !!blob;
       if (blob) {
         const when = blob.savedAt ? new Date(blob.savedAt).toLocaleDateString("ar-EG") : "";
         label.textContent = "فيه نسخة محفوظة على السيرفر" + (when ? " من " + when : "") + ". الكود اللي كتبته هو اللي بيفتحها.";
@@ -5622,8 +5660,15 @@
     const button = $("#confirm-recovery-code");
     if (button) button.disabled = true;
     try {
+      // A first save creates nothing anyone can steal. A second one replaces the
+      // only copy of the key, so it needs the password.
+      let password = "";
+      if (state.hasKeyBackup) {
+        password = await askAccountPassword("عشان تغيّر النسخة المحفوظة، اكتب كلمة مرور حسابك.");
+        if (!password) return;
+      }
       const blob = await buildRecoveryBlob(pendingRecoveryCode);
-      await saveRecoveryBackup(blob);
+      await saveRecoveryBackup(blob, password);
     } finally {
       if (button) button.disabled = false;
     }
@@ -5959,6 +6004,15 @@
         .catch(() => status("تعذر النسخ التلقائي. اكتب الكود بإيدك.", true));
     });
     $("#close-recovery-code")?.addEventListener("click", () => closeDialog("#recovery-code-dialog"));
+    $("#password-confirm-submit")?.addEventListener("click", () => {
+      settlePasswordPrompt($("#password-confirm-input")?.value || "");
+    });
+    $("#password-confirm-cancel")?.addEventListener("click", () => settlePasswordPrompt(""));
+    $("#password-confirm-input")?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      settlePasswordPrompt($("#password-confirm-input")?.value || "");
+    });
     $("#download-key-backup")?.addEventListener("click", () => {
       downloadRecoveryBackup().catch((error) => status(error.message, true));
     });
