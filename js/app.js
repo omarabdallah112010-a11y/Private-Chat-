@@ -86,6 +86,9 @@
     searchMatches: [],
     searchIndex: 0,
     conversationKey: null,
+    // Last message of each chat, as the device last saw it. The server cannot
+    // read messages, so the row's second line can only come from here.
+    previews: new Map(),
     groupMembers: new Map(),
     statusTimer: null,
     adminRole: null,
@@ -140,6 +143,102 @@
     if (item.type === "group") return "مجموعة · " + item.memberCount + " أعضاء";
     if (item.type === "virtual-support" || item.type === "virtual-ai") return item.subtitle || "";
     return "محادثة فردية";
+  }
+
+  // --- the last line of a chat row -------------------------------------------
+  // The device decrypts a page when it draws it, so it is the only place that can
+  // know what a conversation's last message said. That one line is kept in the
+  // same sealed cache the pages live in: cacheWrite() encrypts it, so what sits
+  // in the database is ciphertext, and clearSessionCache() takes it away with
+  // everything else on sign-out or when another account takes the device.
+  function previewTextFor(message, text) {
+    const attachments = message.attachments || [];
+    if (attachments.length) {
+      const kind = attachments[0].kind;
+      if (kind === "image") return "📷 صورة";
+      if (kind === "voice") return "🎤 رسالة صوتية";
+      if (kind === "video") return "🎬 فيديو";
+      return "📎 مرفق";
+    }
+    if (!text) return "";
+    return text.length > 90 ? text.slice(0, 90) + "…" : text;
+  }
+
+  async function writeConversationPreview(conversationId, preview) {
+    if (!conversationId || !preview?.text) return;
+    const previous = state.previews.get(conversationId);
+    state.previews.set(conversationId, preview);
+    await cacheWrite("preview:" + conversationId, preview);
+    if (previous?.text !== preview.text || previous?.at !== preview.at) renderConversations();
+  }
+
+  function conversationPreviewText(item) {
+    const preview = state.previews.get(item.id);
+    if (!preview?.text) return conversationFallbackText(item);
+    return preview.senderId === state.user?.id ? "أنت: " + preview.text : preview.text;
+  }
+
+  async function hydrateConversationPreviews() {
+    let changed = false;
+    for (const conversation of state.conversations) {
+      if (state.previews.has(conversation.id)) continue;
+      const preview = await cacheRead("preview:" + conversation.id).catch(() => null);
+      if (preview?.text) {
+        state.previews.set(conversation.id, preview);
+        changed = true;
+      }
+    }
+    if (changed) renderConversations();
+  }
+
+  // The day a message belongs to, in the phone's own timezone: a message sent at
+  // 23:30 belongs to that evening, whatever date it carries in UTC.
+  function dayKeyOf(value) {
+    const date = parseServerDate(value);
+    if (!date || Number.isNaN(date.getTime())) return "";
+    return date.getFullYear() + "-" + (date.getMonth() + 1) + "-" + date.getDate();
+  }
+
+  function startOfDay(date) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  }
+
+  function daysAgo(value) {
+    const date = parseServerDate(value);
+    if (!date || Number.isNaN(date.getTime())) return null;
+    return Math.round((startOfDay(new Date()) - startOfDay(date)) / 86400000);
+  }
+
+  // WhatsApp's shape: the time today, "أمس" yesterday, the weekday this week,
+  // the date after that.
+  function formatListTime(value) {
+    if (!value) return "";
+    const date = parseServerDate(value);
+    if (!date || Number.isNaN(date.getTime())) return "";
+    const days = daysAgo(value);
+    if (days === 0) return date.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+    if (days === 1) return "أمس";
+    if (days > 1 && days < 7) return date.toLocaleDateString("ar-EG", { weekday: "long" });
+    return date.toLocaleDateString("ar-EG", { day: "2-digit", month: "2-digit", year: "numeric" });
+  }
+
+  function daySeparatorLabel(value) {
+    const date = parseServerDate(value);
+    if (!date || Number.isNaN(date.getTime())) return "";
+    const days = daysAgo(value);
+    if (days === 0) return "اليوم";
+    if (days === 1) return "أمس";
+    return date.toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  }
+
+  function buildDaySeparator(value) {
+    const separator = document.createElement("div");
+    separator.className = "day-separator";
+    separator.setAttribute("role", "separator");
+    const label = document.createElement("span");
+    label.textContent = daySeparatorLabel(value);
+    separator.append(label);
+    return separator;
   }
 
   // Media caps agreed with the product owner: 2 MB per item, images and files,
@@ -1265,6 +1364,7 @@
     renderConversations();
     // Keep the device's copy in step with what the server just said.
     writeCachedSession().catch(() => {});
+    hydrateConversationPreviews().catch(() => {});
   }
 
   function startMessagePolling() {
@@ -1414,15 +1514,13 @@
       strong.textContent = title;
       const time = document.createElement("span");
       time.className = "conversation-time";
-      time.textContent = item.lastMessageAt
-        ? parseServerDate(item.lastMessageAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })
-        : "";
+      time.textContent = formatListTime(item.lastMessageAt);
       line1.append(strong, time);
       const line2 = document.createElement("span");
       line2.className = "conversation-line2";
       const preview = document.createElement("span");
       preview.className = "conversation-preview";
-      preview.textContent = conversationFallbackText(item);
+      preview.textContent = conversationPreviewText(item);
       line2.append(preview);
       if (item.mutedUntil) {
         const bell = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1509,7 +1607,15 @@
   function buildMessageBubbles(decoded, { textById, groupThread, reads }) {
     const bubbles = [];
     let previousSenderId = null;
+    let currentDay = "";
     for (const { message, text } of decoded) {
+      // One separator per day, inside the page. A page above this one starts its
+      // own run, so a day boundary at the seam still gets a line.
+      const messageDay = dayKeyOf(message.createdAt);
+      if (messageDay && messageDay !== currentDay) {
+        currentDay = messageDay;
+        bubbles.push(buildDaySeparator(message.createdAt));
+      }
       const bubble = document.createElement("article");
       bubble.className = "chat-message " + (message.senderId === state.user.id ? "mine" : "theirs");
       if (groupThread && message.senderId !== state.user.id) {
@@ -1836,6 +1942,15 @@
     const groupThread = state.active.type === "group";
     const bubbles = buildMessageBubbles(decodedMessages, { textById, groupThread, reads: data.reads || [] });
     host.replaceChildren(...bubbles);
+    // The last message of the page becomes the chat row's second line.
+    const newest = decodedMessages[decodedMessages.length - 1];
+    if (newest) {
+      writeConversationPreview(state.active.id, {
+        text: previewTextFor(newest.message, newest.text),
+        senderId: newest.message.senderId,
+        at: newest.message.createdAt
+      }).catch(() => {});
+    }
     // The newest page is what sets the cursor for scrolling further back.
     state.oldestLoaded = messages.length ? { createdAt: messages[0].createdAt, id: messages[0].id } : null;
     state.noOlderMessages = messages.length < MESSAGE_PAGE_SIZE;
@@ -6043,6 +6158,7 @@
     // account's cache: drop it before anything can paint it.
     if (state.user?.id && data.user?.id && state.user.id !== data.user.id) {
       await clearSessionCache().catch(() => {});
+      state.previews.clear();
       state.conversations = [];
       state.lastMessagesSignature = null;
     }
@@ -6202,6 +6318,7 @@
     // The chat list and the cached pages leave with the account: a signed-out
     // device keeps nothing to paint.
     await clearSessionCache();
+    state.previews.clear();
     state.conversations = [];
     state.user = null;
     state.sessionLocked = false;
