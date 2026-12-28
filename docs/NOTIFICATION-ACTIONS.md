@@ -65,7 +65,21 @@ of:
 
 ## The native work, if it is wanted
 
-To get buttons at all, the app has to build the notification itself:
+**Deliberately not done.** This section is the analysis, kept so nobody has to
+redo it. The decision on 28 Dec 2026 was to leave notification actions out.
+
+Why: message notifications started working that same day, and they are the only
+way anyone learns that someone wrote to them. Replacing the FCM service to draw
+our own notification puts that at risk, and the failure mode is silence: no
+notification, no error, nothing in a build log, possibly nothing noticed for
+days. A reply button is not worth it. A prefill reply is also not real inline
+reply, so the risk would buy a worse version of the feature.
+
+Revisit only when both are true: the rest of the WhatsApp-parity list is shipped
+and has been stable for a while, and there is a second phone to test a
+notification change on. Not before.
+
+If it is ever picked up, this is what it takes:
 
 - send message pushes as **data-only** messages, so FCM does not draw the
   notification;
@@ -88,5 +102,6 @@ The risks worth naming before anyone builds it:
   native file has to arrive through a local plugin, and the only way to test it
   is an installed APK.
 
-Recommendation: ship the routing and the mark-read endpoint now (they are what
-the buttons will call), and decide the native piece with a phone in hand.
+Recommendation: keep the routing and the mark-read endpoint (they are what the
+buttons would call if they ever exist), and leave the native piece alone until
+the conditions above are met.
