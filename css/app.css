@@ -3307,3 +3307,54 @@ body.app-page[data-theme="dark"] .filter-chip.active { background: rgba(47, 208,
   stroke: currentColor;
   stroke-width: 2.4;
 }
+
+/* --- Private Chat AI: starters, retry, usage ---------------------------- */
+.ai-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 14px 18px;
+}
+.ai-suggestion {
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: var(--pc-r-pill);
+  border: 1px solid var(--pc-line);
+  background: var(--pc-surface);
+  color: var(--pc-ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+.ai-suggestion:active,
+.ai-suggestion:focus-visible {
+  background: var(--pc-brand-050);
+  border-color: var(--pc-brand);
+  color: var(--pc-brand-700);
+}
+body.app-page[data-theme="dark"] .ai-suggestion {
+  background: var(--pc-surface);
+  border-color: rgba(255, 255, 255, .08);
+}
+body.app-page[data-theme="dark"] .ai-suggestion:active,
+body.app-page[data-theme="dark"] .ai-suggestion:focus-visible {
+  background: rgba(47, 208, 196, .16);
+  border-color: var(--pc-accent);
+  color: var(--pc-accent);
+}
+.chat-message.error .ai-retry {
+  display: block;
+  margin-top: 8px;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: var(--pc-r-pill);
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}

@@ -56,6 +56,9 @@
     conversations: [],
     aiHistory: [],
     aiPending: false,
+    // A failed AI reply is shown next to the conversation, never inside it.
+    aiError: "",
+    aiErrorCode: "",
     adminAiHistory: [],
     adminWorkspace: { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false },
     conversationView: "chats",
@@ -400,11 +403,18 @@
       // as a bare English token like NOT_FOUND.
       const known = messages[data.error];
       const code = typeof data.error === "string" ? data.error : "";
-      if (known) throw new Error(known);
+      // The code travels on the error so a caller can react to the reason, not
+      // only print it: the AI chat hides "retry" when the daily quota is gone.
+      const failure = (text) => {
+        const error = new Error(text);
+        error.code = code;
+        return error;
+      };
+      if (known) throw failure(known);
       if (/^[A-Z][A-Z0-9_]{2,}$/.test(code)) {
-        throw new Error("حصل خطأ غير متوقع (" + code + "). جرّب تاني، ولو اتكرر ابعت الرمز ده للدعم.");
+        throw failure("حصل خطأ غير متوقع (" + code + "). جرّب تاني، ولو اتكرر ابعت الرمز ده للدعم.");
       }
-      throw new Error(data.message || code || "حدث خطأ في الخادم (" + response.status + ").");
+      throw failure(data.message || code || "حدث خطأ في الخادم (" + response.status + ").");
     }
     return data;
   }
@@ -1116,6 +1126,7 @@
         welcome.className = "empty-state";
         welcome.textContent = "أهلًا بك في Private Chat AI. اسألني عمّا تريد. تُرسل رسائلك إلى مزوّد الذكاء الاصطناعي لمعالجتها؛ لا ترسل كلمات مرور أو أكواد تحقق أو معلومات شديدة الخصوصية."; 
         host.append(welcome);
+        host.append(buildAiSuggestions());
       }
       for (const message of state.aiHistory) {
         const bubble = document.createElement("article");
@@ -1124,6 +1135,22 @@
         content.textContent = message.content;
         bubble.append(content);
         host.append(bubble);
+      }
+      if (state.aiError && !state.aiPending) {
+        const failed = document.createElement("article");
+        failed.className = "chat-message theirs error";
+        const reason = document.createElement("span");
+        reason.textContent = "تعذر الحصول على رد الآن. " + state.aiError;
+        failed.append(reason);
+        if (state.aiErrorCode !== "DAILY_LIMIT_REACHED" && state.aiErrorCode !== "RATE_LIMITED") {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "quiet-button ai-retry";
+          retry.textContent = "جرّب تاني";
+          retry.addEventListener("click", () => retryAiReply().catch(() => {}));
+          failed.append(retry);
+        }
+        host.append(failed);
       }
       if (state.aiPending) {
         const typing = document.createElement("article");
@@ -2996,6 +3023,8 @@
     $("#active-chat").hidden = false;
     $("#chat-title").textContent = "Private Chat AI";
     $("#chat-subtitle").textContent = "المساعد الذكي";
+    state.aiError = "";
+    state.aiErrorCode = "";
     setChatAvatar("AI");
     $("#block-peer").hidden = true;
     renderConversations();
@@ -4192,6 +4221,80 @@
     }
   }
 
+  // A reply that failed used to be saved as an assistant turn, so the next
+  // question carried "تعذر الحصول على رد الآن" as if the assistant had said it,
+  // and the model answered that sentence instead of the new question. The error
+  // stays beside the history now, with a retry that resends the same question.
+  async function requestAiReply() {
+    if (!state.aiHistory.length || state.aiPending) return;
+    state.aiPending = true;
+    state.aiError = "";
+    state.aiErrorCode = "";
+    await renderMessages();
+    try {
+      const result = await api("/v1/ai/chat", {
+        method: "POST",
+        body: JSON.stringify({ messages: state.aiHistory.slice(-12) })
+      });
+      if (!result.assistant?.content) throw new Error("لم يصل رد من Private Chat AI.");
+      state.aiHistory.push({ role: "assistant", content: result.assistant.content });
+      saveAiHistory();
+      showAiUsage(result.usage);
+    } catch (error) {
+      state.aiError = error.message;
+      state.aiErrorCode = error.code || "";
+    } finally {
+      state.aiPending = false;
+      await renderMessages();
+    }
+  }
+
+  async function retryAiReply() {
+    if (state.aiPending) return;
+    const last = state.aiHistory[state.aiHistory.length - 1];
+    if (!last || last.role !== "user") return;
+    await requestAiReply();
+  }
+
+  // How much of the daily allowance is left used to flash by as a toast and then
+  // vanish. It sits under the title now, where it can be read before writing.
+  function showAiUsage(usage) {
+    if (!usage || !usage.dailyLimit) return;
+    if (!state.active || state.active.type !== "virtual-ai") return;
+    const subtitle = $("#chat-subtitle");
+    if (!subtitle) return;
+    const left = Math.max(0, Number(usage.dailyLimit) - Number(usage.usedToday || 0));
+    subtitle.textContent = "المساعد الذكي · باقي " + left + " من " + usage.dailyLimit + " النهاردة";
+  }
+
+  const AI_SUGGESTIONS = [
+    "اكتبلي رد مؤدب على رسالة متأخرة",
+    "لخصلي النص ده في نقطتين",
+    "ترجم الرسالة دي للإنجليزي",
+    "اقترحلي ٣ ردود على دعوة"
+  ];
+
+  // An empty AI chat was one grey sentence. Four starters show what it is good
+  // at; tapping one writes the words into the box so they can be edited first.
+  function buildAiSuggestions() {
+    const wrap = document.createElement("div");
+    wrap.className = "ai-suggestions";
+    for (const text of AI_SUGGESTIONS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "ai-suggestion";
+      button.textContent = text;
+      button.addEventListener("click", () => {
+        const input = $("#message-input");
+        if (!input) return;
+        input.value = text;
+        input.focus();
+      });
+      wrap.append(button);
+    }
+    return wrap;
+  }
+
   async function sendMessage(event) {
     event.preventDefault();
     const input = $("#message-input");
@@ -4204,24 +4307,7 @@
         input.value = "";
         state.aiHistory.push({ role: "user", content: text });
         saveAiHistory();
-        state.aiPending = true;
-        await renderMessages();
-        try {
-          const result = await api("/v1/ai/chat", {
-            method: "POST",
-            body: JSON.stringify({ messages: state.aiHistory.slice(-12) })
-          });
-          if (!result.assistant?.content) throw new Error("لم يصل رد من Private Chat AI.");
-          state.aiHistory.push({ role: "assistant", content: result.assistant.content });
-          saveAiHistory();
-          if (result.usage) status("Private Chat AI · الاستخدام اليومي: " + result.usage.usedToday + "/" + result.usage.dailyLimit);
-        } catch (error) {
-          state.aiHistory.push({ role: "assistant", content: "تعذر الحصول على رد الآن. " + error.message, error: true });
-          saveAiHistory();
-        } finally {
-          state.aiPending = false;
-          await renderMessages();
-        }
+        await requestAiReply();
         return;
       }
       if (state.editing) {
