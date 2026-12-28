@@ -2776,9 +2776,7 @@
         }
       });
       push.addListener("pushNotificationActionPerformed", (action) => {
-        const conversationId = action?.notification?.data?.conversationId;
-        if (!conversationId) return;
-        openConversationById(conversationId).catch(() => {});
+        applyNotificationAction(action).catch(() => {});
       });
       await push.register();
     } catch { /* a phone without push still works */ }
@@ -2786,10 +2784,11 @@
 
   // A tapped notification must land on its conversation, even when the app was
   // closed and the conversation list has not loaded yet.
-  async function openConversationById(conversationId) {
+  async function openConversationById(conversationId, { focusComposer = false } = {}) {
     if (!conversationId) return;
     if (!state.token) {
-      writeStored(PENDING_CONVERSATION_KEY, conversationId);
+      // Not signed in yet: keep the whole intent, not only the destination.
+      writeStored(PENDING_CONVERSATION_KEY, JSON.stringify({ conversationId, focusComposer }));
       return;
     }
     let target = state.conversations.find((item) => item.id === conversationId);
@@ -2798,11 +2797,48 @@
       target = state.conversations.find((item) => item.id === conversationId);
     }
     if (!target) {
-      writeStored(PENDING_CONVERSATION_KEY, conversationId);
+      writeStored(PENDING_CONVERSATION_KEY, JSON.stringify({ conversationId, focusComposer }));
       return status("المحادثة مش موجودة في حسابك على الجهاز ده.", true);
     }
     showSinglePage("#messenger");
     await openConversation(target);
+    if (focusComposer) $("#message-input")?.focus();
+  }
+
+  // Notification actions. Android builds the notification, but what each action
+  // means lives here: "reply" opens the conversation with the composer ready,
+  // "mark-read" clears the chat without opening it, and a plain tap just opens it.
+  async function applyNotificationAction(action) {
+    const data = (action && action.notification && action.notification.data) || {};
+    const conversationId = typeof data.conversationId === "string" ? data.conversationId : "";
+    if (!conversationId) return;
+    const actionId = String(action?.actionId || "").toLowerCase();
+    const notificationId = action?.notification?.id;
+    if (actionId === "mark-read") {
+      await markConversationReadFromNotification(conversationId, notificationId);
+      return;
+    }
+    await openConversationById(conversationId, { focusComposer: actionId === "reply" });
+    if (notificationId) await clearDeliveredNotification(notificationId).catch(() => {});
+  }
+
+  async function markConversationReadFromNotification(conversationId, notificationId) {
+    const target = state.conversations.find((item) => item.id === conversationId);
+    if (target) markSeen(target);
+    // The server stamp is what the other side's ticks read; the local mark is what
+    // this list shows. Either can fail without taking the other down.
+    try {
+      await api("/v1/conversations/" + encodeURIComponent(conversationId) + "/read", { method: "POST", body: "{}" });
+    } catch { /* the list still shows it read on this device */ }
+    renderConversations();
+    if (notificationId) await clearDeliveredNotification(notificationId).catch(() => {});
+    status("تم تعليم المحادثة كمقروءة.");
+  }
+
+  async function clearDeliveredNotification(notificationId) {
+    const push = window.Capacitor?.Plugins?.PushNotifications;
+    if (!push || typeof push.removeDeliveredNotifications !== "function") return;
+    await push.removeDeliveredNotifications({ notifications: [{ id: String(notificationId) }] });
   }
 
   // A tap that arrived while the app was still starting is replayed here.
@@ -2810,7 +2846,18 @@
     const pending = readStored(PENDING_CONVERSATION_KEY);
     if (!pending) return;
     writeStored(PENDING_CONVERSATION_KEY, "");
-    openConversationById(pending).catch(() => {});
+    // Older builds stored the conversation id on its own; newer ones store the
+    // whole intent so a reply action still lands with the composer ready.
+    let conversationId = pending;
+    let focusComposer = false;
+    if (pending.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(pending);
+        conversationId = typeof parsed.conversationId === "string" ? parsed.conversationId : "";
+        focusComposer = Boolean(parsed.focusComposer);
+      } catch { conversationId = ""; }
+    }
+    if (conversationId) openConversationById(conversationId, { focusComposer }).catch(() => {});
   }
 
   async function unregisterPushDevice() {
