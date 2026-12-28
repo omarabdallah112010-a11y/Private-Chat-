@@ -434,7 +434,7 @@
 
   function openLocalDb() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("PrivateChatLocalVault", 5);
+      const request = indexedDB.open("PrivateChatLocalVault", 6);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains("identities")) db.createObjectStore("identities");
@@ -451,6 +451,9 @@
         // back to the app does not ask for the password again.
         if (!db.objectStoreNames.contains("deviceKeys")) db.createObjectStore("deviceKeys");
         if (!db.objectStoreNames.contains("autoUnlock")) db.createObjectStore("autoUnlock");
+        // What the app paints before the network answers: the account, the chat
+        // list and the last page of each conversation, sealed with a device key.
+        if (!db.objectStoreNames.contains("cache")) db.createObjectStore("cache");
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -508,6 +511,128 @@
       transaction.onerror = () => { db.close(); reject(transaction.error); };
       transaction.onabort = () => { db.close(); reject(transaction.error || new Error("تعذر حذف بيانات محلية.")); };
     });
+  }
+
+  async function vaultKeys(store) {
+    const db = await openLocalDb();
+    return new Promise((resolve, reject) => {
+      let request;
+      try {
+        request = db.transaction(store, "readonly").objectStore(store).getAllKeys();
+      } catch (error) {
+        db.close();
+        reject(error);
+        return;
+      }
+      request.onsuccess = () => { const keys = request.result || []; db.close(); resolve(keys); };
+      request.onerror = () => { db.close(); reject(request.error); };
+    });
+  }
+
+  // --- local cache ------------------------------------------------------------
+  // The chat list and the last page of each conversation live on the device, so
+  // the app paints them immediately and then refreshes from the network. The
+  // cache stores the same ciphertext the server returns, never decrypted text,
+  // and it is sealed with a non-extractable device key: a copy of the database
+  // is not a copy of anyone's conversations.
+  const MESSAGE_CACHE_LIMIT = 20;
+  let cacheCipherPromise = null;
+
+  function cacheOwner() {
+    return "cache:" + String(state.user?.id || "anonymous");
+  }
+
+  async function cacheCipher() {
+    if (cacheCipherPromise) return cacheCipherPromise;
+    cacheCipherPromise = (async () => {
+      const owner = cacheOwner();
+      let key = await vaultGet("deviceKeys", owner).catch(() => null);
+      if (!key) {
+        key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+        await vaultPut("deviceKeys", owner, key);
+      }
+      return key;
+    })().catch((error) => { cacheCipherPromise = null; throw error; });
+    return cacheCipherPromise;
+  }
+
+  async function cacheWrite(name, value) {
+    try {
+      const key = await cacheCipher();
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(value)));
+      await vaultPut("cache", name, { iv: b64(iv), ciphertext: b64(new Uint8Array(sealed)), savedAt: Date.now() });
+    } catch { /* a device with no storage still works, just slower */ }
+  }
+
+  async function cacheRead(name) {
+    try {
+      const record = await vaultGet("cache", name);
+      if (!record?.ciphertext) return null;
+      const key = await cacheCipher();
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: unb64(record.iv) }, key, unb64(record.ciphertext)
+      );
+      return JSON.parse(decoder.decode(plain));
+    } catch {
+      // A cache this device can no longer open is the same as no cache.
+      return null;
+    }
+  }
+
+  async function writeCachedSession() {
+    if (!state.user) return;
+    await cacheWrite("session", {
+      user: state.user,
+      conversations: state.conversations,
+      savedAt: Date.now()
+    });
+  }
+
+  async function readCachedSession() {
+    const cached = await cacheRead("session");
+    if (!cached?.user || !cached.user.id) return null;
+    return cached;
+  }
+
+  async function writeCachedMessages(conversationId, data) {
+    if (!conversationId || !Array.isArray(data?.messages)) return;
+    await cacheWrite("messages:" + conversationId, {
+      messages: data.messages,
+      reads: Array.isArray(data.reads) ? data.reads : [],
+      savedAt: Date.now()
+    });
+    await trimMessageCache().catch(() => {});
+  }
+
+  async function readCachedMessages(conversationId) {
+    if (!conversationId) return null;
+    const cached = await cacheRead("messages:" + conversationId);
+    return Array.isArray(cached?.messages) ? cached : null;
+  }
+
+  // Keep the cache to the conversations someone actually opened recently.
+  async function trimMessageCache() {
+    const keys = (await vaultKeys("cache")).filter((key) => String(key).startsWith("messages:"));
+    if (keys.length <= MESSAGE_CACHE_LIMIT) return;
+    const stamped = [];
+    for (const key of keys) {
+      const record = await vaultGet("cache", key).catch(() => null);
+      stamped.push({ key, savedAt: Number(record?.savedAt || 0) });
+    }
+    stamped.sort((first, second) => second.savedAt - first.savedAt);
+    for (const extra of stamped.slice(MESSAGE_CACHE_LIMIT)) {
+      await vaultDelete("cache", extra.key).catch(() => {});
+    }
+  }
+
+  async function clearSessionCache() {
+    try {
+      for (const key of await vaultKeys("cache")) await vaultDelete("cache", key).catch(() => {});
+    } catch { /* nothing cached */ }
+    const owner = cacheOwner();
+    try { await vaultDelete("deviceKeys", owner); } catch { /* no key stored */ }
+    cacheCipherPromise = null;
   }
 
   const IDENTITY_KEY_KDF_ITERATIONS = 100000;
@@ -1133,6 +1258,8 @@
       if (latest) state.active = latest;
     }
     renderConversations();
+    // Keep the device's copy in step with what the server just said.
+    writeCachedSession().catch(() => {});
   }
 
   function startMessagePolling() {
@@ -1333,7 +1460,7 @@
     if (showMessageResults) renderMessageSearchResults(host, messageQuery);
   }
 
-  async function renderMessages() {
+  async function renderMessages({ refresh = true } = {}) {
     if (!state.active) return;
     const host = $("#message-list");
     if (state.active.type === "virtual-ai") {
@@ -1413,7 +1540,28 @@
       }
       return;
     }
-    const data = await api("/v1/conversations/" + encodeURIComponent(state.active.id) + "/messages?limit=80");
+    // First paint of a conversation comes off the device, so opening a chat is
+    // instant. The server's answer replaces it a moment later, and only repaints
+    // when something actually changed.
+    const conversationId = state.active.id;
+    const firstPaint = !state.lastMessagesSignature;
+    let data = null;
+    if (firstPaint) data = await readCachedMessages(conversationId).catch(() => null);
+    if (data) {
+      if (refresh) {
+        api("/v1/conversations/" + encodeURIComponent(conversationId) + "/messages?limit=80")
+          .then((fresh) => {
+            writeCachedMessages(conversationId, fresh).catch(() => {});
+            if (state.active?.id !== conversationId) return;
+            state.lastMessagesSignature = "";
+            renderMessages({ refresh: false }).catch(() => {});
+          })
+          .catch(() => { /* the cached page stays, polling retries */ });
+      }
+    } else {
+      data = await api("/v1/conversations/" + encodeURIComponent(conversationId) + "/messages?limit=80");
+      writeCachedMessages(conversationId, data).catch(() => {});
+    }
     const messages = data.messages || [];
     // A group thread opened from a push or a reload has no roster yet, and without it
     // every bubble would be attributed to an anonymous member.
@@ -5546,6 +5694,7 @@
   // --- recovery screens -------------------------------------------------------
   function showRecoveryView(password) {
     state.sessionLocked = true;
+    endBootSplash();
     if (password) state.pendingPassword = password;
     const panel = $("#setup-panel");
     if (panel) panel.hidden = false;
@@ -5696,6 +5845,7 @@
 
   function enterMessenger() {
     state.sessionLocked = false;
+    endBootSplash();
     $("#messenger").classList.remove("mobile-chat-open");
     $("#setup-panel").hidden = true;
     const recoveryForm = $("#recovery-form");
@@ -5746,6 +5896,7 @@
 
   function showSessionUnlockView() {
     state.sessionLocked = true;
+    endBootSplash();
     $("#setup-panel").hidden = false;
     $("#messenger").hidden = true;
     $("#auth-login-tab").hidden = true;
@@ -5772,6 +5923,7 @@
 
   function showAuthView(view) {
     state.sessionLocked = false;
+    endBootSplash();
     $("#auth-login-tab").hidden = false;
     $("#auth-register-tab").hidden = false;
     $("#auth-tabs").hidden = false;
@@ -5875,6 +6027,10 @@
     stopMessagePolling();
     clearSessionTokens();
     await forgetDeviceUnlock(userId);
+    // The chat list and the cached pages leave with the account: a signed-out
+    // device keeps nothing to paint.
+    await clearSessionCache();
+    state.conversations = [];
     state.user = null;
     state.sessionLocked = false;
     state.pendingPassword = "";
@@ -5912,6 +6068,12 @@
   window.addEventListener("privatechat:version", paintRunningVersion);
 
   async function initialize() {
+    // If anything below stalls, the person still gets the sign-in form instead
+    // of a splash that never ends.
+    setTimeout(() => {
+      const splash = $("#boot-splash");
+      if (splash && !splash.hidden) showAuthView("login");
+    }, 4000);
     // The identity key and the device key live in IndexedDB; ask the platform
     // not to evict them, so coming back does not need the password again.
     if (navigator.storage && navigator.storage.persist) {
@@ -6033,9 +6195,9 @@
     $("#auth-register-tab").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-register").addEventListener("click", () => showAuthView("register"));
     $("#switch-to-login").addEventListener("click", () => showAuthView("login"));
-    // A returning person is the common case: the app opens on sign-in, and
-    // "إنشاء حساب" is one tap away for a new one.
-    showAuthView("login");
+    // Which screen to show is decided once, at the end of setup, by openAccount().
+    // Showing the sign-in form here is what used to flash it in front of a person
+    // who was already signed in.
     $("#logout-button").addEventListener("click", () => {
       closeAppMenu();
       openDialog("#logout-confirm-dialog");
@@ -6143,7 +6305,8 @@
       renderProfileSettings();
       status("تمت إزالة الصورة. اضغط حفظ التغييرات لتأكيد ذلك.");
     });
-    await checkServiceReadiness();
+    // Readiness is a notice on the sign-in screen now, not a gate in front of it:
+    // a slow /health or /ready used to hold the whole app for up to seven seconds.
     $("#chat-back").addEventListener("click", backToConversationList);
     $("#new-direct").addEventListener("click", () => {
       $("#new-chat-private-id").value = "";
@@ -6359,35 +6522,87 @@
       showSinglePage("#messenger");
     });
 
-    // A refresh token alone is enough to come back into the account: get a fresh
-    // access token before deciding the person was signed out.
-    if (!state.token && state.refreshToken) {
-      try { await refreshSession(); } catch { /* fall back to the login screen */ }
+    await openAccount();
+  }
+
+  function endBootSplash() {
+    const splash = $("#boot-splash");
+    if (splash) splash.hidden = true;
+    const grid = $(".auth-grid");
+    if (grid) grid.hidden = false;
+  }
+
+  // Opening the account happens in two passes: what the device already has, then
+  // what the network says. A signed-in person gets their chat list instead of the
+  // sign-in form, and a slow or missing network never blanks the app.
+  async function openAccount() {
+    if (!state.token && !state.refreshToken) {
+      showAuthView("login");
+      // Only the sign-in screen asks the server how it is doing, and the answer
+      // is a notice; it no longer decides whether the app opens.
+      checkServiceReadiness().catch(() => {});
+      return;
     }
-    if (state.token) {
-      try {
-        const me = await api("/v1/auth/me");
-        state.user = me.user;
-        if (await tryAutoUnlock()) {
-          enterMessenger();
-          // The account is open already; a slow or missing network must not
-          // turn that into an error screen. Polling fills the list in.
-          try {
-            await refreshConversations();
-            await detectAdminRole();
-          } catch { /* the list retries on its own */ }
-          status("مرحبًا بعودتك.");
-        } else {
+    const cached = await readCachedSession().catch(() => null);
+    let opened = false;
+    let unlockShown = false;
+    if (cached?.user) {
+      state.user = cached.user;
+      state.conversations = Array.isArray(cached.conversations) ? cached.conversations : [];
+      if (await tryAutoUnlock().catch(() => false)) {
+        enterMessenger();
+        opened = true;
+      } else {
+        // The list is painted but the key is not here: ask for the password.
+        showSessionUnlockView();
+        unlockShown = true;
+      }
+    }
+    if (!state.token && state.refreshToken) {
+      try { await refreshSession(); } catch { /* decided below */ }
+    }
+    if (!state.token) {
+      clearSessionTokens();
+      await clearSessionCache();
+      state.user = null;
+      state.conversations = [];
+      showAuthView("login");
+      return;
+    }
+    try {
+      const me = await api("/v1/auth/me");
+      state.user = me.user;
+      await writeCachedSession();
+      if (!opened) {
+        if (await tryAutoUnlock().catch(() => false)) enterMessenger();
+        else if (!unlockShown) {
+          // Only when the cache path did not already ask: redrawing the screen
+          // would wipe a password being typed into it.
           console.warn("Private Chat: no device key on this install, asking for the password.");
           showSessionUnlockView();
         }
-      } catch (error) {
-        if (error.message === "انتهت الجلسة. سجّل الدخول من جديد.") {
-          clearSessionTokens();
-          state.user = null;
-        } else {
-          status("تعذر استعادة الجلسة الآن. تحقق من اتصال الخادم ثم حاول مرة أخرى.", true);
-        }
+      }
+      // The account is open already; a slow or missing network must not turn
+      // that into an error screen. Polling fills the list in.
+      try {
+        await refreshConversations();
+        await detectAdminRole();
+      } catch { /* the list retries on its own */ }
+      if (opened) status("مرحبًا بعودتك.");
+    } catch (error) {
+      if (error.message === "انتهت الجلسة. سجّل الدخول من جديد.") {
+        clearSessionTokens();
+        await clearSessionCache();
+        state.user = null;
+        state.conversations = [];
+        showAuthView("login");
+      } else if (opened) {
+        status("مش قادرين نحدّث دلوقتي. اللي على الجهاز ظاهر، وهنحاول تاني.", true);
+      } else if (state.user && !unlockShown) {
+        showSessionUnlockView();
+      } else {
+        showAuthView("login");
+        status("تعذر استعادة الجلسة الآن. تحقق من اتصال الخادم ثم حاول مرة أخرى.", true);
       }
     }
   }
@@ -6395,6 +6610,11 @@
   document.addEventListener("DOMContentLoaded", () => {
     initialize()
       .then(() => window.dispatchEvent(new Event("privatechat:ready")))
-      .catch((error) => console.error("Private Chat initialization failed:", error));
+      .catch((error) => {
+        console.error("Private Chat initialization failed:", error);
+        // A partial failure falls back to the sign-in screen, which is the one
+        // thing that always works.
+        try { showAuthView("login"); } catch { /* nothing left to show */ }
+      });
   });
 })();

@@ -84,12 +84,17 @@
         <p id="auth-subtitle">سجّل الدخول للمتابعة إلى محادثاتك.</p>
       </div>
 
-      <div id="auth-tabs" class="auth-tabs" role="tablist" aria-label="الدخول أو إنشاء حساب">
+      <div id="boot-splash" class="boot-splash" role="status">
+        <span class="boot-splash-dot" aria-hidden="true"></span>
+        <p>بيفتح Private Chat…</p>
+      </div>
+
+      <div id="auth-tabs" class="auth-tabs" role="tablist" aria-label="الدخول أو إنشاء حساب" hidden>
         <button id="auth-login-tab" class="auth-tab active" type="button" role="tab" aria-selected="true">تسجيل الدخول</button>
         <button id="auth-register-tab" class="auth-tab" type="button" role="tab" aria-selected="false">إنشاء حساب</button>
       </div>
 
-      <div class="auth-grid">
+      <div class="auth-grid" hidden>
         <form id="login-form" class="auth-card" aria-labelledby="auth-login-tab">
           <h2>تسجيل الدخول</h2>
           <label for="login-identifier">البريد الإلكتروني أو اسم المستخدم أو <span class="nowrap" dir="ltr">Private ID</span></label>
