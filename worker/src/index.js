@@ -1422,7 +1422,10 @@ async function handleSendMessage(request, env, conversationId) {
   await notifyUsers(env, recipients, {
     title: "رسالة جديدة من " + (identity.username || "Private Chat"),
     body: "افتح التطبيق لقراءتها",
-    data: { conversationId }
+    // The notification is the only thing a closed app sees, so it carries what an
+    // action needs to land in the right place: which conversation, which message,
+    // and what kind of thing it is.
+    data: { type: "message", conversationId, messageId, senderName: identity.username || "" }
   }).catch(() => null);
   return json({ ok: true, message: {
     id: messageId, conversationId, senderId: identity.userId, ciphertext, nonce, cryptoVersion,
@@ -1696,6 +1699,21 @@ async function handleUpdatePrivacy(request, env) {
 }
 
 // A chat can override the account setting. null means "follow the account".
+// A notification action can clear a chat without opening it. This writes the same
+// read stamp the message list writes when the chat is opened, without pulling a
+// page of ciphertext the phone would only throw away.
+async function handleMarkConversationRead(request, env, conversationId) {
+  const identity = await requireIdentity(request, env);
+  if (!(await isConversationMember(env, conversationId, identity.userId))) {
+    return json({ error: "CONVERSATION_NOT_FOUND" }, 404);
+  }
+  await env.DB.prepare(
+    "UPDATE conversation_members SET last_read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') " +
+    "WHERE conversation_id = ? AND user_id = ?"
+  ).bind(conversationId, identity.userId).run();
+  return json({ ok: true });
+}
+
 async function handleConversationReadReceipts(request, env, conversationId) {
   const identity = await requireIdentity(request, env);
   if (!(await isConversationMember(env, conversationId, identity.userId))) {
@@ -2072,7 +2090,7 @@ async function handleStartCall(request, env) {
   await notifyUsers(env, [peer.userId], {
     title: (media === "video" ? "مكالمة فيديو من " : "مكالمة صوتية من ") + (identity.username || "Private Chat"),
     body: "افتح التطبيق للرد",
-    data: { callId, conversationId, media }
+    data: { type: "call", callId, conversationId, media }
   }).catch(() => null);
   return json({ ok: true, callId, existing: false, media, calleeId: peer.userId }, 201);
 }
@@ -2586,7 +2604,7 @@ async function handleReplyToStatus(request, env, statusId) {
   await notifyUsers(env, [status.userId], {
     title: "رد على حالتك من " + (identity.username || "Private Chat"),
     body: "افتح التطبيق لقراءته",
-    data: { conversationId }
+    data: { type: "message", conversationId, messageId }
   }).catch(() => null);
   return json({ ok: true, conversationId, message: {
     id: messageId, conversationId, senderId: identity.userId,
@@ -4040,6 +4058,8 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "GET" && path === "/v1/conversations") return handleListConversations(request, env);
   let receiptsMatch = path.match(/^\/v1\/conversations\/([^/]+)\/read-receipts$/);
   if (receiptsMatch && request.method === "POST") return handleConversationReadReceipts(request, env, decodeURIComponent(receiptsMatch[1]));
+  let readMatch = path.match(/^\/v1\/conversations\/([^/]+)\/read$/);
+  if (readMatch && request.method === "POST") return handleMarkConversationRead(request, env, decodeURIComponent(readMatch[1]));
   let membersMatch = path.match(/^\/v1\/conversations\/([^/]+)\/members$/);
   if (membersMatch && request.method === "GET") return handleConversationMembers(request, env, decodeURIComponent(membersMatch[1]));
   if (membersMatch && request.method === "POST") return handleAddGroupMembers(request, env, decodeURIComponent(membersMatch[1]));
