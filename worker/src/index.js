@@ -1310,12 +1310,19 @@ async function handleListConversations(request, env) {
     "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerDisplayName, " +
     "(SELECT u.avatar FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
     "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerAvatar, " +
-    "mine.pinned_at AS pinnedAt, mine.muted_until AS mutedUntil, mine.read_receipts AS readReceipts " +
+    "mine.pinned_at AS pinnedAt, mine.muted_until AS mutedUntil, mine.read_receipts AS readReceipts, " +
+    // Unread is "messages I did not write that arrived after I last read this
+    // chat". The device also keeps its own idea for the dot; this number is what
+    // lets a row show a count without the client holding every message.
+    "(SELECT COUNT(*) FROM encrypted_messages um WHERE um.conversation_id = c.id " +
+    "AND um.deleted_at IS NULL AND um.sender_id <> ? " +
+    "AND (mine.last_read_at IS NULL OR um.created_at > mine.last_read_at)) AS unreadCount " +
     "FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id " +
     "WHERE mine.user_id = ? AND mine.left_at IS NULL " +
     "ORDER BY (mine.pinned_at IS NULL), mine.pinned_at DESC, " +
     "COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
-  ).bind(adminUserId || "", identity.userId, identity.userId, identity.userId, identity.userId, identity.userId).all();
+  ).bind(adminUserId || "", identity.userId, identity.userId, identity.userId,
+    identity.userId, identity.userId, identity.userId).all();
   const conversations = (result.results || []).map(row => {
     const item = { ...row };
     if (item.type === "direct") {
@@ -1330,6 +1337,7 @@ async function handleListConversations(request, env) {
     }
     item.readReceipts = item.readReceipts === null || item.readReceipts === undefined
       ? null : Number(item.readReceipts) === 1;
+    item.unreadCount = Number(item.unreadCount || 0);
     delete item.peerPrivateId;
     delete item.peerUsername;
     delete item.peerDisplayName;

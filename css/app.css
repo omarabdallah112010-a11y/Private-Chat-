@@ -3300,6 +3300,29 @@ body.app-page[data-theme="dark"] .member-chip {
 .conversation-mute { width: 14px; height: 14px; flex: 0 0 auto; color: var(--pc-muted); }
 .conversation-meta { display: grid; justify-items: center; gap: 6px; flex: 0 0 auto; }
 .conversation-pin { width: 14px; height: 14px; color: var(--pc-muted); }
+/* A count instead of a dot when the number is known, and the total next to the
+   list title. */
+.unread-badge-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--pc-r-pill);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 18px;
+}
+
+.unread-total {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 2px 8px;
+  border-radius: var(--pc-r-pill);
+  background: var(--pc-brand);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
 .unread-badge {
   display: inline-flex;
   align-items: center;
