@@ -97,6 +97,7 @@
           <label for="login-password">كلمة المرور</label>
           <input id="login-password" type="password" required maxlength="128" autocomplete="current-password" placeholder="كلمة مرور حسابك">
           <button class="primary-button" type="submit">دخول إلى حسابي</button>
+          <button id="unlock-with-recovery" class="text-button" type="button" hidden>مش قادر تفتح التطبيق على الجهاز ده؟ استخدم كود الاسترداد</button>
           <p class="auth-switch-note">ليس لديك حساب؟ <button id="switch-to-register" type="button" class="text-button">إنشاء حساب جديد</button></p>
         </form>
 
@@ -133,9 +134,25 @@
             <button id="edit-registration" type="button" class="text-button">تعديل البيانات</button>
           </div>
         </form>
+
+        <form id="recovery-form" class="auth-card" aria-labelledby="recovery-title" hidden>
+          <div class="auth-card-heading">
+            <span class="auth-step">استرداد الحساب</span>
+            <h2 id="recovery-title">افتح حسابك بكود الاسترداد</h2>
+            <p>الكود اللي كتبته وقت ما عملت النسخة الاحتياطية. الشرطات والمسافات مش مهمة، والحروف الكبيرة والصغيرة زي بعض.</p>
+          </div>
+          <label for="recovery-code">كود الاسترداد</label>
+          <input id="recovery-code" dir="ltr" autocomplete="off" spellcheck="false" maxlength="64" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX">
+          <button class="primary-button" type="submit">استرداد حسابي</button>
+          <p class="field-hint">مفتاحك بيتفك على الجهاز ده، والسيرفر مش بيشوفه. مفيش حد — ولا إحنا — يقدر يفتح رسايلك من غير الكود ده.</p>
+          <div class="verify-actions">
+            <button id="recovery-start-over" type="button" class="text-button">مفيش عندي كود</button>
+            <button id="recovery-cancel" type="button" class="text-button">رجوع</button>
+          </div>
+        </form>
       </div>
 
-      <p class="security-note">مفتاح التشفير الخاص يُحفظ على هذا الجهاز داخل تخزين محلي مشفّر بكلمة مرور حسابك. لا تحذف بيانات المتصفح قبل إعداد وسيلة استرداد للمفتاح. النسخ الاحتياطي ونقل المفاتيح بين الأجهزة غير متاحين بعد.</p>
+      <p class="security-note">مفتاح التشفير الخاص بيتحفظ على هذا الجهاز جوه تخزين مشفّر بكلمة مرور حسابك. من الإعدادات تقدر تعمل نسخة احتياطية بكود استرداد — الكود ده هو الطريقة الوحيدة تفتح بيها الحساب لو الموبايل ضاع أو بيانات التطبيق اتمسحت.</p>
     </section>
 
     <section id="messenger" class="messenger" hidden>
@@ -300,8 +317,55 @@
             <p id="qr-fallback" class="field-hint" hidden>تعذر تحميل مولّد QR. تحقق من اتصال الإنترنت ثم أعد فتح الإعدادات.</p>
           </div>
         </article>
+        <article class="settings-card key-backup-card">
+          <h3>نسخة احتياطية للمفتاح</h3>
+          <p class="field-hint">مفتاح حسابك هو اللي بيفتح رسايلك، وهو على الجهاز ده لوحده. من غير نسخة احتياطية، لو الموبايل ضاع أو بيانات التطبيق اتمسحت، الرسايل القديمة مش هتتقرا تاني — والحساب نفسه بيتقفل.</p>
+          <p id="key-backup-status" class="field-hint">بنتحقق من النسخة المحفوظة…</p>
+          <div class="verify-actions">
+            <button id="create-recovery-code" class="primary-button" type="button">إنشاء كود استرداد</button>
+            <button id="download-key-backup" class="quiet-button" type="button" hidden>تنزيل نسخة مشفرة</button>
+          </div>
+          <p class="field-hint">الكود بيتعرض مرة واحدة، ومش بنقدر نعرضه تاني. أي حد معاه الكود ده وكلمة مرور حسابك يقدر يقرا رسايلك، فخليه في مكان آمن ومتقولهوش لحد.</p>
+        </article>
       </div>
     </section>
+
+    <dialog id="recovery-code-dialog" class="app-dialog" aria-labelledby="recovery-code-title">
+      <div class="dialog-card">
+        <div id="recovery-code-stage">
+          <div class="dialog-heading"><h2 id="recovery-code-title">كود الاسترداد</h2></div>
+          <p>اكتب الكود ده على ورق دلوقتي. مش هيتعرض تاني، ومفيش حد يقدر يطلعه لك بعد كده.</p>
+          <p id="recovery-code-value" class="recovery-code-value" dir="ltr"></p>
+          <div class="dialog-actions">
+            <button id="copy-recovery-code" class="quiet-button" type="button">نسخ</button>
+            <button id="recovery-code-next" class="primary-button" type="button">كتبته، كمّل</button>
+          </div>
+        </div>
+        <div id="recovery-code-confirm-stage" hidden>
+          <div class="dialog-heading"><h2>تأكيد الكود</h2></div>
+          <p>اكتب الكود اللي كتبته فوق تاني، عشان نتأكد إن النسخة دي هتفتح لو احتجتها.</p>
+          <label for="recovery-code-confirm">الكود</label>
+          <input id="recovery-code-confirm" dir="ltr" autocomplete="off" spellcheck="false" maxlength="64" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX">
+          <div class="dialog-actions">
+            <button id="close-recovery-code" class="quiet-button" type="button">إلغاء</button>
+            <button id="confirm-recovery-code" class="primary-button" type="button">حفظ النسخة</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="password-confirm-dialog" class="app-dialog" aria-labelledby="password-confirm-title">
+      <div class="dialog-card">
+        <div class="dialog-heading"><h2 id="password-confirm-title">كلمة المرور</h2></div>
+        <p id="password-confirm-note">اكتب كلمة مرور حسابك عشان نكمل.</p>
+        <label for="password-confirm-input">كلمة المرور</label>
+        <input id="password-confirm-input" type="password" autocomplete="current-password" maxlength="128">
+        <div class="dialog-actions">
+          <button id="password-confirm-cancel" class="quiet-button" type="button">إلغاء</button>
+          <button id="password-confirm-submit" class="primary-button" type="button">تأكيد</button>
+        </div>
+      </div>
+    </dialog>
 
     <dialog id="logout-confirm-dialog" class="app-dialog" aria-labelledby="logout-confirm-title">
       <div class="dialog-card">

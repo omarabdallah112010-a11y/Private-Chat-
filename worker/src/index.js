@@ -3089,6 +3089,138 @@ async function handleResetIdentityKey(request, env) {
   return json({ ok: true, reset: true });
 }
 
+// --- identity key backup (account recovery) ---------------------------------
+// The identity key is the only thing that opens an account's history, and it
+// used to exist on one phone with no copy anywhere. A lost phone therefore lost
+// the account: resetting the key is refused once the account has messages.
+// The backup is that same private key, encrypted on the device with a key
+// derived from a recovery code the owner writes down. Nothing here can open it:
+// the code never leaves the device, so neither the password nor the database
+// dump is enough to read a backup.
+const BACKUP_MAX_CIPHERTEXT = 8192;
+const BACKUP_MIN_ITERATIONS = 100000;
+const BACKUP_MAX_ITERATIONS = 2000000;
+
+function isBase64Text(value, minLength, maxLength) {
+  return typeof value === "string" && value.length >= minLength && value.length <= maxLength &&
+    /^[A-Za-z0-9+/=_-]+$/.test(value);
+}
+
+function canonicalIdentityPublicKey(key) {
+  return JSON.stringify({ kty: "EC", crv: "P-256", x: key.x, y: key.y, ext: true, key_ops: [] });
+}
+
+// Replacing or deleting a backup destroys the only copy of the account's key
+// that lives anywhere but the phone, so both ask for the account password. A
+// stolen session could otherwise swap the blob for one wrapped with a code the
+// attacker chose, and open the account with it later.
+async function confirmAccountPassword(env, userId, password) {
+  if (typeof password !== "string" || !password || password.length > 128) return false;
+  const row = await env.DB.prepare(
+    "SELECT password_hash AS passwordHash, password_salt AS passwordSalt FROM users WHERE id = ?"
+  ).bind(userId).first();
+  if (!row || !row.passwordHash || !row.passwordSalt) return false;
+  const computed = await passwordHash(password, base64UrlToBytes(row.passwordSalt));
+  return constantTimeEqual(computed, row.passwordHash);
+}
+
+async function handleStoreIdentityKeyBackup(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body;
+  try { body = await readJsonBody(request, 32768); }
+  catch (error) { return json({ error: error.message }, 400); }
+  const ciphertext = body.ciphertext;
+  const salt = body.salt;
+  const iv = body.iv;
+  const iterations = Number(body.iterations);
+  const publicKey = body.publicKey;
+  if (!isBase64Text(ciphertext, 40, BACKUP_MAX_CIPHERTEXT) ||
+      !isBase64Text(salt, 16, 64) ||
+      !isBase64Text(iv, 12, 32)) {
+    return json({ error: "INVALID_BACKUP_BLOB" }, 400);
+  }
+  if (!Number.isInteger(iterations) || iterations < BACKUP_MIN_ITERATIONS || iterations > BACKUP_MAX_ITERATIONS) {
+    return json({ error: "INVALID_BACKUP_BLOB" }, 400);
+  }
+  if (!publicKey || publicKey.kty !== "EC" || publicKey.crv !== "P-256" ||
+      typeof publicKey.x !== "string" || typeof publicKey.y !== "string" ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(publicKey.x) || !/^[A-Za-z0-9_-]{40,50}$/.test(publicKey.y)) {
+    return json({ error: "INVALID_PUBLIC_KEY" }, 400);
+  }
+  // A backup that wraps some other key would restore an account into a key the
+  // server does not use, so it is refused instead of stored and trusted later.
+  const published = await env.DB.prepare(
+    "SELECT public_key_jwk AS publicKeyJwk FROM user_identity_keys WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  if (!published?.publicKeyJwk) return json({ error: "IDENTITY_KEY_NOT_SET" }, 409);
+  const serializedKey = canonicalIdentityPublicKey(publicKey);
+  if (serializedKey !== published.publicKeyJwk) return json({ error: "IDENTITY_KEY_MISMATCH" }, 409);
+
+  const existing = await env.DB.prepare(
+    "SELECT user_id FROM user_identity_key_backups WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  if (existing) {
+    const limit = await authRateLimit(request, env).catch(() => null);
+    if (!limit || !limit.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+    if (!(await confirmAccountPassword(env, identity.userId, body.password))) {
+      await writeSecurityEvent(env, identity.userId, "identity_key_backup_replace_denied");
+      return json({ error: "PASSWORD_REQUIRED" }, 403);
+    }
+  }
+  await env.DB.prepare(
+    "INSERT INTO user_identity_key_backups " +
+    "(user_id, ciphertext, salt, iv, kdf, kdf_iterations, public_key_jwk, created_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, 'PBKDF2-SHA256', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) " +
+    "ON CONFLICT(user_id) DO UPDATE SET ciphertext = excluded.ciphertext, salt = excluded.salt, " +
+    "iv = excluded.iv, kdf = excluded.kdf, kdf_iterations = excluded.kdf_iterations, " +
+    "public_key_jwk = excluded.public_key_jwk, updated_at = CURRENT_TIMESTAMP"
+  ).bind(identity.userId, ciphertext, salt, iv, iterations, serializedKey).run();
+  await writeSecurityEvent(env, identity.userId, "identity_key_backup_saved");
+  return json({ ok: true });
+}
+
+async function handleGetIdentityKeyBackup(request, env) {
+  const identity = await requireIdentity(request, env);
+  const row = await env.DB.prepare(
+    "SELECT ciphertext, salt, iv, kdf, kdf_iterations AS iterations, public_key_jwk AS publicKeyJwk, " +
+    "updated_at AS updatedAt FROM user_identity_key_backups WHERE user_id = ?"
+  ).bind(identity.userId).first();
+  if (!row) return json({ error: "BACKUP_NOT_FOUND" }, 404);
+  let publicKey;
+  try { publicKey = JSON.parse(row.publicKeyJwk); }
+  catch { return json({ error: "IDENTITY_KEY_INVALID" }, 503); }
+  return json({
+    ok: true,
+    backup: {
+      v: 1,
+      kdf: row.kdf,
+      iterations: Number(row.iterations),
+      salt: row.salt,
+      iv: row.iv,
+      ciphertext: row.ciphertext,
+      publicKey,
+      savedAt: row.updatedAt
+    }
+  });
+}
+
+async function handleDeleteIdentityKeyBackup(request, env) {
+  const identity = await requireIdentity(request, env);
+  let body = {};
+  try { body = await readJsonBody(request, 4096); } catch { body = {}; }
+  const limit = await authRateLimit(request, env).catch(() => null);
+  if (!limit || !limit.allowed) return json({ error: "RATE_LIMITED", retryAfterSeconds: 60 }, 429);
+  if (!(await confirmAccountPassword(env, identity.userId, body.password))) {
+    await writeSecurityEvent(env, identity.userId, "identity_key_backup_delete_denied");
+    return json({ error: "PASSWORD_REQUIRED" }, 403);
+  }
+  await env.DB.prepare(
+    "DELETE FROM user_identity_key_backups WHERE user_id = ?"
+  ).bind(identity.userId).run();
+  await writeSecurityEvent(env, identity.userId, "identity_key_backup_deleted");
+  return json({ ok: true });
+}
+
 async function handleGetIdentityKeys(request, env, url) {
   const identity = await requireIdentity(request, env);
   const rawIds = (url.searchParams.get("ids") || "").split(",").map(value => value.trim()).filter(Boolean);
@@ -3885,6 +4017,9 @@ async function handleMessagingRoute(request, env, url) {
   if (request.method === "GET" && path === "/v1/calls") return handleListCalls(request, env, url);
   if (request.method === "GET" && path === "/v1/turn/credentials") return handleTurnCredentials(request, env);
   if (request.method === "POST" && path === "/v1/me/key/reset") return handleResetIdentityKey(request, env);
+  if (path === "/v1/me/key/backup" && request.method === "POST") return handleStoreIdentityKeyBackup(request, env);
+  if (path === "/v1/me/key/backup" && request.method === "GET") return handleGetIdentityKeyBackup(request, env);
+  if (path === "/v1/me/key/backup" && request.method === "DELETE") return handleDeleteIdentityKeyBackup(request, env);
   if (path === "/v1/users/keys" && request.method === "GET") return handleGetIdentityKeys(request, env, url);
   let keyMatch = path.match(/^\/v1\/users\/(\d{2,10}|0)\/key$/);
   if (keyMatch && request.method === "GET") return handleGetIdentityKey(request, env, keyMatch[1]);

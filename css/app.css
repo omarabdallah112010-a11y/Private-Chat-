@@ -1286,6 +1286,26 @@ body.app-page[data-theme="dark"] .admin-user-protected { color: var(--pc-accent-
 .dialog-card p { margin: 0; font-size: 13px; line-height: 1.7; color: var(--pc-ink-2); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
+/* The recovery code is read off paper and typed back, so it is shown as one
+   unbroken block of characters with no wrapping inside a group. */
+.recovery-code-value {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--pc-brand-100);
+  border-radius: var(--pc-r-md);
+  background: var(--pc-brand-050);
+  color: var(--pc-brand-700);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  word-break: break-all;
+  user-select: all;
+}
+
+.key-backup-card .verify-actions { justify-content: flex-start; flex-wrap: wrap; }
+
 .app-page .app-status {
   position: fixed;
   inset-inline: 14px;

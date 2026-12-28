@@ -51,6 +51,14 @@
     refreshPromise: null,
     user: null,
     sessionLocked: false,
+    // Kept in memory only while an account is being opened on a new device:
+    // the restored key has to be wrapped with the account password, and the
+    // person typed it a moment ago. It is never stored and is cleared as soon
+    // as the key is in place.
+    pendingPassword: "",
+    // True when the account already has a backup on the server, which is what
+    // makes a replace destructive and worth a password.
+    hasKeyBackup: false,
     identityPrivateKey: null,
     identityPublicJwk: null,
     conversations: [],
@@ -397,6 +405,11 @@
         RATE_LIMIT_STORE_UNAVAILABLE: "خدمة حماية الخادم مشغولة مؤقتًا. حاول بعد قليل.",
         ALL_PROVIDERS_UNAVAILABLE: "مساعد Private Chat AI غير متاح حاليًا.",
         DIRECT_MESSAGE_BLOCKED: "لا يمكن بدء هذه المحادثة بسبب إعدادات الحظر.",
+        BACKUP_NOT_FOUND: "مفيش نسخة احتياطية محفوظة لهذا الحساب.",
+        INVALID_BACKUP_BLOB: "النسخة الاحتياطية غير صالحة. جرّب تعملها تاني.",
+        IDENTITY_KEY_MISMATCH: "النسخة الاحتياطية دي لمفتاح غير المفتاح المسجّل على الحساب.",
+        IDENTITY_KEY_RESET_BLOCKED_HISTORY_EXISTS: "الحساب فيه رسائل مشفّرة، والسيرفر مش بيسمح بتغيير المفتاح بعد كده.",
+        PASSWORD_REQUIRED: "كلمة المرور غلط. اكتب كلمة مرور حسابك صح وجرب تاني.",
         DAILY_LIMIT_REACHED: "انتهى وقت استخدام Private Chat AI."
       };
       // A server code that has no Arabic wording yet must never reach the screen
@@ -573,7 +586,7 @@
     await rememberDeviceUnlock(privateJwk, publicJwk);
   }
 
-  async function unlockIdentity(password) {
+  async function unlockIdentity(password, { allowReset = false } = {}) {
     const local = await vaultGet("identities", state.user.id);
     if (local) {
       try {
@@ -606,8 +619,15 @@
     let existing = null;
     try { existing = await api("/v1/users/" + encodeURIComponent(state.user.privateId) + "/key"); }
     catch (error) {
-      if (!String(error.message).includes("مفتاح تشفير")) throw error;
+      const notSet = error.code === "IDENTITY_KEY_NOT_SET" || String(error.message).includes("مفتاح تشفير");
+      if (!notSet) throw error;
     }
+    // This device has no copy of the key and the account already has one
+    // elsewhere. Making a new key here is what used to lock an account out for
+    // good: the server refuses to install it once the account has messages.
+    // The recovery code is the only honest way forward, so say so instead of
+    // generating a key that cannot be used.
+    if (existing?.publicKey && !allowReset) throw recoveryRequiredError();
     const pair = await crypto.subtle.generateKey(
       { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
     );
@@ -629,6 +649,203 @@
         body: JSON.stringify({ publicKey: publicJwk })
       });
     }
+  }
+
+  // --- account recovery: the identity key, written down ----------------------
+  // The identity key is the only thing that opens an account's history, and it
+  // lived on one phone with no copy anywhere. A lost phone meant a lost account.
+  // A recovery code closes that hole without handing the server a key: the code
+  // derives the key that encrypts the identity key, and the server only ever
+  // holds that ciphertext. Whoever has the code and the account password can
+  // read the history, which is the price of any account that can be recovered.
+  const RECOVERY_KDF_ITERATIONS = 310000;
+  const RECOVERY_CODE_BYTES = 20;
+  // Crockford base32: no I, L, O or U, so a code read off paper has no
+  // character pair a person can confuse.
+  const RECOVERY_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+  function base32Encode(bytes) {
+    let bits = 0;
+    let value = 0;
+    let out = "";
+    for (const byte of bytes) {
+      value = (value << 8) | byte;
+      bits += 8;
+      while (bits >= 5) {
+        out += RECOVERY_ALPHABET[(value >>> (bits - 5)) & 31];
+        bits -= 5;
+      }
+    }
+    if (bits > 0) out += RECOVERY_ALPHABET[(value << (5 - bits)) & 31];
+    return out;
+  }
+
+  function base32Decode(text) {
+    const bytes = [];
+    let bits = 0;
+    let value = 0;
+    for (const char of text) {
+      const index = RECOVERY_ALPHABET.indexOf(char);
+      if (index < 0) throw new Error("كود الاسترداد فيه حرف مش صحيح.");
+      value = (value << 5) | index;
+      bits += 5;
+      if (bits >= 8) {
+        bytes.push((value >>> (bits - 8)) & 255);
+        bits -= 8;
+      }
+    }
+    return new Uint8Array(bytes);
+  }
+
+  function generateRecoveryCode() {
+    const bytes = crypto.getRandomValues(new Uint8Array(RECOVERY_CODE_BYTES));
+    return (base32Encode(bytes).match(/.{1,4}/g) || []).join("-");
+  }
+
+  // Typing a code back should not fail over a hyphen, a space or the O/0 and
+  // I/1 confusion that every written-down code runs into.
+  function normalizeRecoveryCode(input) {
+    return String(input || "").toUpperCase()
+      .replace(/[^0-9A-Z]/g, "")
+      .replace(/O/g, "0")
+      .replace(/[IL]/g, "1")
+      .replace(/U/g, "V");
+  }
+
+  async function deriveRecoveryWrappingKey(code, salt, iterations) {
+    const material = await crypto.subtle.importKey(
+      "raw", encoder.encode(normalizeRecoveryCode(code)), "PBKDF2", false, ["deriveKey"]
+    );
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+      material,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  async function buildRecoveryBlob(code) {
+    if (!state.identityPrivateKey || !state.identityPublicJwk) {
+      throw new Error("مفتاح التطبيق مش مفتوح على الجهاز ده دلوقتي.");
+    }
+    const privateJwk = await crypto.subtle.exportKey("jwk", state.identityPrivateKey);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const wrappingKey = await deriveRecoveryWrappingKey(code, salt, RECOVERY_KDF_ITERATIONS);
+    const sealed = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv }, wrappingKey, encoder.encode(JSON.stringify(privateJwk))
+    );
+    const publicJwk = state.identityPublicJwk;
+    return {
+      v: 1,
+      kdf: "PBKDF2-SHA256",
+      iterations: RECOVERY_KDF_ITERATIONS,
+      salt: b64(salt),
+      iv: b64(iv),
+      ciphertext: b64(new Uint8Array(sealed)),
+      publicKey: { kty: publicJwk.kty, crv: publicJwk.crv, x: publicJwk.x, y: publicJwk.y },
+      createdAt: new Date().toISOString()
+    };
+  }
+
+  async function loadRecoveryBackup() {
+    try {
+      const data = await api("/v1/me/key/backup");
+      return data?.backup || null;
+    } catch (error) {
+      if (error.code === "BACKUP_NOT_FOUND") return null;
+      throw error;
+    }
+  }
+
+  async function saveRecoveryBackup(blob, password = "") {
+    const payload = password ? { ...blob, password } : blob;
+    await api("/v1/me/key/backup", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  // The account password is asked for only when a write can destroy something:
+  // replacing an existing backup or deleting one. It is used for that request
+  // and thrown away, never stored, so a stolen session cannot quietly swap the
+  // backup for one wrapped with a code the attacker chose.
+  let passwordPromptResolver = null;
+
+  function askAccountPassword(note) {
+    const dialog = $("#password-confirm-dialog");
+    const input = $("#password-confirm-input");
+    if (!dialog || !input) return Promise.resolve("");
+    const label = $("#password-confirm-note");
+    if (label) label.textContent = note || "اكتب كلمة مرور حسابك عشان نكمل.";
+    input.value = "";
+    openDialog("#password-confirm-dialog");
+    input.focus();
+    return new Promise((resolve) => { passwordPromptResolver = resolve; });
+  }
+
+  function settlePasswordPrompt(value) {
+    const resolve = passwordPromptResolver;
+    passwordPromptResolver = null;
+    const input = $("#password-confirm-input");
+    if (input) input.value = "";
+    closeDialog("#password-confirm-dialog");
+    if (resolve) resolve(value || "");
+  }
+
+  function recoveryRequiredError() {
+    const error = new Error("الحساب ده عنده مفتاح على جهاز تاني. عشان تفتح رسايلك هنا، اكتب كود الاسترداد اللي حفظته.");
+    error.code = "RECOVERY_REQUIRED";
+    return error;
+  }
+
+  // Opens the account on this device from a recovery code: fetch the wrapped
+  // key, unwrap it, prove it is the key the server uses for this account, then
+  // store it here wrapped with the account password so the normal launch path
+  // works from now on.
+  async function openIdentityFromBackup(code, password) {
+    const blob = await loadRecoveryBackup();
+    if (!blob) throw new Error("مفيش نسخة احتياطية محفوظة على السيرفر لهذا الحساب.");
+    const iterations = Number(blob.iterations) || RECOVERY_KDF_ITERATIONS;
+    const wrappingKey = await deriveRecoveryWrappingKey(code, unb64(blob.salt), iterations);
+    let privateJwk;
+    try {
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: unb64(blob.iv) }, wrappingKey, unb64(blob.ciphertext)
+      );
+      privateJwk = JSON.parse(decoder.decode(plain));
+    } catch {
+      throw new Error("كود الاسترداد غلط. راجع الحروف على الورقة وجرب تاني.");
+    }
+    if (!privateJwk || privateJwk.kty !== "EC" || privateJwk.crv !== "P-256" || !privateJwk.d) {
+      throw new Error("النسخة الاحتياطية مش مفتاح تشفير صالح.");
+    }
+    const publicJwk = { kty: "EC", crv: "P-256", x: privateJwk.x, y: privateJwk.y, ext: true, key_ops: [] };
+    if (blob.publicKey && (blob.publicKey.x !== privateJwk.x || blob.publicKey.y !== privateJwk.y)) {
+      throw new Error("النسخة الاحتياطية مش مطابقة للمفتاح اللي جواها.");
+    }
+    // The server's published key is the account's real key. If it moved on, a
+    // restored key would be a key nobody else encrypts to.
+    let published = null;
+    try { published = await api("/v1/users/" + encodeURIComponent(state.user.privateId) + "/key"); }
+    catch { published = null; }
+    // A key we could not check must never be installed: the account would end
+    // up holding a key nobody encrypts to, and the history would look empty for
+    // no visible reason. Stop and let the person retry instead.
+    if (!published?.publicKey) {
+      throw new Error("تعذر التحقق من مفتاح الحساب دلوقتي. اتأكد من الاتصال وجرب تاني.");
+    }
+    if (published.publicKey.x !== publicJwk.x || published.publicKey.y !== publicJwk.y) {
+      throw new Error("النسخة الاحتياطية دي لمفتاح قديم، والحساب بقى على مفتاح تاني. مفيش طريقة نفتح الرسايل دي بالكود ده.");
+    }
+    const privateKey = await crypto.subtle.importKey(
+      "jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]
+    );
+    state.identityPrivateKey = privateKey;
+    state.identityPublicJwk = publicJwk;
+    await saveIdentity(privateJwk, publicJwk, password);
+    // A device that was rebuilt after a reset may have no key row at all.
+    try {
+      await api("/v1/me/key", { method: "POST", body: JSON.stringify({ publicKey: publicJwk }) });
+    } catch { /* the key is already published under this account */ }
   }
 
   async function deriveAesKey(privateKey, publicJwk, saltText, infoText) {
@@ -5167,6 +5384,7 @@
     showSinglePage("#settings-panel");
     loadLocalProfile();
     renderProfileSettings();
+    refreshKeyBackupStatus().catch(() => {});
   }
 
   function closeSettings() {
@@ -5325,10 +5543,163 @@
     writeStored(AI_HISTORY_KEY, JSON.stringify(all));
   }
 
+  // --- recovery screens -------------------------------------------------------
+  function showRecoveryView(password) {
+    state.sessionLocked = true;
+    if (password) state.pendingPassword = password;
+    const panel = $("#setup-panel");
+    if (panel) panel.hidden = false;
+    const messenger = $("#messenger");
+    if (messenger) messenger.hidden = true;
+    for (const id of ["#auth-tabs", "#auth-login-tab", "#auth-register-tab", "#login-form", "#register-form", "#email-verify-form"]) {
+      const node = $(id);
+      if (node) node.hidden = true;
+    }
+    $("#auth-title").textContent = "افتح حسابك";
+    $("#auth-subtitle").textContent = "الجهاز ده جديد على الحساب. الكود اللي حفظته وقت النسخة الاحتياطية هو اللي يفتحه.";
+    const form = $("#recovery-form");
+    if (!form) return;
+    form.hidden = false;
+    const input = $("#recovery-code");
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
+  }
+
+  async function submitRecovery(event) {
+    event.preventDefault();
+    const typed = normalizeRecoveryCode($("#recovery-code").value);
+    if (base32Decode(typed).length !== RECOVERY_CODE_BYTES) {
+      throw new Error("كود الاسترداد ناقص. الكود 32 حرف، والشرطات مش مهمة.");
+    }
+    const password = state.pendingPassword;
+    if (!password) throw new Error("سجّل الدخول تاني عشان نربط المفتاح بكلمة المرور.");
+    const button = $("#recovery-form button[type=submit]");
+    if (button) button.disabled = true;
+    try {
+      await openIdentityFromBackup(typed, password);
+    } finally {
+      if (button) button.disabled = false;
+    }
+    state.pendingPassword = "";
+    enterMessenger();
+    await refreshConversations();
+    await detectAdminRole();
+    status("تم استرداد حسابك. رسايلك القديمة بقت مفتوحة على الجهاز ده.");
+  }
+
+  // The other half of the lockout: an account with no message history can still
+  // take a fresh key, so a person who never made a backup is not stuck forever.
+  // Once there is history the server refuses, and the app says so plainly.
+  async function startOverWithNewKey() {
+    const password = state.pendingPassword;
+    if (!password) throw new Error("سجّل الدخول تاني عشان نكمل.");
+    try {
+      await unlockIdentity(password, { allowReset: true });
+    } catch (error) {
+      if (error.code === "IDENTITY_KEY_RESET_BLOCKED_HISTORY_EXISTS") {
+        throw new Error("الحساب فيه رسايل متشفرة، والسيرفر مش بيسمح بتغيير المفتاح بعد كده. من غير كود الاسترداد مفيش طريقة تقرا الرسايل دي.");
+      }
+      throw error;
+    }
+    state.pendingPassword = "";
+    enterMessenger();
+    await refreshConversations();
+    await detectAdminRole();
+    status("بدأنا مفتاح جديد على الجهاز ده.");
+  }
+
+  let pendingRecoveryCode = "";
+
+  async function refreshKeyBackupStatus() {
+    const label = $("#key-backup-status");
+    if (!label) return;
+    const create = $("#create-recovery-code");
+    const download = $("#download-key-backup");
+    label.textContent = "بنتحقق من النسخة المحفوظة…";
+    try {
+      const blob = await loadRecoveryBackup();
+      state.hasKeyBackup = !!blob;
+      if (blob) {
+        const when = blob.savedAt ? new Date(blob.savedAt).toLocaleDateString("ar-EG") : "";
+        label.textContent = "فيه نسخة محفوظة على السيرفر" + (when ? " من " + when : "") + ". الكود اللي كتبته هو اللي بيفتحها.";
+        if (download) download.hidden = false;
+        if (create) create.textContent = "تغيير كود الاسترداد";
+      } else {
+        label.textContent = "مفيش نسخة احتياطية لسه. اعملها دلوقتي — دقيقة واحدة، وهي اللي تنقذ الحساب لو الموبايل ضاع.";
+        if (download) download.hidden = true;
+        if (create) create.textContent = "إنشاء كود استرداد";
+      }
+    } catch {
+      // A backup status that cannot be read must never hide the rest of settings.
+      label.textContent = "تعذر التحقق من النسخة الاحتياطية دلوقتي. جرّب تفتح الإعدادات تاني.";
+      if (download) download.hidden = true;
+    }
+  }
+
+  function startRecoveryCodeCreation() {
+    if (!state.identityPrivateKey || !state.identityPublicJwk) {
+      throw new Error("مفتاح التطبيق مش مفتوح على الجهاز ده دلوقتي. اقفل التطبيق وافتحه تاني.");
+    }
+    pendingRecoveryCode = generateRecoveryCode();
+    $("#recovery-code-value").textContent = pendingRecoveryCode;
+    $("#recovery-code-stage").hidden = false;
+    $("#recovery-code-confirm-stage").hidden = true;
+    $("#recovery-code-confirm").value = "";
+    openDialog("#recovery-code-dialog");
+  }
+
+  // Writing the code down is the whole backup, so the app asks for it back once
+  // before uploading. A code nobody wrote down is not a backup.
+  async function confirmRecoveryCode() {
+    const expected = normalizeRecoveryCode(pendingRecoveryCode);
+    if (!expected) throw new Error("ابدأ إنشاء الكود من الأول.");
+    const typed = normalizeRecoveryCode($("#recovery-code-confirm").value);
+    if (typed !== expected) throw new Error("الكود مش مطابق. راجع الورقة وجرب تاني.");
+    const button = $("#confirm-recovery-code");
+    if (button) button.disabled = true;
+    try {
+      // A first save creates nothing anyone can steal. A second one replaces the
+      // only copy of the key, so it needs the password.
+      let password = "";
+      if (state.hasKeyBackup) {
+        password = await askAccountPassword("عشان تغيّر النسخة المحفوظة، اكتب كلمة مرور حسابك.");
+        if (!password) return;
+      }
+      const blob = await buildRecoveryBlob(pendingRecoveryCode);
+      await saveRecoveryBackup(blob, password);
+    } finally {
+      if (button) button.disabled = false;
+    }
+    pendingRecoveryCode = "";
+    closeDialog("#recovery-code-dialog");
+    status("تم حفظ النسخة الاحتياطية. الكود اللي كتبته هو اللي يفتحها — من غيره مفيش استرداد.");
+    await refreshKeyBackupStatus();
+  }
+
+  async function downloadRecoveryBackup() {
+    const blob = await loadRecoveryBackup();
+    if (!blob) throw new Error("مفيش نسخة محفوظة على السيرفر.");
+    const payload = { app: "Private Chat", kind: "identity-key-backup", ...blob };
+    const file = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "private-chat-key-backup-" + String(state.user?.privateId || "") + ".json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    status("اتنزلت النسخة المشفرة. محتاج كود الاسترداد عشان تفتحها.");
+  }
+
   function enterMessenger() {
     state.sessionLocked = false;
     $("#messenger").classList.remove("mobile-chat-open");
     $("#setup-panel").hidden = true;
+    const recoveryForm = $("#recovery-form");
+    if (recoveryForm) recoveryForm.hidden = true;
     showSinglePage("#messenger");
     $("#logout-button").hidden = false;
     $("#account-label").textContent = state.user.username + " · " + state.user.privateId;
@@ -5356,7 +5727,17 @@
     state.user = data.user;
     storeSessionTokens(data);
     showSessionUnlockView();
-    await unlockIdentity(password);
+    try {
+      await unlockIdentity(password);
+    } catch (error) {
+      // A new device on an existing account: the key is not here and the
+      // server will not take a new one, so the recovery code is the way in.
+      if (error.code === "RECOVERY_REQUIRED") {
+        showRecoveryView(password);
+        return;
+      }
+      throw error;
+    }
     enterMessenger();
     await refreshConversations();
     await detectAdminRole();
@@ -5383,6 +5764,10 @@
     $("#register-form").hidden = true;
     $("#email-verify-form").hidden = true;
     $("#login-form").hidden = false;
+    const recoveryForm = $("#recovery-form");
+    if (recoveryForm) recoveryForm.hidden = true;
+    const recoveryShortcut = $("#unlock-with-recovery");
+    if (recoveryShortcut) recoveryShortcut.hidden = false;
   }
 
   function showAuthView(view) {
@@ -5408,6 +5793,10 @@
     $("#auth-subtitle").textContent = loginView
       ? "سجّل الدخول بالبريد الإلكتروني أو اسم المستخدم أو Private ID وكلمة المرور."
       : "أنشئ حسابك ثم أكّد بريدك الإلكتروني بكود تحقق.";
+    const recoveryForm = $("#recovery-form");
+    if (recoveryForm) recoveryForm.hidden = true;
+    const recoveryShortcut = $("#unlock-with-recovery");
+    if (recoveryShortcut) recoveryShortcut.hidden = true;
   }
 
   async function requestEmailVerification(username, email, password) {
@@ -5448,7 +5837,15 @@
     event.preventDefault();
     const password = $("#login-password").value;
     if (state.sessionLocked && state.token && state.user) {
-      await unlockIdentity(password);
+      try {
+        await unlockIdentity(password);
+      } catch (error) {
+        if (error.code === "RECOVERY_REQUIRED") {
+          showRecoveryView(password);
+          return;
+        }
+        throw error;
+      }
       enterMessenger();
       await refreshConversations();
       await detectAdminRole();
@@ -5480,6 +5877,7 @@
     await forgetDeviceUnlock(userId);
     state.user = null;
     state.sessionLocked = false;
+    state.pendingPassword = "";
     state.identityPrivateKey = null;
     state.identityPublicJwk = null;
     state.active = null;
@@ -5559,6 +5957,65 @@
       $("#open-admin").addEventListener("click", () => closeAppMenu());
       $("#logout-button").addEventListener("click", () => closeAppMenu());
     }
+    // Account recovery: the recovery form on a new device, and the backup card in
+    // settings. Each element is looked up and guarded, so a cached older page can
+    // never take the whole app down.
+    const recoveryForm = $("#recovery-form");
+    if (recoveryForm) {
+      recoveryForm.addEventListener("submit", (event) => submitRecovery(event).catch((error) => status(error.message, true)));
+    }
+    const recoveryStartOver = $("#recovery-start-over");
+    if (recoveryStartOver) {
+      recoveryStartOver.addEventListener("click", () => startOverWithNewKey().catch((error) => status(error.message, true)));
+    }
+    const recoveryCancel = $("#recovery-cancel");
+    if (recoveryCancel) {
+      recoveryCancel.addEventListener("click", () => {
+        state.pendingPassword = "";
+        showAuthView("login");
+      });
+    }
+    const recoveryShortcut = $("#unlock-with-recovery");
+    if (recoveryShortcut) {
+      recoveryShortcut.addEventListener("click", () => {
+        const password = $("#login-password").value;
+        if (!password) return status("اكتب كلمة مرورك الأول.", true);
+        showRecoveryView(password);
+      });
+    }
+    $("#create-recovery-code")?.addEventListener("click", () => {
+      try { startRecoveryCodeCreation(); } catch (error) { status(error.message, true); }
+    });
+    $("#recovery-code-next")?.addEventListener("click", () => {
+      $("#recovery-code-stage").hidden = true;
+      $("#recovery-code-confirm-stage").hidden = false;
+      $("#recovery-code-confirm").focus();
+    });
+    $("#confirm-recovery-code")?.addEventListener("click", () => {
+      confirmRecoveryCode().catch((error) => status(error.message, true));
+    });
+    $("#copy-recovery-code")?.addEventListener("click", () => {
+      const value = $("#recovery-code-value").textContent || "";
+      if (!value) return;
+      const copy = navigator.clipboard && navigator.clipboard.writeText
+        ? navigator.clipboard.writeText(value)
+        : Promise.reject(new Error("clipboard unavailable"));
+      copy.then(() => status("اتنسخ الكود. حطه في مكان آمن."))
+        .catch(() => status("تعذر النسخ التلقائي. اكتب الكود بإيدك.", true));
+    });
+    $("#close-recovery-code")?.addEventListener("click", () => closeDialog("#recovery-code-dialog"));
+    $("#password-confirm-submit")?.addEventListener("click", () => {
+      settlePasswordPrompt($("#password-confirm-input")?.value || "");
+    });
+    $("#password-confirm-cancel")?.addEventListener("click", () => settlePasswordPrompt(""));
+    $("#password-confirm-input")?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      settlePasswordPrompt($("#password-confirm-input")?.value || "");
+    });
+    $("#download-key-backup")?.addEventListener("click", () => {
+      downloadRecoveryBackup().catch((error) => status(error.message, true));
+    });
     $("#login-form").addEventListener("submit", (event) => login(event).catch((error) => status(error.message, true)));
     $("#register-form").addEventListener("submit", (event) => register(event).catch((error) => status(error.message, true)));
     $("#email-verify-form").addEventListener("submit", (event) => verifyEmail(event).catch((error) => status(error.message, true)));
