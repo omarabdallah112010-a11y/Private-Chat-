@@ -54,7 +54,10 @@ If any of those fail, the pin stays where it is and the build is not promoted.
 
 ## How to promote
 
-1. Change the one line in `js/release-pin.js` to the new tag.
+1. Change the one line in `js/release-pin.js` to the new tag, and the same
+   version in the no-JavaScript fallback text in `pages/download.html`
+   (`<span data-release-version>`), so a visitor without JavaScript is not
+   told an older version than the one the button hands out.
 2. Commit it alone: `Site: pin downloads to v1.1.<n>`.
 3. Push, wait for Pages, then confirm the live page's button href resolves to the
    new tag — follow the redirect, do not just read the HTML.
