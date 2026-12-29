@@ -1287,7 +1287,7 @@ async function handleConversationMembers(request, env, conversationId) {
   }
   const rows = await env.DB.prepare(
     "SELECT u.id AS id, u.private_id AS privateId, u.username AS username, m.member_role AS role, " +
-    "u.display_name AS displayName, u.avatar AS avatar, " +
+    "u.display_name AS displayName, u.avatar AS avatar, u.title AS title, " +
     "m.joined_at AS joinedAt, (u.id = c.created_by) AS isCreator " +
     "FROM conversation_members m " +
     "JOIN conversations c ON c.id = m.conversation_id " +
@@ -1301,6 +1301,7 @@ async function handleConversationMembers(request, env, conversationId) {
     username: row.username,
     displayName: row.displayName || null,
     avatar: row.avatar || null,
+    title: row.title || null,
     role: row.role,
     isCreator: row.isCreator === 1,
     joinedAt: row.joinedAt
@@ -1325,6 +1326,8 @@ async function handleListConversations(request, env) {
     "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerDisplayName, " +
     "(SELECT u.avatar FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
     "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerAvatar, " +
+    "(SELECT u.title FROM conversation_members pm JOIN users u ON u.id = pm.user_id " +
+    "WHERE pm.conversation_id = c.id AND pm.user_id <> ? AND pm.left_at IS NULL LIMIT 1) AS peerTitle, " +
     "mine.pinned_at AS pinnedAt, mine.muted_until AS mutedUntil, mine.read_receipts AS readReceipts, " +
     // Unread is "messages I did not write that arrived after I last read this
     // chat". The device also keeps its own idea for the dot; this number is what
@@ -1337,7 +1340,7 @@ async function handleListConversations(request, env) {
     "ORDER BY (mine.pinned_at IS NULL), mine.pinned_at DESC, " +
     "COALESCE(lastMessageAt, c.updated_at, c.created_at) DESC LIMIT 100"
   ).bind(adminUserId || "", identity.userId, identity.userId, identity.userId,
-    identity.userId, identity.userId, identity.userId).all();
+    identity.userId, identity.userId, identity.userId, identity.userId).all();
   const conversations = (result.results || []).map(row => {
     const item = { ...row };
     if (item.type === "direct") {
@@ -1346,7 +1349,8 @@ async function handleListConversations(request, env) {
             privateId: item.peerPrivateId,
             username: item.peerUsername,
             displayName: item.peerDisplayName || null,
-            avatar: item.peerAvatar || null
+            avatar: item.peerAvatar || null,
+            title: item.peerTitle || null
           }
         : null;
     }
@@ -1357,6 +1361,7 @@ async function handleListConversations(request, env) {
     delete item.peerUsername;
     delete item.peerDisplayName;
     delete item.peerAvatar;
+    delete item.peerTitle;
     return item;
   });
   return json({ ok: true, conversations });
@@ -1656,20 +1661,25 @@ async function handleGetAttachments(request, env, conversationId, messageId) {
 // nothing for anyone else.
 const MAX_DISPLAY_NAME = 40;
 const MAX_ABOUT = 139;
+// A لقب is a short title a person puts under their name ("ملك الفئران والبط").
+// It is deliberately shorter than the about line: it sits on one line next to a
+// name, not in a profile card.
+const MAX_TITLE = 30;
 const MAX_AVATAR_CHARS = 96000;
 
 function profileView(row) {
-  if (!row) return { displayName: null, about: null, avatar: null };
+  if (!row) return { displayName: null, about: null, avatar: null, title: null };
   return {
     displayName: row.displayName || null,
     about: row.about || null,
-    avatar: row.avatar || null
+    avatar: row.avatar || null,
+    title: row.title || null
   };
 }
 
 async function loadProfile(env, userId) {
   return env.DB.prepare(
-    "SELECT display_name AS displayName, about, avatar FROM users WHERE id = ?"
+    "SELECT display_name AS displayName, about, avatar, title FROM users WHERE id = ?"
   ).bind(userId).first();
 }
 
@@ -1698,14 +1708,16 @@ async function handleUpdateMyProfile(request, env) {
   const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
   const about = typeof body.about === "string" ? body.about.trim() : "";
   const avatar = typeof body.avatar === "string" ? body.avatar.trim() : "";
+  const title = typeof body.title === "string" ? body.title.trim() : "";
   if (displayName.length > MAX_DISPLAY_NAME) return json({ error: "INVALID_DISPLAY_NAME" }, 400);
   if (about.length > MAX_ABOUT) return json({ error: "INVALID_ABOUT" }, 400);
+  if (title.length > MAX_TITLE) return json({ error: "INVALID_TITLE" }, 400);
   if (avatar && (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(avatar) || avatar.length > MAX_AVATAR_CHARS)) {
     return json({ error: "INVALID_AVATAR" }, 400);
   }
   await env.DB.prepare(
-    "UPDATE users SET display_name = ?, about = ?, avatar = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-  ).bind(displayName || null, about || null, avatar || null, identity.userId).run();
+    "UPDATE users SET display_name = ?, about = ?, avatar = ?, title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+  ).bind(displayName || null, about || null, avatar || null, title || null, identity.userId).run();
   const row = await loadProfile(env, identity.userId);
   return json({ ok: true, profile: profileView(row) });
 }

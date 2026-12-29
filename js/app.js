@@ -70,7 +70,7 @@
     adminAiHistory: [],
     adminWorkspace: { users: [], conversations: [], messages: [], reports: [], audit: [], usersOffset: 0, conversationsOffset: 0, usersHasMore: false, conversationsHasMore: false, currentConversationComplete: false },
     conversationView: "chats",
-    localProfile: { displayName: "", bio: "", avatar: "" },
+    localProfile: { displayName: "", bio: "", avatar: "", title: "" },
     active: null,
     statuses: { mine: [], contacts: [] },
     statusKeys: new Map(),
@@ -1555,12 +1555,24 @@
       copy.className = "conversation-copy";
       const line1 = document.createElement("span");
       line1.className = "conversation-line1";
+      const nameWrap = document.createElement("span");
+      nameWrap.className = "conversation-name";
       const strong = document.createElement("strong");
       strong.textContent = title;
+      nameWrap.append(strong);
+      // The row has no second line to spare, so the لقب rides beside the name
+      // here and under the name in the chat header. No لقب, no extra element.
+      const titleTag = item.type === "direct" ? (item.peer?.title || "") : "";
+      if (titleTag) {
+        const tag = document.createElement("span");
+        tag.className = "conversation-title";
+        tag.textContent = titleTag;
+        nameWrap.append(tag);
+      }
       const time = document.createElement("span");
       time.className = "conversation-time";
       time.textContent = formatListTime(item.lastMessageAt);
-      line1.append(strong, time);
+      line1.append(nameWrap, time);
       const line2 = document.createElement("span");
       line2.className = "conversation-line2";
       const preview = document.createElement("span");
@@ -3674,7 +3686,11 @@
 
   function conversationSubtitle(conversation) {
     if (!conversation) return "";
-    if (conversation.type !== "group") return "محادثة فردية";
+    if (conversation.type !== "group") {
+      // The لقب is the line under the name in the header, which is where a title
+      // belongs. An account without one keeps the plain label.
+      return conversation.peer?.title || "محادثة فردية";
+    }
     const cached = state.groupMembers.get(conversation.id);
     const count = cached ? cached.length : conversation.memberCount;
     return count ? "مجموعة · " + memberCountLabel(count) : "مجموعة";
@@ -5791,15 +5807,17 @@
       state.localProfile = {
         displayName: typeof saved.displayName === "string" ? saved.displayName : (state.user?.username || ""),
         bio: typeof saved.bio === "string" ? saved.bio : "",
-        avatar: typeof saved.avatar === "string" ? saved.avatar : ""
+        avatar: typeof saved.avatar === "string" ? saved.avatar : "",
+        title: typeof saved.title === "string" ? saved.title : ""
       };
     } catch {
-      state.localProfile = { displayName: state.user?.username || "", bio: "", avatar: "" };
+      state.localProfile = { displayName: state.user?.username || "", bio: "", avatar: "", title: "" };
     }
   }
 
   function renderProfileSettings() {
     $("#profile-display-name").value = state.localProfile.displayName || state.user?.username || "";
+    $("#profile-title").value = state.localProfile.title || "";
     $("#profile-bio").value = state.localProfile.bio || "";
     $("#settings-private-id").value = String(state.user?.privateId || "");
     const avatar = $("#profile-avatar-preview");
@@ -5865,12 +5883,18 @@
 
   function saveLocalProfile() {
     const displayName = $("#profile-display-name").value.trim();
+    const title = $("#profile-title").value.trim();
     const bio = $("#profile-bio").value.trim();
     if (!displayName || displayName.length > 24) {
       status("اكتب اسم عرض من حرف إلى 24 حرفًا.", true);
       return;
     }
+    if (title.length > 30) {
+      status("اللقب لازم يكون لحد 30 حرف.", true);
+      return;
+    }
     state.localProfile.displayName = displayName;
+    state.localProfile.title = title;
     state.localProfile.bio = bio;
     try {
       localStorage.setItem(profileStorageKey(), JSON.stringify(state.localProfile));
@@ -5884,6 +5908,7 @@
       method: "POST",
       body: JSON.stringify({
         displayName,
+        title,
         about: bio,
         avatar: state.localProfile.avatar || ""
       })
@@ -5898,11 +5923,13 @@
       const data = await api("/v1/me/profile");
       const profile = data.profile || {};
       if (profile.displayName) state.localProfile.displayName = profile.displayName;
+      if (profile.title !== null && profile.title !== undefined) state.localProfile.title = profile.title;
       if (profile.about !== null && profile.about !== undefined) state.localProfile.bio = profile.about;
       if (profile.avatar) state.localProfile.avatar = profile.avatar;
       const toggle = $("#read-receipts-toggle");
       if (toggle && data.account) toggle.checked = data.account.readReceipts !== false;
       $("#profile-display-name").value = state.localProfile.displayName || state.user?.username || "";
+      $("#profile-title").value = state.localProfile.title || "";
       $("#profile-bio").value = state.localProfile.bio || "";
       const preview = $("#profile-avatar-preview");
       if (preview && state.localProfile.avatar) {
