@@ -1,0 +1,326 @@
+
+/* =================================
+   PRIVATE CHAT - LONG FORM PAGES
+   Article layout for guide / comparison pages
+================================= */
+
+.doc-hero {
+    padding: 100px 20px 55px;
+    text-align: center;
+    background:
+        radial-gradient(circle at 15% 20%, rgba(8,127,140,.15), transparent 35%),
+        radial-gradient(circle at 85% 80%, rgba(25,190,180,.12), transparent 35%);
+}
+
+.doc-hero .container {
+    max-width: 820px;
+    margin-inline: auto;
+}
+
+.doc-hero h1 {
+    font-size: clamp(2.1rem, 5vw, 3.4rem);
+    line-height: 1.4;
+    margin: 22px 0 18px;
+    font-weight: 800;
+    color: var(--text);
+}
+
+.doc-hero h1 span {
+    color: var(--primary);
+}
+
+.doc-hero p {
+    max-width: 700px;
+    margin-inline: auto;
+    line-height: 2;
+    font-size: 1.05rem;
+    color: var(--muted);
+}
+
+.doc-meta {
+    display: block;
+    margin-top: 22px;
+    font-size: .85rem;
+    color: var(--muted);
+}
+
+.doc {
+    max-width: 860px;
+    margin-inline: auto;
+    padding: 0 20px 90px;
+    color: var(--text);
+}
+
+.doc section {
+    margin-top: 56px;
+}
+
+.doc h2 {
+    font-size: clamp(1.45rem, 3.2vw, 1.95rem);
+    line-height: 1.5;
+    margin-bottom: 18px;
+    color: var(--text);
+}
+
+.doc h3 {
+    font-size: 1.16rem;
+    line-height: 1.6;
+    margin: 30px 0 10px;
+    color: var(--text);
+}
+
+.doc p,
+.doc li {
+    line-height: 2.05;
+    font-size: 1rem;
+    color: var(--muted);
+}
+
+.doc p {
+    margin-bottom: 16px;
+}
+
+.doc ul,
+.doc ol {
+    margin: 0 0 18px;
+    padding-inline-start: 22px;
+}
+
+.doc li {
+    margin-bottom: 8px;
+}
+
+.doc strong {
+    color: var(--text);
+}
+
+.doc a {
+    color: var(--primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.doc a:hover {
+    color: var(--primary-bright);
+}
+
+/* Table of contents */
+
+.doc-toc {
+    margin-top: 34px;
+    padding: 24px 26px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+}
+
+.doc-toc h2 {
+    font-size: 1rem;
+    margin: 0 0 12px;
+    letter-spacing: .01em;
+}
+
+.doc-toc ol {
+    margin: 0;
+    padding-inline-start: 20px;
+    columns: 2;
+    column-gap: 28px;
+}
+
+.doc-toc li {
+    font-size: .95rem;
+    margin-bottom: 6px;
+    break-inside: avoid;
+}
+
+/* Tables */
+
+.doc-table-wrap {
+    overflow-x: auto;
+    margin: 22px 0 26px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+}
+
+.doc-table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 560px;
+    font-size: .95rem;
+}
+
+.doc-table caption {
+    caption-side: top;
+    text-align: start;
+    padding: 16px 18px 0;
+    font-size: .85rem;
+    color: var(--muted);
+}
+
+.doc-table th,
+.doc-table td {
+    padding: 13px 16px;
+    text-align: start;
+    border-bottom: 1px solid var(--border);
+    line-height: 1.8;
+    color: var(--muted);
+    vertical-align: top;
+}
+
+.doc-table th {
+    background: var(--surface-alt);
+    color: var(--text);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.doc-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.doc-table td:first-child {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.doc-table .yes {
+    color: var(--primary);
+    font-weight: 700;
+}
+
+/* Notes and callouts */
+
+.doc-note {
+    margin: 24px 0;
+    padding: 20px 24px;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    border-inline-start: 4px solid var(--primary);
+    background: var(--primary-soft);
+}
+
+.doc-note p:last-child {
+    margin-bottom: 0;
+}
+
+.doc-note strong {
+    color: var(--text);
+}
+
+/* Cards */
+
+.doc-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin: 24px 0;
+}
+
+.doc-card {
+    padding: 22px 24px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+}
+
+.doc-card h3 {
+    margin-top: 0;
+    font-size: 1.05rem;
+}
+
+.doc-card p:last-child {
+    margin-bottom: 0;
+}
+
+/* FAQ */
+
+.doc-faq details {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    padding: 4px 20px;
+    margin-bottom: 12px;
+}
+
+.doc-faq summary {
+    cursor: pointer;
+    padding: 14px 0;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.7;
+}
+
+.doc-faq summary::marker {
+    color: var(--primary);
+}
+
+.doc-faq details[open] summary {
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 12px;
+}
+
+.doc-faq p {
+    margin-bottom: 14px;
+}
+
+/* Related links */
+
+.doc-related {
+    margin-top: 60px;
+    padding-top: 34px;
+    border-top: 1px solid var(--border);
+}
+
+.doc-related h2 {
+    font-size: 1.2rem;
+}
+
+.doc-related ul {
+    padding-inline-start: 20px;
+}
+
+/* CTA */
+
+.doc-cta {
+    margin-top: 56px;
+    padding: 40px 30px;
+    border-radius: 22px;
+    text-align: center;
+    background: linear-gradient(135deg, #087f8c, #075866);
+    color: #fff;
+}
+
+.doc-cta h2 {
+    color: #fff;
+    margin-bottom: 14px;
+}
+
+.doc-cta p {
+    color: #e4fcfd;
+    max-width: 620px;
+    margin-inline: auto;
+}
+
+.doc-cta .about-button {
+    margin-top: 12px;
+}
+
+@media (max-width: 700px) {
+    .doc-hero {
+        padding: 70px 20px 40px;
+    }
+
+    .doc-toc ol {
+        columns: 1;
+    }
+
+    .doc-cards {
+        grid-template-columns: 1fr;
+    }
+
+    .doc section {
+        margin-top: 44px;
+    }
+}
