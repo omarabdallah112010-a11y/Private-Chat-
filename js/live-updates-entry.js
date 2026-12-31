@@ -29,8 +29,10 @@ function isNewer(latest, current) {
 
 
 // A downloaded bundle becomes current on the next launch, and the plugin rolls
-// back unless the app confirms it started. Without this the update would be
-// applied and then silently reverted.
+// it back unless the app confirms it started. That confirmation goes out as soon
+// as this script runs, before anything else in the app: waiting for the app's own
+// initialization put a network session restore ahead of it, and a cold start
+// slower than the plugin's timeout threw away an update that was fine.
 async function confirmBundleStarted() {
   if (!Capacitor.isNativePlatform()) return;
   try {
@@ -40,24 +42,36 @@ async function confirmBundleStarted() {
   }
 }
 
+// The menu shows this, so a bundle that did or did not apply is visible on the
+// device instead of only in a log.
+let runningVersion = "";
+function announceVersion(version) {
+  if (!version) return;
+  runningVersion = version;
+  window.__pcRunningVersion = version;
+  window.dispatchEvent(new CustomEvent("privatechat:version", { detail: { version } }));
+}
+
+async function currentVersion() {
+  const current = await CapacitorUpdater.current();
+  // A fresh install reports the builtin bundle, whose version name can be the
+  // literal "builtin"; without the native version the first published update
+  // would never look newer than what is running.
+  let running = current?.bundle?.version;
+  if (!running || running === "builtin") {
+    const builtin = await CapacitorUpdater.getBuiltinVersion().catch(() => null);
+    running = builtin?.version || "0.0.0";
+  }
+  return running;
+}
+
 async function checkSelfHostedBundle() {
   if (!Capacitor.isNativePlatform()) return;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
   try {
-    const current = await CapacitorUpdater.current();
-    // A fresh install reports the builtin bundle, whose version name can be the
-    // literal "builtin"; without the native version the first published update
-    // would never look newer than what is running.
-    let running = current?.bundle?.version;
-    if (!running || running === "builtin") {
-      const builtin = await CapacitorUpdater.getBuiltinVersion().catch(() => null);
-      running = builtin?.version || "0.0.0";
-    }
-    // The menu shows this, so a bundle that did or did not apply is visible on
-    // the device instead of only in a log.
-    window.__pcRunningVersion = running;
-    window.dispatchEvent(new CustomEvent("privatechat:version", { detail: { version: running } }));
+    const running = await currentVersion();
+    announceVersion(running);
     const response = await fetch(BUNDLE_MANIFEST_URL, { cache: "no-store", signal: controller.signal });
     if (!response.ok) return;
     const manifest = await response.json();
@@ -84,8 +98,19 @@ async function checkSelfHostedBundle() {
   }
 }
 
-window.addEventListener("privatechat:ready", () => {
-  confirmBundleStarted()
-    .then(() => checkSelfHostedBundle())
-    .catch(() => {});
-}, { once: true });
+// The handshake is the one thing that cannot wait for anything: the plugin is
+// already counting the seconds until it decides the bundle never started.
+void confirmBundleStarted();
+
+// The check itself runs on the page rather than on the app's readiness, so a
+// launch whose own initialization fails still looks for an update.
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => { checkSelfHostedBundle().catch(() => {}); }, { once: true });
+} else {
+  checkSelfHostedBundle().catch(() => {});
+}
+
+// app.js registers its version listener while it loads, which can be after the
+// check above has already answered, so the answer is repeated once the app says
+// it is ready.
+window.addEventListener("privatechat:ready", () => announceVersion(runningVersion), { once: true });

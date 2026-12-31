@@ -40,6 +40,20 @@ await writeFile(
   'utf8'
 );
 
+// The updater compares what it downloads against the version this build is.
+// Left as a constant it said 1.0.0 forever, so an install of a newer APK still
+// believed an older bundle was an update and applied it over newer code.
+const stampedVersion = appVersion.replace(/^v/, '');
+const configPath = resolve(root, 'capacitor.config.json');
+const config = JSON.parse(await readFile(configPath, 'utf8'));
+config.plugins = config.plugins || {};
+config.plugins.CapacitorUpdater = config.plugins.CapacitorUpdater || {};
+if (config.plugins.CapacitorUpdater.version !== stampedVersion) {
+  config.plugins.CapacitorUpdater.version = stampedVersion;
+  await writeFile(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  console.log('Updater built-in version stamped: ' + stampedVersion);
+}
+
 await build({
   entryPoints: [resolve(root, 'js/live-updates-entry.js')],
   bundle: true,
